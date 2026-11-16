@@ -125,6 +125,13 @@ public final class GuiDefinitions {
      */
     public static final double GUI_PAGINATION_CONTROL_PANEL_HEIGHT = 45.0;
     /**
+     * Height of the bar at the bottom of the table tabs that holds two rows of action buttons on the left, the
+     * pagination navigation in the centre, and the view buttons on the right (two rows of buttons, the spacing between
+     * them, and the insets above and below).
+     */
+    public static final double GUI_TABLE_VIEW_TAB_BAR_HEIGHT = 2 * GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE
+            + GuiDefinitions.GUI_SPACING_VALUE + 2 * GuiDefinitions.GUI_INSETS_VALUE;
+    /**
      * Width of the third column of gid panes used to align nodes.
      */
     public static final double GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH = 200.0;

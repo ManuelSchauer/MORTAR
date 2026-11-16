@@ -29,16 +29,25 @@ import de.unijena.cheminf.mortar.controller.TabNames;
 import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 
 import javafx.geometry.HPos;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.geometry.VPos;
+import javafx.scene.Node;
 import javafx.scene.control.Pagination;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TableView;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.RowConstraints;
+import javafx.scene.layout.VBox;
 
 /**
- * Custom tab which contains a grid pane.
+ * Custom tab which contains a grid pane with a paginated table view and a bar below the table. The bar holds two rows
+ * of action buttons on the left, the navigation of the pagination in the centre (horizontally and vertically), and
+ * the view buttons on the right. The nodes of the bar are added via the dedicated methods of this class.
  *
  * @author Felix Baensch
  * @version 1.0.0.0
@@ -57,6 +66,18 @@ public class GridTabForTableView extends Tab {
      * Encapsulated table view.
      */
     private final TableView tableView;
+    /**
+     * HBox for the first (upper) row of action buttons on the left of the bar.
+     */
+    private final HBox firstActionRowHBox;
+    /**
+     * HBox for the second (lower) row of action buttons on the left of the bar.
+     */
+    private final HBox secondActionRowHBox;
+    /**
+     * HBox for the view buttons on the right of the bar.
+     */
+    private final HBox viewButtonsHBox;
     //</editor-fold>
     //
     //<editor-fold desc="Constructors">
@@ -82,7 +103,7 @@ public class GridTabForTableView extends Tab {
         this.setClosable(false);
         this.setId(anIdString);
         this.tableView = aTableView;
-        //gridPane to add button to pagination
+        //gridPane with the pagination spanning both rows and the bar nodes in the second row on top of it
         this.gridPane = new GridPane();
         this.setContent(this.gridPane);
         RowConstraints tmpRowCon1 = new RowConstraints();
@@ -90,55 +111,87 @@ public class GridTabForTableView extends Tab {
         tmpRowCon1.setVgrow(Priority.ALWAYS);
         this.gridPane.getRowConstraints().add(tmpRowCon1);
         RowConstraints tmpRowCon2 = new RowConstraints();
-        tmpRowCon2.setMaxHeight(GuiDefinitions.GUI_CONTROL_CONTAINER_HEIGHT);
-        tmpRowCon2.setMinHeight(GuiDefinitions.GUI_CONTROL_CONTAINER_HEIGHT);
-        tmpRowCon2.setPrefHeight(GuiDefinitions.GUI_CONTROL_CONTAINER_HEIGHT);
-        tmpRowCon2.setVgrow(Priority.ALWAYS);
+        tmpRowCon2.setMaxHeight(GuiDefinitions.GUI_TABLE_VIEW_TAB_BAR_HEIGHT);
+        tmpRowCon2.setMinHeight(GuiDefinitions.GUI_TABLE_VIEW_TAB_BAR_HEIGHT);
+        tmpRowCon2.setPrefHeight(GuiDefinitions.GUI_TABLE_VIEW_TAB_BAR_HEIGHT);
+        tmpRowCon2.setVgrow(Priority.NEVER);
         this.gridPane.getRowConstraints().add(tmpRowCon2);
         ColumnConstraints tmpColCon1 = new ColumnConstraints();
+        tmpColCon1.setFillWidth(true);
         tmpColCon1.setHgrow(Priority.ALWAYS);
-        tmpColCon1.setMaxWidth(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpColCon1.setMinWidth(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpColCon1.setPrefWidth(GuiDefinitions.GUI_SPACING_VALUE);
         this.gridPane.getColumnConstraints().add(tmpColCon1);
-        ColumnConstraints tmpColCon2 = new ColumnConstraints();
-        tmpColCon2.setFillWidth(true);
-        tmpColCon2.setHgrow(Priority.ALWAYS);
-        this.gridPane.getColumnConstraints().add(tmpColCon2);
-        ColumnConstraints tmpColCon3 = new ColumnConstraints();
-        tmpColCon3.setHgrow(Priority.ALWAYS);
-        tmpColCon3.setMaxWidth(GuiDefinitions.GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH);
-        tmpColCon3.setMinWidth(GuiDefinitions.GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH);
-        tmpColCon3.setPrefWidth(GuiDefinitions.GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH);
-        tmpColCon3.setHalignment(HPos.RIGHT);
-        this.gridPane.getColumnConstraints().add(tmpColCon3);
+        //action buttons on the left, two rows of the height of a button each
+        this.firstActionRowHBox = this.createBarHBox(Pos.CENTER_LEFT);
+        this.firstActionRowHBox.setMinHeight(GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE);
+        this.firstActionRowHBox.setPrefHeight(GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE);
+        this.secondActionRowHBox = this.createBarHBox(Pos.CENTER_LEFT);
+        this.secondActionRowHBox.setMinHeight(GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE);
+        this.secondActionRowHBox.setPrefHeight(GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE);
+        VBox tmpActionButtonsVBox = new VBox(this.firstActionRowHBox, this.secondActionRowHBox);
+        tmpActionButtonsVBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
+        tmpActionButtonsVBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
+        tmpActionButtonsVBox.setAlignment(Pos.CENTER_LEFT);
+        tmpActionButtonsVBox.setMaxWidth(Region.USE_PREF_SIZE);
+        tmpActionButtonsVBox.setPickOnBounds(false);
+        GridPane.setHalignment(tmpActionButtonsVBox, HPos.LEFT);
+        GridPane.setValignment(tmpActionButtonsVBox, VPos.CENTER);
+        this.gridPane.add(tmpActionButtonsVBox, 0, 1);
+        //view buttons on the right, vertically centred
+        this.viewButtonsHBox = this.createBarHBox(Pos.CENTER_RIGHT);
+        this.viewButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
+        this.viewButtonsHBox.setMaxWidth(Region.USE_PREF_SIZE);
+        GridPane.setHalignment(this.viewButtonsHBox, HPos.RIGHT);
+        GridPane.setValignment(this.viewButtonsHBox, VPos.CENTER);
+        this.gridPane.add(this.viewButtonsHBox, 0, 1);
     }
     //</editor-fold>
     //
     //<editor-fold desc="Public methods">
     /**
-     * Adds given Node (aNode) to specified column (aColIndex) and row (aRowIndex) to GridPane.
-     * Necessary to add nodes via  MainViewController
+     * Adds the given node to the first (upper) row of action buttons on the left of the bar, after the nodes already
+     * added to this row.
      *
      * @param aNode Node to add
-     * @param aColIndex index in which col the node should be added, only be 0, 1 or 2
-     * @param aRowIndex index in which row the node should be added, only be 0 or 1
-     * @param aColSpan index how many cols should this node span
-     * @param aRowSpan index how many rows should this node span
      */
-    public void addNodeToGridPane(javafx.scene.Node aNode, int aColIndex, int aRowIndex, int aColSpan, int aRowSpan) {
-        this.gridPane.add(aNode, aColIndex, aRowIndex, aColSpan, aRowSpan);
+    public void addNodeToFirstActionRow(Node aNode) {
+        this.firstActionRowHBox.getChildren().add(aNode);
     }
     //
     /**
-     * Adds given Pagination to GridPane.
+     * Adds the given node to the second (lower) row of action buttons on the left of the bar, after the nodes already
+     * added to this row.
+     *
+     * @param aNode Node to add
+     */
+    public void addNodeToSecondActionRow(Node aNode) {
+        this.secondActionRowHBox.getChildren().add(aNode);
+    }
+    //
+    /**
+     * Adds the given node to the view buttons on the right of the bar, after the nodes already added there.
+     *
+     * @param aNode Node to add
+     */
+    public void addNodeToViewButtonRow(Node aNode) {
+        this.viewButtonsHBox.getChildren().add(aNode);
+    }
+    //
+    /**
+     * Adds given Pagination to GridPane. The pagination spans the whole tab, behind the nodes of the bar; if it uses
+     * a CustomPaginationSkin, its navigation is fixed to the height of the bar, so the page content ends where the
+     * bar begins and the navigation is centred in the bar.
      * Necessary to add the pagination via MainViewController
      *
      * @param aPagination Pagination to add
      */
     public void addPaginationToGridPane(Pagination aPagination) {
         this.pagination = aPagination;
-        this.addNodeToGridPane(this.pagination, 0, 0, 3, 2);
+        if (this.pagination.getSkin() instanceof CustomPaginationSkin tmpCustomPaginationSkin) {
+            tmpCustomPaginationSkin.setNavigationHeight(GuiDefinitions.GUI_TABLE_VIEW_TAB_BAR_HEIGHT);
+        }
+        GridPane.setConstraints(this.pagination, 0, 0, 1, 2);
+        //added first, so that the bar nodes lie on top of the (transparent) navigation area and stay clickable
+        this.gridPane.getChildren().addFirst(this.pagination);
     }
     //
     /**
@@ -187,6 +240,22 @@ public class GridTabForTableView extends Tab {
             return TabNames.MOLECULES.name();
         }
         return this.getText().split("-", 2)[1].trim();
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="Private methods">
+    /**
+     * Creates an empty HBox for buttons of the bar with the default spacing and the given alignment.
+     *
+     * @param anAlignment alignment of the buttons in the HBox
+     * @return HBox
+     */
+    private HBox createBarHBox(Pos anAlignment) {
+        HBox tmpHBox = new HBox();
+        tmpHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
+        tmpHBox.setAlignment(anAlignment);
+        tmpHBox.setPickOnBounds(false);
+        return tmpHBox;
     }
     //</editor-fold>
 }
