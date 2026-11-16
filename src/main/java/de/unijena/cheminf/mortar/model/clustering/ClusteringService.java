@@ -668,6 +668,42 @@ public class ClusteringService {
     }
     //
     /**
+     * Creates a task that performs a range scan of the given run, to be run in a background thread; the run keeps its
+     * algorithm and settings, see {@link ParameterScan#scanRange} and {@link ParameterScan#getRangeValues}.
+     *
+     * @param aRun clustering run
+     * @param aStart first value of the resolution parameter
+     * @param anEnd last value, not smaller than the start
+     * @param aStepSize step size, greater than 0
+     * @return new scan task, not started
+     * @throws NullPointerException if the run is null
+     * @throws IllegalArgumentException with a message for the user if the range is not valid for the resolution scale of
+     *                                  the run or gives too many values
+     */
+    public ParameterScanTask<ParameterScan.RangeScanResult> createRangeScanTask(ClusteringRun aRun, double aStart, double anEnd,
+                                                                               double aStepSize)
+            throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aRun, "Given run is null.");
+        return ParameterScanTask.createRangeScan(aRun, ParameterScan.getRangeValues(aRun.getResolutionScale(), aStart, anEnd, aStepSize));
+    }
+    //
+    /**
+     * Creates a task that searches the resolution of the given run whose clustering has the given number of clusters,
+     * to be run in a background thread; the run keeps its algorithm and settings, see
+     * {@link ParameterScan#searchForNumberOfClusters}.
+     *
+     * @param aRun clustering run
+     * @param aTargetNumberOfClusters wanted number of clusters, at least 1
+     * @return new scan task, not started
+     * @throws NullPointerException if the run is null
+     * @throws IllegalArgumentException with a message for the user if the target is smaller than 1
+     */
+    public ParameterScanTask<ParameterScan.TargetSearchResult> createTargetSearchTask(ClusteringRun aRun, int aTargetNumberOfClusters)
+            throws NullPointerException, IllegalArgumentException {
+        return ParameterScanTask.createTargetSearch(aRun, aTargetNumberOfClusters);
+    }
+    //
+    /**
      * Returns the available clustering algorithms in display order; their settings are the ones edited in the settings
      * window and persisted.
      *
