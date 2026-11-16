@@ -27,10 +27,22 @@ package de.unijena.cheminf.mortar.model.clustering;
 
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
+import de.unijena.cheminf.mortar.model.clustering.feature.ContinuousTransformationOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.CorrelationMethodOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.CountTransformationOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorMatrixCache;
+import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSource;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintTypeOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
@@ -43,6 +55,9 @@ import de.unijena.cheminf.mortar.preference.PreferenceContainer;
 import de.unijena.cheminf.mortar.preference.PreferenceUtil;
 
 import javafx.beans.property.Property;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.property.SimpleDoubleProperty;
+import javafx.beans.property.SimpleStringProperty;
 import javafx.scene.control.Alert;
 
 import java.io.File;
@@ -61,17 +76,30 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Service of the clustering. In this version, it owns the settings of the features (the descriptor selection, see
- * {@link DescriptorSelection}, and the aromaticity model of the descriptor calculation), persists and reloads them,
- * restores their defaults and is the entry point for the calculation of the features of a list of molecules, see
- * {@link #createFeatureCalculationTask(List, boolean)}. Calculated descriptor values are kept in a
+ * Service of the clustering. It owns the settings of the features (the descriptor selection, see
+ * {@link DescriptorSelection}, the aromaticity model of the descriptor calculation, the fragment fingerprint, the
+ * transformations and the feature filter) and of the clustering (the available algorithms with their settings and the
+ * selected algorithm), persists and reloads them, restores their defaults and is the entry point for the calculation
+ * of the features of a list of molecules (see {@link #createFeatureCalculationTask(List, boolean)}), for a clustering
+ * (see {@link #createClusteringTask(List, String, boolean)}) and for the steps "Finer" and "Coarser" of a clustering
+ * run (see {@link #createResolutionStepTask(ClusteringRun, StepDirection)}). Calculated descriptor values are kept in a
  * {@link DescriptorMatrixCache}, so that a second request for the same molecules and the same selection does not
  * calculate them again.
  * <p>
+ * The settings are grouped for the tabs of the settings window: "Features" with the fragment fingerprint
+ * ({@link #fragmentFingerprintSettingsProperties()}), the transformations ({@link #transformationSettingsProperties()})
+ * and the feature filter ({@link #featureFilterSettingsProperties()}, advanced part
+ * {@link #advancedFeatureFilterSettingsProperties()}); "Clustering" with the algorithm choice
+ * ({@link #clusteringSettingsProperties()}) and, as advanced part, the settings of every algorithm
+ * ({@link IClusteringAlgorithm#settingsProperties()} of {@link #getAvailableAlgorithms()}).
+ * <p>
  * The settings are persisted in preference container files in the subfolder {@link #CLUSTERING_SETTINGS_SUBFOLDER_NAME}
- * of the MORTAR settings directory: the general settings in {@link #CLUSTERING_SETTINGS_FILE_NAME}, the descriptor
- * selection in {@link #DESCRIPTOR_SELECTION_FILE_NAME} and the user-defined descriptor presets in
- * {@link DescriptorSelection#USER_DESCRIPTOR_PRESETS_FILE_NAME}.
+ * of the MORTAR settings directory: the general settings (aromaticity model) in {@link #CLUSTERING_SETTINGS_FILE_NAME},
+ * the descriptor selection in {@link #DESCRIPTOR_SELECTION_FILE_NAME}, the user-defined descriptor presets in
+ * {@link DescriptorSelection#USER_DESCRIPTOR_PRESETS_FILE_NAME}, the feature settings in
+ * {@link #FEATURE_SETTINGS_FILE_NAME}, the selected algorithm in {@link #SELECTED_ALGORITHM_FILE_NAME} and the settings
+ * of every algorithm in a file named {@link #ALGORITHM_SETTINGS_FILE_NAME_PREFIX} plus the name of the algorithm.
+ * Missing files and missing or unknown entries are tolerated: the respective settings keep their values.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -100,6 +128,55 @@ public class ClusteringService {
      */
     public static final IMoleculeFragmenter.CycleFinderOption CYCLE_FINDER_OPTION_DEFAULT =
             IMoleculeFragmenter.CycleFinderOption.CDK_AROMATIC_SET;
+    /**
+     * File name (without extension) of the persisted feature settings (fragment fingerprint, transformations, filter).
+     */
+    public static final String FEATURE_SETTINGS_FILE_NAME = "FeatureSettings";
+    /**
+     * File name (without extension) of the persisted selected clustering algorithm.
+     */
+    public static final String SELECTED_ALGORITHM_FILE_NAME = "SelectedClusteringAlgorithm";
+    /**
+     * Beginning of the file names (without extension) of the persisted settings of the clustering algorithms; the name
+     * of the algorithm (see {@link IClusteringAlgorithm#getName()}) follows.
+     */
+    public static final String ALGORITHM_SETTINGS_FILE_NAME_PREFIX = "ClusteringAlgorithm_";
+    /**
+     * Name of the default clustering algorithm, ART-2A with the cosine kernel.
+     */
+    public static final String ALGORITHM_NAME_DEFAULT = Art2aCosineClustering.ALGORITHM_NAME;
+    /**
+     * Default of the switch of the fragment fingerprint: used when clustering molecules with a fragmentation.
+     */
+    public static final boolean FRAGMENT_FINGERPRINT_DEFAULT = true;
+    /**
+     * Default type of the fragment fingerprint: fragment frequencies.
+     */
+    public static final FragmentFingerprintTypeOption FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT = FragmentFingerprintTypeOption.COUNT;
+    /**
+     * Default transformation of the COUNT features.
+     */
+    public static final CountTransformationOption COUNT_TRANSFORMATION_OPTION_DEFAULT = CountTransformationOption.LOG1P;
+    /**
+     * Default transformation of the CONTINUOUS features.
+     */
+    public static final ContinuousTransformationOption CONTINUOUS_TRANSFORMATION_OPTION_DEFAULT = ContinuousTransformationOption.WINSORIZE;
+    /**
+     * Default maximum fraction of missing values per feature.
+     */
+    public static final double MAXIMUM_NAN_FRACTION_DEFAULT = 0.1;
+    /**
+     * Default of the switch of the correlation filter.
+     */
+    public static final boolean CORRELATION_FILTER_DEFAULT = false;
+    /**
+     * Default threshold of the correlation filter.
+     */
+    public static final double CORRELATION_THRESHOLD_DEFAULT = 0.95;
+    /**
+     * Default correlation coefficient of the correlation filter.
+     */
+    public static final CorrelationMethodOption CORRELATION_METHOD_OPTION_DEFAULT = CorrelationMethodOption.SPEARMAN;
     //</editor-fold>
     //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
@@ -146,6 +223,77 @@ public class ClusteringService {
      * Cache of calculated descriptor values.
      */
     private final DescriptorMatrixCache descriptorMatrixCache;
+    /**
+     * Feature settings in persistence order: fragment fingerprint, transformations, filter, advanced filter.
+     */
+    private final List<Property<?>> featureSettings;
+    /**
+     * Settings of the fragment fingerprint.
+     */
+    private final List<Property<?>> fragmentFingerprintSettings;
+    /**
+     * Settings of the transformations.
+     */
+    private final List<Property<?>> transformationSettings;
+    /**
+     * Settings of the correlation filter.
+     */
+    private final List<Property<?>> featureFilterSettings;
+    /**
+     * Advanced settings of the feature filter.
+     */
+    private final List<Property<?>> advancedFeatureFilterSettings;
+    /**
+     * Settings of the clustering tab (the algorithm choice), persisted in their own file.
+     */
+    private final List<Property<?>> clusteringSettings;
+    /**
+     * Fragment fingerprint switch setting.
+     */
+    private final SimpleBooleanProperty fragmentFingerprintSetting;
+    /**
+     * Fragment fingerprint type setting.
+     */
+    private final SimpleIDisplayEnumConstantProperty fragmentFingerprintTypeSetting;
+    /**
+     * Count transformation setting.
+     */
+    private final SimpleIDisplayEnumConstantProperty countTransformationSetting;
+    /**
+     * Continuous transformation setting.
+     */
+    private final SimpleIDisplayEnumConstantProperty continuousTransformationSetting;
+    /**
+     * Correlation filter switch setting.
+     */
+    private final SimpleBooleanProperty correlationFilterSetting;
+    /**
+     * Correlation threshold setting.
+     */
+    private final SimpleDoubleProperty correlationThresholdSetting;
+    /**
+     * Correlation method setting.
+     */
+    private final SimpleIDisplayEnumConstantProperty correlationMethodSetting;
+    /**
+     * Maximum NaN fraction setting.
+     */
+    private final SimpleDoubleProperty maximumNaNFractionSetting;
+    /**
+     * Name of the selected clustering algorithm.
+     */
+    private final SimpleStringProperty selectedAlgorithmNameSetting;
+    /**
+     * Available clustering algorithms by their names, in display order.
+     */
+    private final SequencedMap<String, IClusteringAlgorithm> algorithmMap;
+    //</editor-fold>
+    //
+    //<editor-fold desc="private variables" defaultstate="collapsed">
+    /**
+     * Priority table of the correlation filter, loaded on first use.
+     */
+    private volatile DescriptorPriorityTable descriptorPriorityTable;
     //</editor-fold>
     //
     //<editor-fold desc="Constructors" defaultstate="collapsed">
@@ -185,14 +333,75 @@ public class ClusteringService {
         this.settings.addAll(this.aromaticitySettings);
         this.descriptorSelection = new DescriptorSelection(this.settingsDirectoryPath);
         this.descriptorMatrixCache = new DescriptorMatrixCache();
+        //feature settings
+        this.fragmentFingerprintSettings = new ArrayList<>(2);
+        this.transformationSettings = new ArrayList<>(2);
+        this.featureFilterSettings = new ArrayList<>(3);
+        this.advancedFeatureFilterSettings = new ArrayList<>(1);
+        this.fragmentFingerprintSetting = new SimpleBooleanProperty(this, "Fragment fingerprint setting",
+                ClusteringService.FRAGMENT_FINGERPRINT_DEFAULT);
+        this.registerSetting(this.fragmentFingerprintSettings, this.fragmentFingerprintSetting, "fragmentFingerprintSetting");
+        this.fragmentFingerprintTypeSetting = ClusteringService.createEnumSetting(this, "Fragment fingerprint type setting",
+                ClusteringService.FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT, FragmentFingerprintTypeOption.class);
+        this.registerSetting(this.fragmentFingerprintSettings, this.fragmentFingerprintTypeSetting, "fragmentFingerprintTypeSetting");
+        this.countTransformationSetting = ClusteringService.createEnumSetting(this, "Count transformation setting",
+                ClusteringService.COUNT_TRANSFORMATION_OPTION_DEFAULT, CountTransformationOption.class);
+        this.registerSetting(this.transformationSettings, this.countTransformationSetting, "countTransformationSetting");
+        this.continuousTransformationSetting = ClusteringService.createEnumSetting(this, "Continuous transformation setting",
+                ClusteringService.CONTINUOUS_TRANSFORMATION_OPTION_DEFAULT, ContinuousTransformationOption.class);
+        this.registerSetting(this.transformationSettings, this.continuousTransformationSetting, "continuousTransformationSetting");
+        this.correlationFilterSetting = new SimpleBooleanProperty(this, "Correlation filter setting", ClusteringService.CORRELATION_FILTER_DEFAULT);
+        this.registerSetting(this.featureFilterSettings, this.correlationFilterSetting, "correlationFilterSetting");
+        this.correlationThresholdSetting = ClusteringService.createFractionSetting(this, "Correlation threshold setting",
+                ClusteringService.CORRELATION_THRESHOLD_DEFAULT);
+        this.registerSetting(this.featureFilterSettings, this.correlationThresholdSetting, "correlationThresholdSetting");
+        this.correlationMethodSetting = ClusteringService.createEnumSetting(this, "Correlation method setting",
+                ClusteringService.CORRELATION_METHOD_OPTION_DEFAULT, CorrelationMethodOption.class);
+        this.registerSetting(this.featureFilterSettings, this.correlationMethodSetting, "correlationMethodSetting");
+        this.maximumNaNFractionSetting = ClusteringService.createFractionSetting(this, "Maximum NaN fraction setting",
+                ClusteringService.MAXIMUM_NAN_FRACTION_DEFAULT);
+        this.registerSetting(this.advancedFeatureFilterSettings, this.maximumNaNFractionSetting, "maximumNaNFractionSetting");
+        this.featureSettings = new ArrayList<>(8);
+        this.featureSettings.addAll(this.fragmentFingerprintSettings);
+        this.featureSettings.addAll(this.transformationSettings);
+        this.featureSettings.addAll(this.featureFilterSettings);
+        this.featureSettings.addAll(this.advancedFeatureFilterSettings);
+        //clustering algorithms and the selection; every algorithm class must be added only once (persistence by name)
+        this.algorithmMap = new LinkedHashMap<>(4);
+        for (IClusteringAlgorithm tmpAlgorithm : new IClusteringAlgorithm[] {new Art2aCosineClustering(), new Art2aEuclidClustering()}) {
+            if (this.algorithmMap.putIfAbsent(tmpAlgorithm.getName(), tmpAlgorithm) != null) {
+                throw new UnsupportedOperationException("Algorithm name " + tmpAlgorithm.getName() + " is used multiple times.");
+            }
+            PreferenceUtil.checkPropertiesForPreferenceRestrictions(tmpAlgorithm.settingsProperties());
+        }
+        this.clusteringSettings = new ArrayList<>(1);
+        this.selectedAlgorithmNameSetting = new SimpleStringProperty(this, "Clustering algorithm setting", ClusteringService.ALGORITHM_NAME_DEFAULT) {
+            @Override
+            public void set(String newValue) throws NullPointerException, IllegalArgumentException {
+                Objects.requireNonNull(newValue, "Given algorithm name is null.");
+                if (!ClusteringService.this.algorithmMap.containsKey(newValue)) {
+                    //only possible for a persisted value, the GUI offers the available algorithms only
+                    IllegalArgumentException tmpException = new IllegalArgumentException("Unknown clustering algorithm: " + newValue);
+                    ClusteringService.LOGGER.log(Level.WARNING, tmpException.toString());
+                    throw tmpException;
+                }
+                super.set(newValue);
+            }
+        };
+        this.registerSetting(this.clusteringSettings, this.selectedAlgorithmNameSetting, "selectedAlgorithmSetting");
+        this.descriptorPriorityTable = null;
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.settings);
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.descriptorSelection.settingsProperties());
+        PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.featureSettings);
+        PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.clusteringSettings);
     }
     //</editor-fold>
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
-     * Returns the general clustering settings in persistence order (in this version the aromaticity settings).
+     * Returns the general clustering settings in persistence order, persisted in {@link #CLUSTERING_SETTINGS_FILE_NAME}
+     * (the aromaticity settings; the feature and clustering settings are given by their own methods, e.g.
+     * {@link #featureSettingsProperties()} and {@link #clusteringSettingsProperties()}).
      *
      * @return unmodifiable list of settings
      */
@@ -278,11 +487,38 @@ public class ClusteringService {
     }
     //
     /**
-     * Restores the default values of all settings; the user-defined descriptor presets are kept.
+     * Restores the default values of all settings, including the feature settings, the selected algorithm and the
+     * settings of all algorithms; the user-defined descriptor presets are kept.
      */
     public void restoreDefaultSettings() {
         this.restoreDefaultAromaticitySettings();
         this.descriptorSelection.restoreDefaultSettings();
+        this.restoreDefaultFeatureSettings();
+        this.restoreDefaultClusteringSettings();
+    }
+    //
+    /**
+     * Restores the default values of the feature settings (fragment fingerprint, transformations, feature filter).
+     */
+    public void restoreDefaultFeatureSettings() {
+        this.fragmentFingerprintSetting.set(ClusteringService.FRAGMENT_FINGERPRINT_DEFAULT);
+        this.fragmentFingerprintTypeSetting.set(ClusteringService.FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT);
+        this.countTransformationSetting.set(ClusteringService.COUNT_TRANSFORMATION_OPTION_DEFAULT);
+        this.continuousTransformationSetting.set(ClusteringService.CONTINUOUS_TRANSFORMATION_OPTION_DEFAULT);
+        this.correlationFilterSetting.set(ClusteringService.CORRELATION_FILTER_DEFAULT);
+        this.correlationThresholdSetting.set(ClusteringService.CORRELATION_THRESHOLD_DEFAULT);
+        this.correlationMethodSetting.set(ClusteringService.CORRELATION_METHOD_OPTION_DEFAULT);
+        this.maximumNaNFractionSetting.set(ClusteringService.MAXIMUM_NAN_FRACTION_DEFAULT);
+    }
+    //
+    /**
+     * Restores the default algorithm and the default settings of all algorithms.
+     */
+    public void restoreDefaultClusteringSettings() {
+        this.selectedAlgorithmNameSetting.set(ClusteringService.ALGORITHM_NAME_DEFAULT);
+        for (IClusteringAlgorithm tmpAlgorithm : this.algorithmMap.values()) {
+            tmpAlgorithm.restoreDefaultSettings();
+        }
     }
     //
     /**
@@ -321,13 +557,338 @@ public class ClusteringService {
     }
     //
     /**
-     * Creates the feature sources of the current settings in column order; in this version only the descriptor source.
+     * Creates the feature sources of the current settings for molecules without fragmentation, i.e. only the
+     * descriptor source; same as {@link #createFeatureSources(String, boolean)} without fragmentation name.
      *
      * @param anIsParallelCalculation true: the molecules are calculated in parallel
      * @return list of feature sources
      */
     public List<IFeatureSource> createFeatureSources(boolean anIsParallelCalculation) {
-        return List.of(this.createDescriptorSource(anIsParallelCalculation));
+        return this.createFeatureSources(null, anIsParallelCalculation);
+    }
+    //
+    /**
+     * Creates the feature sources of the current settings in column order: the fragment fingerprint of the given
+     * fragmentation (if a fragmentation name is given and the fragment fingerprint is switched on), then the descriptor
+     * source (descriptors and CDK fingerprints of the current selection). The sources are snapshots that are not
+     * affected by later changes of the settings.
+     *
+     * @param aFragmentationName name of the fragmentation whose fragment fingerprint is used; null for molecules
+     *                           without fragmentation (no fragment fingerprint)
+     * @param anIsParallelCalculation true: the descriptors of the molecules are calculated in parallel
+     * @return unmodifiable list of feature sources
+     */
+    public List<IFeatureSource> createFeatureSources(String aFragmentationName, boolean anIsParallelCalculation) {
+        List<IFeatureSource> tmpSources = new ArrayList<>(2);
+        if (aFragmentationName != null && this.isFragmentFingerprintUsed()) {
+            tmpSources.add(this.createFragmentFingerprintSource(aFragmentationName));
+        }
+        tmpSources.add(this.createDescriptorSource(anIsParallelCalculation));
+        return Collections.unmodifiableList(tmpSources);
+    }
+    //
+    /**
+     * Creates the fragment fingerprint source of the given fragmentation with the current fingerprint type,
+     * regardless of the switch of the fragment fingerprint.
+     *
+     * @param aFragmentationName name of the fragmentation
+     * @return fragment fingerprint source
+     * @throws NullPointerException if the name is null
+     */
+    public FragmentFingerprintSource createFragmentFingerprintSource(String aFragmentationName) throws NullPointerException {
+        return new FragmentFingerprintSource(aFragmentationName, this.getFragmentFingerprintType());
+    }
+    //
+    /**
+     * Creates the preprocessing settings of the current feature settings (transformations and feature filter with the
+     * default descriptor priority table); a snapshot that is not affected by later changes of the settings.
+     *
+     * @return preprocessing settings
+     */
+    public FeaturePreprocessing createFeaturePreprocessing() {
+        return new FeaturePreprocessing(
+                ((CountTransformationOption) this.countTransformationSetting.get()).getTransformation(),
+                ((ContinuousTransformationOption) this.continuousTransformationSetting.get()).getTransformation(),
+                this.maximumNaNFractionSetting.get(),
+                this.correlationFilterSetting.get(),
+                this.correlationThresholdSetting.get(),
+                ((CorrelationMethodOption) this.correlationMethodSetting.get()).getMethod(),
+                this.getDescriptorPriorityTable());
+    }
+    //
+    /**
+     * Creates a task that clusters the given molecules with the current settings and the selected algorithm, to be run
+     * in a background thread: from a fragments or items tab with the fragment fingerprint of the fragmentation of the
+     * tab (if switched on), from the molecules or descriptors tab without fragmentation.
+     *
+     * @param aMoleculeList molecules, at least one
+     * @param aFragmentationName name of the fragmentation whose fragment fingerprint is used; null for none
+     * @param anIsParallelCalculation true: the descriptors of the molecules are calculated in parallel
+     * @return new clustering task, not started
+     * @throws NullPointerException if the list or a molecule is null
+     * @throws IllegalArgumentException if no molecule is given
+     */
+    public ClusteringTask createClusteringTask(List<MoleculeDataModel> aMoleculeList, String aFragmentationName, boolean anIsParallelCalculation)
+            throws NullPointerException, IllegalArgumentException {
+        boolean tmpIsFragmentFingerprintUsed = aFragmentationName != null && this.isFragmentFingerprintUsed();
+        return this.createClusteringTask(aMoleculeList, this.createFeatureSources(aFragmentationName, anIsParallelCalculation),
+                tmpIsFragmentFingerprintUsed ? aFragmentationName : null);
+    }
+    //
+    /**
+     * Creates a task that clusters the given molecules with the given feature sources (e.g. a descriptor source with
+     * the descriptors of a descriptor table, see {@link #createDescriptorSource(Descriptor[], boolean)}), the current
+     * preprocessing settings and the selected algorithm.
+     *
+     * @param aMoleculeList molecules, at least one
+     * @param aFeatureSourceList feature sources in column order
+     * @param aFragmentationName name of the fragmentation whose fragment fingerprint is among the sources, null if none
+     *                           (only stored in the run)
+     * @return new clustering task, not started
+     * @throws NullPointerException if the list, a molecule, the source list or a source is null
+     * @throws IllegalArgumentException if no molecule is given
+     */
+    public ClusteringTask createClusteringTask(List<MoleculeDataModel> aMoleculeList, List<IFeatureSource> aFeatureSourceList,
+                                               String aFragmentationName) throws NullPointerException, IllegalArgumentException {
+        return new ClusteringTask(aMoleculeList, aFeatureSourceList, this.createFeaturePreprocessing(), this.getSelectedAlgorithm(),
+                aFragmentationName);
+    }
+    //
+    /**
+     * Creates a task that performs the step "Finer" or "Coarser" from the current result of the given run, to be run in
+     * a background thread; the run keeps its algorithm and settings, see {@link ClusteringRun#step}.
+     *
+     * @param aRun clustering run
+     * @param aDirection direction of the step
+     * @return new step task, not started
+     * @throws NullPointerException if a parameter is null
+     */
+    public ResolutionStepTask createResolutionStepTask(ClusteringRun aRun, StepDirection aDirection) throws NullPointerException {
+        return new ResolutionStepTask(aRun, aDirection);
+    }
+    //
+    /**
+     * Returns the available clustering algorithms in display order; their settings are the ones edited in the settings
+     * window and persisted.
+     *
+     * @return unmodifiable list of algorithms
+     */
+    public List<IClusteringAlgorithm> getAvailableAlgorithms() {
+        return List.copyOf(this.algorithmMap.values());
+    }
+    //
+    /**
+     * Returns the available algorithm with the given name.
+     *
+     * @param anAlgorithmName stable name of the algorithm, see {@link IClusteringAlgorithm#getName()}
+     * @return algorithm
+     * @throws IllegalArgumentException if there is no algorithm with this name
+     */
+    public IClusteringAlgorithm getAlgorithm(String anAlgorithmName) throws IllegalArgumentException {
+        IClusteringAlgorithm tmpAlgorithm = this.algorithmMap.get(anAlgorithmName);
+        if (tmpAlgorithm == null) {
+            throw new IllegalArgumentException("Unknown clustering algorithm: " + anAlgorithmName);
+        }
+        return tmpAlgorithm;
+    }
+    //
+    /**
+     * Returns the selected algorithm (the instance whose settings are edited, not a copy).
+     *
+     * @return selected algorithm
+     */
+    public IClusteringAlgorithm getSelectedAlgorithm() {
+        return this.algorithmMap.get(this.selectedAlgorithmNameSetting.get());
+    }
+    //
+    /**
+     * Selects the algorithm with the given name.
+     *
+     * @param anAlgorithmName stable name of the algorithm
+     * @throws NullPointerException if the name is null
+     * @throws IllegalArgumentException if there is no algorithm with this name
+     */
+    public void setSelectedAlgorithm(String anAlgorithmName) throws NullPointerException, IllegalArgumentException {
+        this.selectedAlgorithmNameSetting.set(anAlgorithmName);
+    }
+    //
+    /**
+     * Returns the setting with the name of the selected algorithm (see {@link IClusteringAlgorithm#getName()}); only
+     * names of available algorithms can be set.
+     *
+     * @return selected algorithm setting
+     */
+    public SimpleStringProperty selectedAlgorithmNameProperty() {
+        return this.selectedAlgorithmNameSetting;
+    }
+    //
+    /**
+     * Returns the feature settings in persistence order: fragment fingerprint, transformations, feature filter and its
+     * advanced part.
+     *
+     * @return unmodifiable list of settings
+     */
+    public List<Property<?>> featureSettingsProperties() {
+        return Collections.unmodifiableList(this.featureSettings);
+    }
+    //
+    /**
+     * Returns the settings of the fragment fingerprint: the switch and the type (count or bit).
+     *
+     * @return unmodifiable list of settings
+     */
+    public List<Property<?>> fragmentFingerprintSettingsProperties() {
+        return Collections.unmodifiableList(this.fragmentFingerprintSettings);
+    }
+    //
+    /**
+     * Returns the settings of the transformations of the count and of the continuous features.
+     *
+     * @return unmodifiable list of settings
+     */
+    public List<Property<?>> transformationSettingsProperties() {
+        return Collections.unmodifiableList(this.transformationSettings);
+    }
+    //
+    /**
+     * Returns the settings of the feature filter shown by default: the correlation filter switch, its threshold and its
+     * correlation coefficient.
+     *
+     * @return unmodifiable list of settings
+     */
+    public List<Property<?>> featureFilterSettingsProperties() {
+        return Collections.unmodifiableList(this.featureFilterSettings);
+    }
+    //
+    /**
+     * Returns the advanced settings of the feature filter: the maximum fraction of missing values.
+     *
+     * @return unmodifiable list of settings
+     */
+    public List<Property<?>> advancedFeatureFilterSettingsProperties() {
+        return Collections.unmodifiableList(this.advancedFeatureFilterSettings);
+    }
+    //
+    /**
+     * Returns the settings of the clustering tab: the algorithm choice (see {@link #selectedAlgorithmNameProperty()});
+     * the settings of every algorithm are given by the algorithm itself.
+     *
+     * @return unmodifiable list of settings
+     */
+    public List<Property<?>> clusteringSettingsProperties() {
+        return Collections.unmodifiableList(this.clusteringSettings);
+    }
+    //
+    /**
+     * Returns the fragment fingerprint switch setting.
+     *
+     * @return setting
+     */
+    public SimpleBooleanProperty fragmentFingerprintProperty() {
+        return this.fragmentFingerprintSetting;
+    }
+    //
+    /**
+     * Returns the fragment fingerprint type setting, whose values are {@link FragmentFingerprintTypeOption}s.
+     *
+     * @return setting
+     */
+    public SimpleIDisplayEnumConstantProperty fragmentFingerprintTypeProperty() {
+        return this.fragmentFingerprintTypeSetting;
+    }
+    //
+    /**
+     * Returns the count transformation setting, whose values are {@link CountTransformationOption}s.
+     *
+     * @return setting
+     */
+    public SimpleIDisplayEnumConstantProperty countTransformationProperty() {
+        return this.countTransformationSetting;
+    }
+    //
+    /**
+     * Returns the continuous transformation setting, whose values are {@link ContinuousTransformationOption}s.
+     *
+     * @return setting
+     */
+    public SimpleIDisplayEnumConstantProperty continuousTransformationProperty() {
+        return this.continuousTransformationSetting;
+    }
+    //
+    /**
+     * Returns the correlation filter switch setting.
+     *
+     * @return setting
+     */
+    public SimpleBooleanProperty correlationFilterProperty() {
+        return this.correlationFilterSetting;
+    }
+    //
+    /**
+     * Returns the correlation threshold setting, in [0,1].
+     *
+     * @return setting
+     */
+    public SimpleDoubleProperty correlationThresholdProperty() {
+        return this.correlationThresholdSetting;
+    }
+    //
+    /**
+     * Returns the correlation method setting, whose values are {@link CorrelationMethodOption}s.
+     *
+     * @return setting
+     */
+    public SimpleIDisplayEnumConstantProperty correlationMethodProperty() {
+        return this.correlationMethodSetting;
+    }
+    //
+    /**
+     * Returns the maximum NaN fraction setting, in [0,1].
+     *
+     * @return setting
+     */
+    public SimpleDoubleProperty maximumNaNFractionProperty() {
+        return this.maximumNaNFractionSetting;
+    }
+    //
+    /**
+     * Returns whether the fragment fingerprint is used when molecules with a fragmentation are clustered.
+     *
+     * @return true if the fragment fingerprint is switched on
+     */
+    public boolean isFragmentFingerprintUsed() {
+        return this.fragmentFingerprintSetting.get();
+    }
+    //
+    /**
+     * Returns the type of the fragment fingerprint columns, BIT or COUNT.
+     *
+     * @return feature type
+     */
+    public FeatureType getFragmentFingerprintType() {
+        return ((FragmentFingerprintTypeOption) this.fragmentFingerprintTypeSetting.get()).getFeatureType();
+    }
+    //
+    /**
+     * Returns the priority table of the correlation filter, loaded from its resource on first use; if it cannot be
+     * loaded, the problem is logged and a table without entries is used (the filter then keeps the first column of a
+     * correlated pair).
+     *
+     * @return descriptor priority table
+     */
+    public DescriptorPriorityTable getDescriptorPriorityTable() {
+        DescriptorPriorityTable tmpTable = this.descriptorPriorityTable;
+        if (tmpTable == null) {
+            try {
+                tmpTable = DescriptorPriorityTable.loadDefaultTable();
+            } catch (IOException | IllegalArgumentException anException) {
+                ClusteringService.LOGGER.log(Level.WARNING, String.format("Descriptor priority table could not be loaded: %s",
+                        anException.toString()), anException);
+                tmpTable = DescriptorPriorityTable.empty();
+            }
+            this.descriptorPriorityTable = tmpTable;
+        }
+        return tmpTable;
     }
     //
     /**
@@ -391,8 +952,9 @@ public class ClusteringService {
     }
     //
     /**
-     * Persists the general settings, the descriptor selection and the user-defined descriptor presets in the settings
-     * directory. Failures are logged and shown to the user, as done for the fragmenter settings.
+     * Persists the general settings, the descriptor selection, the user-defined descriptor presets, the feature
+     * settings, the selected algorithm and the settings of every algorithm in the settings directory. Failures are
+     * logged and shown to the user, as done for the fragmenter settings.
      */
     public void persistSettings() {
         File tmpDirectory = new File(this.settingsDirectoryPath);
@@ -422,10 +984,12 @@ public class ClusteringService {
     }
     //
     /**
-     * Reloads the user-defined descriptor presets, the general settings and the descriptor selection, in this order, so
-     * that a persisted selection of a user-defined preset can be resolved and the preset is applied before the check
-     * boxes are set. If a file is missing or cannot be read, the respective settings keep their values and the problem
-     * is logged.
+     * Reloads the user-defined descriptor presets, the general settings, the descriptor selection, the feature
+     * settings, the selected algorithm and the settings of every algorithm, in this order, so that a persisted selection
+     * of a user-defined preset can be resolved and the preset is applied before the check boxes are set. If a file is
+     * missing or cannot be read, the respective settings keep their values and the problem is logged; entries of
+     * unknown settings are ignored, missing entries and entries with invalid values (e.g. the name of an algorithm that
+     * no longer exists) leave the respective setting unchanged.
      */
     public void reloadSettings() {
         this.descriptorSelection.reloadUserDescriptorPresets();
@@ -462,19 +1026,54 @@ public class ClusteringService {
     //
     /**
      * Returns the persisted settings lists by the names of their files, in the order in which they are written and
-     * reloaded: the general settings, then the descriptor selection (the preset first).
+     * reloaded: the general settings, the descriptor selection (the preset first), the feature settings, the selected
+     * algorithm and the settings of every algorithm.
      *
      * @return file names (without extension) and settings lists
      */
     private SequencedMap<String, List<Property<?>>> getPersistedSettingsMap() {
-        SequencedMap<String, List<Property<?>>> tmpMap = new LinkedHashMap<>(4);
+        SequencedMap<String, List<Property<?>>> tmpMap = new LinkedHashMap<>(8);
         tmpMap.put(ClusteringService.CLUSTERING_SETTINGS_FILE_NAME, this.settings);
         tmpMap.put(ClusteringService.DESCRIPTOR_SELECTION_FILE_NAME, this.descriptorSelection.settingsProperties());
+        tmpMap.put(ClusteringService.FEATURE_SETTINGS_FILE_NAME, this.featureSettings);
+        tmpMap.put(ClusteringService.SELECTED_ALGORITHM_FILE_NAME, this.clusteringSettings);
+        for (IClusteringAlgorithm tmpAlgorithm : this.algorithmMap.values()) {
+            tmpMap.put(ClusteringService.ALGORITHM_SETTINGS_FILE_NAME_PREFIX + tmpAlgorithm.getName(), tmpAlgorithm.settingsProperties());
+        }
         return tmpMap;
     }
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Creates a decimal setting with values in [0,1] that logs an illegal value and shows it to the user, as done for
+     * the fragmenter settings.
+     *
+     * @param aBean bean of the setting
+     * @param aName setting name (must be a valid preference name)
+     * @param aDefault default value
+     * @return new setting
+     */
+    private static SimpleDoubleProperty createFractionSetting(Object aBean, String aName, double aDefault) {
+        return new SimpleDoubleProperty(aBean, aName, aDefault) {
+            @Override
+            public void set(double newValue) throws IllegalArgumentException {
+                if (!(newValue >= 0.0 && newValue <= 1.0)) {
+                    IllegalArgumentException tmpException = new IllegalArgumentException(String.format(
+                            "%s must be in [0,1] but is %s.", this.getName(), newValue));
+                    ClusteringService.LOGGER.log(Level.WARNING, tmpException.toString(), tmpException);
+                    GuiUtil.guiExceptionAlert(Message.get("Fragmenter.IllegalSettingValue.Title"),
+                            Message.get("Fragmenter.IllegalSettingValue.Header"),
+                            tmpException.toString(),
+                            tmpException);
+                    //re-throws the exception to properly reset the binding
+                    throw tmpException;
+                }
+                super.set(newValue);
+            }
+        };
+    }
+    //
     /**
      * Creates an enum setting that logs an illegal value and shows it to the user, as done for the fragmenter
      * settings.

@@ -25,19 +25,40 @@
 
 package de.unijena.cheminf.mortar.model.clustering;
 
+import de.unijena.cheminf.mortar.model.clustering.algorithm.AbstractArt2aClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.CircularFingerprintRadiusOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.CircularFingerprintTypeOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.ContinuousTransformationOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.CorrelationMethodOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.CountTransformationOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPresetOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSource;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureKind;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureTransformation;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintTypeOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.IMoleculeFragmenter;
 import de.unijena.cheminf.mortar.model.util.BasicDefinitions;
+import de.unijena.cheminf.mortar.preference.PreferenceUtil;
 
 import javafx.beans.property.Property;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.property.SimpleDoubleProperty;
+import javafx.beans.property.SimpleIntegerProperty;
+import javafx.beans.property.SimpleStringProperty;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -45,9 +66,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -214,5 +237,189 @@ class ClusteringServiceTest {
         FeatureMatrix tmpTaskResult = tmpTask.call();
         Assertions.assertEquals(tmpMatrix.getColumns(), tmpTaskResult.getColumns());
         Assertions.assertSame(tmpMolecules.getFirst(), tmpTaskResult.getMolecule(0));
+    }
+    //
+    /**
+     * Tests the defaults, groups, display names and tooltips of the feature and clustering settings and the available
+     * algorithms.
+     */
+    @Test
+    void testFeatureAndClusteringSettingsDefaults() {
+        ClusteringService tmpService = this.createService();
+        Assertions.assertTrue(tmpService.isFragmentFingerprintUsed());
+        Assertions.assertEquals(FeatureType.COUNT, tmpService.getFragmentFingerprintType());
+        Assertions.assertEquals(CountTransformationOption.LOG1P, tmpService.countTransformationProperty().get());
+        Assertions.assertEquals(ContinuousTransformationOption.WINSORIZE, tmpService.continuousTransformationProperty().get());
+        Assertions.assertFalse(tmpService.correlationFilterProperty().get());
+        Assertions.assertEquals(0.95, tmpService.correlationThresholdProperty().get());
+        Assertions.assertEquals(CorrelationMethodOption.SPEARMAN, tmpService.correlationMethodProperty().get());
+        Assertions.assertEquals(0.1, tmpService.maximumNaNFractionProperty().get());
+        Assertions.assertEquals(List.of(tmpService.fragmentFingerprintProperty(), tmpService.fragmentFingerprintTypeProperty()),
+                tmpService.fragmentFingerprintSettingsProperties());
+        Assertions.assertEquals(List.of(tmpService.countTransformationProperty(), tmpService.continuousTransformationProperty()),
+                tmpService.transformationSettingsProperties());
+        Assertions.assertEquals(List.of(tmpService.correlationFilterProperty(), tmpService.correlationThresholdProperty(),
+                tmpService.correlationMethodProperty()), tmpService.featureFilterSettingsProperties());
+        Assertions.assertEquals(List.of(tmpService.maximumNaNFractionProperty()), tmpService.advancedFeatureFilterSettingsProperties());
+        Assertions.assertEquals(8, tmpService.featureSettingsProperties().size());
+        Assertions.assertEquals(List.of(tmpService.selectedAlgorithmNameProperty()), tmpService.clusteringSettingsProperties());
+        for (List<Property<?>> tmpList : List.of(tmpService.featureSettingsProperties(), tmpService.clusteringSettingsProperties())) {
+            for (Property<?> tmpSetting : tmpList) {
+                Assertions.assertFalse(tmpService.getSettingNameToDisplayNameMap().get(tmpSetting.getName()).isBlank(), tmpSetting.getName());
+                Assertions.assertFalse(tmpService.getSettingNameToTooltipTextMap().get(tmpSetting.getName()).isBlank(), tmpSetting.getName());
+            }
+        }
+        Assertions.assertEquals(List.of(Art2aCosineClustering.ALGORITHM_NAME, Art2aEuclidClustering.ALGORITHM_NAME),
+                tmpService.getAvailableAlgorithms().stream().map(IClusteringAlgorithm::getName).toList());
+        Assertions.assertEquals(Art2aCosineClustering.ALGORITHM_NAME, tmpService.getSelectedAlgorithm().getName());
+        Assertions.assertSame(tmpService.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME), tmpService.getAvailableAlgorithms().get(1));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpService.getAlgorithm("K_MEANS"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpService.setSelectedAlgorithm("K_MEANS"));
+        tmpService.setSelectedAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
+        Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpService.getSelectedAlgorithm().getName());
+    }
+    //
+    /**
+     * Tests the persistence round trip of the feature settings, the selected algorithm and the settings of each
+     * algorithm (each kernel keeps its own convergence threshold), and the restoration of their defaults.
+     */
+    @Test
+    void testFeatureAndAlgorithmSettingsRoundTrip() {
+        ClusteringService tmpService = this.createService();
+        tmpService.fragmentFingerprintProperty().set(false);
+        tmpService.fragmentFingerprintTypeProperty().set(FragmentFingerprintTypeOption.BIT);
+        tmpService.countTransformationProperty().set(CountTransformationOption.SQRT);
+        tmpService.continuousTransformationProperty().set(ContinuousTransformationOption.NONE);
+        tmpService.correlationFilterProperty().set(true);
+        tmpService.correlationThresholdProperty().set(0.8);
+        tmpService.correlationMethodProperty().set(CorrelationMethodOption.PEARSON);
+        tmpService.maximumNaNFractionProperty().set(0.25);
+        tmpService.setSelectedAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
+        AbstractArt2aClustering tmpCosine = (AbstractArt2aClustering) tmpService.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME);
+        AbstractArt2aClustering tmpEuclid = (AbstractArt2aClustering) tmpService.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
+        tmpCosine.convergenceThresholdProperty().set(0.95);
+        tmpCosine.maximumNumberOfEpochsProperty().set(20);
+        tmpEuclid.convergenceThresholdProperty().set(0.3);
+        tmpEuclid.randomSeedProperty().set(5);
+        tmpEuclid.offsetForContrastEnhancementProperty().set(2.5);
+        tmpService.persistSettings();
+        for (String tmpFileName : List.of(ClusteringService.FEATURE_SETTINGS_FILE_NAME, ClusteringService.SELECTED_ALGORITHM_FILE_NAME,
+                ClusteringService.ALGORITHM_SETTINGS_FILE_NAME_PREFIX + Art2aCosineClustering.ALGORITHM_NAME,
+                ClusteringService.ALGORITHM_SETTINGS_FILE_NAME_PREFIX + Art2aEuclidClustering.ALGORITHM_NAME)) {
+            Assertions.assertTrue(Files.isRegularFile(this.tempDirectory.resolve(tmpFileName + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION)),
+                    tmpFileName);
+        }
+        ClusteringService tmpReloaded = this.createService();
+        tmpReloaded.reloadSettings();
+        for (int i = 0; i < tmpService.featureSettingsProperties().size(); i++) {
+            Assertions.assertEquals(tmpService.featureSettingsProperties().get(i).getValue(), tmpReloaded.featureSettingsProperties().get(i).getValue());
+        }
+        Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpReloaded.getSelectedAlgorithm().getName());
+        for (IClusteringAlgorithm tmpAlgorithm : tmpService.getAvailableAlgorithms()) {
+            IClusteringAlgorithm tmpReloadedAlgorithm = tmpReloaded.getAlgorithm(tmpAlgorithm.getName());
+            for (int i = 0; i < tmpAlgorithm.settingsProperties().size(); i++) {
+                Assertions.assertEquals(tmpAlgorithm.settingsProperties().get(i).getValue(), tmpReloadedAlgorithm.settingsProperties().get(i).getValue(),
+                        tmpAlgorithm.getName() + " " + tmpAlgorithm.settingsProperties().get(i).getName());
+            }
+        }
+        Assertions.assertEquals(0.95, ((AbstractArt2aClustering) tmpReloaded.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME))
+                .convergenceThresholdProperty().get());
+        Assertions.assertEquals(0.3, ((AbstractArt2aClustering) tmpReloaded.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME))
+                .convergenceThresholdProperty().get());
+        FeaturePreprocessing tmpPreprocessing = tmpReloaded.createFeaturePreprocessing();
+        Assertions.assertEquals(FeatureTransformation.SQRT, tmpPreprocessing.countTransformation());
+        Assertions.assertEquals(FeatureTransformation.NONE, tmpPreprocessing.continuousTransformation());
+        Assertions.assertTrue(tmpPreprocessing.isCorrelationFilterEnabled());
+        Assertions.assertEquals(0.8, tmpPreprocessing.correlationThreshold());
+        Assertions.assertEquals(FeatureFilter.CorrelationMethod.PEARSON, tmpPreprocessing.correlationMethod());
+        Assertions.assertEquals(0.25, tmpPreprocessing.maximumNaNFraction());
+        //defaults
+        tmpReloaded.restoreDefaultSettings();
+        Assertions.assertTrue(tmpReloaded.isFragmentFingerprintUsed());
+        Assertions.assertEquals(0.1, tmpReloaded.maximumNaNFractionProperty().get());
+        Assertions.assertEquals(Art2aCosineClustering.ALGORITHM_NAME, tmpReloaded.getSelectedAlgorithm().getName());
+        Assertions.assertEquals(0.99, ((AbstractArt2aClustering) tmpReloaded.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME))
+                .convergenceThresholdProperty().get());
+        Assertions.assertEquals(1, ((AbstractArt2aClustering) tmpReloaded.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME))
+                .randomSeedProperty().get());
+    }
+    //
+    /**
+     * Tests that the reload is robust: unknown entries are ignored, missing entries and an unknown algorithm name leave
+     * the respective settings unchanged.
+     *
+     * @throws Exception if the test files cannot be written
+     */
+    @Test
+    void testReloadIgnoresUnknownAndMissingEntries() throws Exception {
+        String tmpDirectory = this.tempDirectory.toString() + java.io.File.separator;
+        List<Property<?>> tmpSelectionFile = List.of(new SimpleStringProperty(this, "Clustering algorithm setting", "K_MEANS"),
+                new SimpleIntegerProperty(this, "Unknown setting", 3));
+        PreferenceUtil.translateJavaFxPropertiesToPreferences(tmpSelectionFile, tmpDirectory + ClusteringService.SELECTED_ALGORITHM_FILE_NAME
+                + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION).writeRepresentation();
+        List<Property<?>> tmpAlgorithmFile = List.of(new SimpleIntegerProperty(this, "Random seed setting", 7),
+                new SimpleBooleanProperty(this, "Unknown setting", true));
+        PreferenceUtil.translateJavaFxPropertiesToPreferences(tmpAlgorithmFile, tmpDirectory + ClusteringService.ALGORITHM_SETTINGS_FILE_NAME_PREFIX
+                + Art2aEuclidClustering.ALGORITHM_NAME + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION).writeRepresentation();
+        List<Property<?>> tmpFeatureFile = List.of(new SimpleDoubleProperty(this, "Maximum NaN fraction setting", 0.5),
+                new SimpleStringProperty(this, "Count transformation setting", "UNKNOWN_OPTION"));
+        PreferenceUtil.translateJavaFxPropertiesToPreferences(tmpFeatureFile, tmpDirectory + ClusteringService.FEATURE_SETTINGS_FILE_NAME
+                + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION).writeRepresentation();
+        ClusteringService tmpService = this.createService();
+        tmpService.reloadSettings();
+        Assertions.assertEquals(Art2aCosineClustering.ALGORITHM_NAME, tmpService.getSelectedAlgorithm().getName());
+        AbstractArt2aClustering tmpEuclid = (AbstractArt2aClustering) tmpService.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
+        Assertions.assertEquals(7, tmpEuclid.randomSeedProperty().get());
+        Assertions.assertEquals(0.1, tmpEuclid.convergenceThresholdProperty().get());
+        Assertions.assertEquals(1, ((AbstractArt2aClustering) tmpService.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME)).randomSeedProperty().get());
+        Assertions.assertEquals(0.5, tmpService.maximumNaNFractionProperty().get());
+        Assertions.assertEquals(CountTransformationOption.LOG1P, tmpService.countTransformationProperty().get());
+    }
+    //
+    /**
+     * Tests the feature sources with and without fragmentation and the switch of the fragment fingerprint, the
+     * clustering task of the service and the step task.
+     *
+     * @throws Exception if the clustering fails
+     */
+    @Test
+    void testFeatureSourcesAndClusteringTask() throws Exception {
+        ClusteringService tmpService = this.createService();
+        Assertions.assertEquals(List.of(DescriptorSource.ID), tmpService.createFeatureSources(false).stream().map(IFeatureSource::getId).toList());
+        Assertions.assertEquals(List.of(FragmentFingerprintSource.ID, DescriptorSource.ID),
+                tmpService.createFeatureSources("Frag", false).stream().map(IFeatureSource::getId).toList());
+        tmpService.fragmentFingerprintProperty().set(false);
+        Assertions.assertEquals(List.of(DescriptorSource.ID), tmpService.createFeatureSources("Frag", false).stream().map(IFeatureSource::getId).toList());
+        Assertions.assertNull(tmpService.createClusteringTask(ClusteringServiceTest.createMolecules(), "Frag", false).getFragmentationName());
+        tmpService.fragmentFingerprintProperty().set(true);
+        tmpService.fragmentFingerprintTypeProperty().set(FragmentFingerprintTypeOption.BIT);
+        Assertions.assertEquals(FeatureType.BIT, tmpService.createFragmentFingerprintSource("Frag").getFeatureType());
+        //molecules with fragments, clustered with the fragment fingerprint and two descriptors
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        String[] tmpSmiles = new String[] {"c1ccccc1O", "c1ccccc1N", "CCO", "CCCO", "CC(=O)O", "CCC(=O)O"};
+        String[] tmpFragments = new String[] {"c1ccccc1", "c1ccccc1", "CO", "CO", "C(=O)O", "C(=O)O"};
+        for (int i = 0; i < tmpSmiles.length; i++) {
+            MoleculeDataModel tmpMolecule = new MoleculeDataModel(tmpSmiles[i], "m" + i, new HashMap<>());
+            tmpMolecule.getFragmentFrequencies().put("Frag", Map.of(tmpFragments[i], 1, "C", i % 3 + 1));
+            tmpMolecules.add(tmpMolecule);
+        }
+        DescriptorSelection tmpSelection = tmpService.getDescriptorSelection();
+        tmpSelection.applyDescriptorPreset(DescriptorPresetOption.NONE);
+        tmpSelection.setDescriptorSelected(Descriptor.TPSA, true);
+        tmpSelection.setDescriptorSelected(Descriptor.X_LOG_P, true);
+        tmpService.setSelectedAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
+        ClusteringTask tmpTask = tmpService.createClusteringTask(tmpMolecules, "Frag", false);
+        Assertions.assertEquals("Frag", tmpTask.getFragmentationName());
+        Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpTask.getAlgorithmName());
+        ClusteringRun tmpRun = tmpTask.call();
+        Assertions.assertEquals(6, tmpRun.getResult().getRowCount());
+        Assertions.assertEquals(List.of("C", "C(=O)O", "CO", "c1ccccc1"), tmpRun.getRawMatrix().getColumns().subList(0, 4).stream()
+                .map(FeatureColumn::name).toList());
+        Assertions.assertEquals(FeatureKind.FRAGMENT, tmpRun.getPreparedMatrix().getColumn(0).kind());
+        Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpRun.getAlgorithmName());
+        ResolutionStepTask tmpStepTask = tmpService.createResolutionStepTask(tmpRun, StepDirection.FINER);
+        ResolutionStepResult tmpStep = tmpStepTask.call();
+        Assertions.assertNotEquals(ResolutionStepResult.Status.CANCELLED, tmpStep.status());
+        Assertions.assertFalse(tmpStep.evaluatedResults().isEmpty());
     }
 }
