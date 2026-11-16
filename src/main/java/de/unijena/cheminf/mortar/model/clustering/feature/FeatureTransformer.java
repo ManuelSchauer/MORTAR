@@ -25,13 +25,23 @@
 
 package de.unijena.cheminf.mortar.model.clustering.feature;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Applies {@link FeatureTransformation}s to the columns of a {@link FeatureMatrix} depending on their
  * {@link FeatureType}: COUNT columns get the count transformation, CONTINUOUS columns the continuous transformation,
  * BIT columns are never transformed. NaN values stay NaN.
+ * <p>
+ * LOG1P and SQRT are not defined for negative values. A column of the type COUNT is expected to be non-negative, but a
+ * descriptor component typed COUNT can be negative for some molecules (e.g. charged species). Such a column is left
+ * untransformed instead of aborting the clustering; it is reported in {@link TransformationResult#untransformedColumns()}
+ * and logged.
  * <p>
  * The columns of the transformed matrix keep their type, so that the {@link FeatureFilter} still knows which columns
  * are bits; a COUNT column transformed with LOG1P or SQRT therefore keeps the type COUNT although its values are no
@@ -41,6 +51,30 @@ import java.util.Objects;
  * @version 1.0.0.0
  */
 public final class FeatureTransformer {
+    //<editor-fold desc="Record TransformationResult" defaultstate="collapsed">
+    /**
+     * Result of a transformation of a feature matrix.
+     *
+     * @param transformedMatrix transformed matrix, the given matrix itself if no column was transformed
+     * @param untransformedColumns columns that were left untransformed because LOG1P or SQRT was requested and they
+     *                             contain negative values, in column order (in practice COUNT columns, the settings
+     *                             offer LOG1P and SQRT only for them); unmodifiable
+     */
+    public record TransformationResult(FeatureMatrix transformedMatrix, List<FeatureColumn> untransformedColumns) {
+        /**
+         * Constructor, checks the parameters and copies the list.
+         *
+         * @param transformedMatrix transformed matrix
+         * @param untransformedColumns untransformed columns
+         * @throws NullPointerException if a parameter or a column is null
+         */
+        public TransformationResult {
+            Objects.requireNonNull(transformedMatrix, "Given matrix is null.");
+            untransformedColumns = List.copyOf(untransformedColumns);
+        }
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="public static final class constants" defaultstate="collapsed">
     /**
      * Lower percentile used by {@link FeatureTransformation#WINSORIZE}.
@@ -50,6 +84,13 @@ public final class FeatureTransformer {
      * Upper percentile used by {@link FeatureTransformation#WINSORIZE}.
      */
     public static final double WINSORIZE_UPPER_PERCENTILE = 0.99;
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static final class constants" defaultstate="collapsed">
+    /**
+     * Logger of this class.
+     */
+    private static final Logger LOGGER = Logger.getLogger(FeatureTransformer.class.getName());
     //</editor-fold>
     //
     //<editor-fold desc="Private constructor" defaultstate="collapsed">
@@ -64,28 +105,45 @@ public final class FeatureTransformer {
     //<editor-fold desc="public static methods" defaultstate="collapsed">
     /**
      * Returns a new feature matrix in which the COUNT columns are transformed with the given count transformation and
-     * the CONTINUOUS columns with the given continuous transformation. BIT columns are copied unchanged. If no column
-     * is transformed (both transformations are NONE or the matrix has no column of the transformed types), the given
-     * matrix itself is returned.
+     * the CONTINUOUS columns with the given continuous transformation, see {@link #transformWithReport}; the columns
+     * left untransformed because of negative values are only logged.
      *
      * @param aFeatureMatrix matrix to transform (IS NOT CHANGED)
      * @param aCountTransformation transformation for COUNT columns
      * @param aContinuousTransformation transformation for CONTINUOUS columns
      * @return new transformed feature matrix or the given matrix if no column is transformed
      * @throws NullPointerException if a parameter is null
-     * @throws IllegalArgumentException if LOG1P or SQRT is requested for a column that contains negative values
      */
     public static FeatureMatrix transform(FeatureMatrix aFeatureMatrix, FeatureTransformation aCountTransformation,
-                                          FeatureTransformation aContinuousTransformation)
-            throws NullPointerException, IllegalArgumentException {
+                                          FeatureTransformation aContinuousTransformation) throws NullPointerException {
+        return FeatureTransformer.transformWithReport(aFeatureMatrix, aCountTransformation, aContinuousTransformation).transformedMatrix();
+    }
+    //
+    /**
+     * Returns a new feature matrix in which the COUNT columns are transformed with the given count transformation and
+     * the CONTINUOUS columns with the given continuous transformation, together with the columns that were left
+     * untransformed: if the transformation of a column is LOG1P or SQRT and the column contains a negative value, it
+     * keeps its values (see the class description), which is logged. BIT columns are copied unchanged. If no
+     * column is transformed (both transformations are NONE or the matrix has no column of the transformed types), the
+     * given matrix itself is returned.
+     *
+     * @param aFeatureMatrix matrix to transform (IS NOT CHANGED)
+     * @param aCountTransformation transformation for COUNT columns
+     * @param aContinuousTransformation transformation for CONTINUOUS columns
+     * @return transformed matrix and the untransformed COUNT columns
+     * @throws NullPointerException if a parameter is null
+     */
+    public static TransformationResult transformWithReport(FeatureMatrix aFeatureMatrix, FeatureTransformation aCountTransformation,
+                                                           FeatureTransformation aContinuousTransformation) throws NullPointerException {
         Objects.requireNonNull(aFeatureMatrix, "Given feature matrix is null.");
         Objects.requireNonNull(aCountTransformation, "Given count transformation is null.");
         Objects.requireNonNull(aContinuousTransformation, "Given continuous transformation is null.");
         if (!FeatureTransformer.isTransforming(aFeatureMatrix, aCountTransformation, aContinuousTransformation)) {
             //no copy of the data if nothing changes
-            return aFeatureMatrix;
+            return new TransformationResult(aFeatureMatrix, List.of());
         }
         float[][] tmpData = aFeatureMatrix.getDataCopy();
+        List<FeatureColumn> tmpUntransformedColumns = new ArrayList<>(0);
         for (int j = 0; j < aFeatureMatrix.getColumnCount(); j++) {
             FeatureColumn tmpColumn = aFeatureMatrix.getColumn(j);
             FeatureTransformation tmpTransformation = FeatureTransformer.getTransformation(tmpColumn.type(), aCountTransformation,
@@ -94,12 +152,22 @@ public final class FeatureTransformer {
                 continue;
             }
             float[] tmpValues = aFeatureMatrix.getColumnValues(j);
+            if (FeatureTransformer.isUndefinedForNegativeValues(tmpTransformation) && FeatureTransformer.hasNegativeValue(tmpValues)) {
+                tmpUntransformedColumns.add(tmpColumn);
+                continue;
+            }
             FeatureTransformer.transformColumn(tmpValues, tmpTransformation, tmpColumn.name());
             for (int i = 0; i < tmpData.length; i++) {
                 tmpData[i][j] = tmpValues[i];
             }
         }
-        return FeatureMatrix.wrap(aFeatureMatrix.getMolecules(), aFeatureMatrix.getColumns(), tmpData);
+        if (!tmpUntransformedColumns.isEmpty()) {
+            FeatureTransformer.LOGGER.log(Level.WARNING, "{0} columns contain negative values and were left untransformed, since LOG1P and SQRT are not defined for them: {1}",
+                    new Object[] {tmpUntransformedColumns.size(),
+                            String.join(", ", tmpUntransformedColumns.stream().map(FeatureColumn::name).toList())});
+        }
+        return new TransformationResult(FeatureMatrix.wrap(aFeatureMatrix.getMolecules(), aFeatureMatrix.getColumns(), tmpData),
+                Collections.unmodifiableList(tmpUntransformedColumns));
     }
     //
     /**
@@ -204,6 +272,31 @@ public final class FeatureTransformer {
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Returns whether the given transformation is not defined for negative values (LOG1P and SQRT).
+     *
+     * @param aTransformation transformation
+     * @return true for LOG1P and SQRT
+     */
+    private static boolean isUndefinedForNegativeValues(FeatureTransformation aTransformation) {
+        return aTransformation == FeatureTransformation.LOG1P || aTransformation == FeatureTransformation.SQRT;
+    }
+    //
+    /**
+     * Returns whether the given values contain a negative value; NaN is not negative.
+     *
+     * @param aValues values
+     * @return true if a value is smaller than 0
+     */
+    private static boolean hasNegativeValue(float[] aValues) {
+        for (float tmpValue : aValues) {
+            if (tmpValue < 0.0f) {
+                return true;
+            }
+        }
+        return false;
+    }
+    //
     /**
      * Returns the transformation of a column of the given type.
      *

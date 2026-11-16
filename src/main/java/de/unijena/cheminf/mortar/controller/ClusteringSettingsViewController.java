@@ -41,7 +41,9 @@ import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.descriptor.DescriptorCalculator;
 
 import javafx.beans.binding.Bindings;
+import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.Property;
+import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.geometry.HPos;
 import javafx.geometry.Insets;
@@ -182,6 +184,16 @@ public class ClusteringSettingsViewController {
      * Collapsible section of the clustering tab with the settings of the algorithms.
      */
     private AdvancedSection clusteringAdvancedSection;
+    /**
+     * Listener on the check box settings of the descriptors that updates the label with the number of checked
+     * descriptors; removed when the window is hidden.
+     */
+    private ChangeListener<Boolean> checkedCountListener;
+    /**
+     * Binding of the disabled state of the button "Delete Preset" to the preset key and the preset list; disposed when
+     * the window is hidden.
+     */
+    private BooleanBinding deletePresetDisabledBinding;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -269,6 +281,8 @@ public class ClusteringSettingsViewController {
     private void addListener() {
         //closing the window discards the changes, like the cancel button
         this.clusteringSettingsViewStage.setOnCloseRequest(anEvent -> this.restoreRecentValues());
+        //nothing of the closed window stays reachable from the long-lived settings
+        this.clusteringSettingsViewStage.setOnHidden(anEvent -> this.removeListenersFromSettings());
         this.settingsView.getApplyButton().setOnAction(anEvent -> this.clusteringSettingsViewStage.close());
         this.settingsView.getCancelButton().setOnAction(anEvent -> {
             this.restoreRecentValues();
@@ -280,6 +294,42 @@ public class ClusteringSettingsViewController {
                 tmpDefaultAction.run();
             }
         });
+    }
+    //
+    /**
+     * Removes what the window added to the long-lived settings of the clustering service when it is hidden, so that the
+     * closed window can be garbage-collected, does not keep reacting to changes and leaves no listener at the
+     * properties: the listener of the number of checked descriptors, the bindings of the check boxes of the descriptor
+     * list, the bidirectional bindings of the preset and algorithm combo boxes, the binding of the button "Delete
+     * Preset" and the observation of the preset list by the preset combo box. The controls created by the
+     * {@link SettingsView} (fingerprints, aromaticity model, features, algorithm settings) are bound bidirectionally,
+     * which JavaFX does with weak references, as in the other settings windows; they do not keep the window either.
+     */
+    private void removeListenersFromSettings() {
+        DescriptorSelection tmpSelection = this.clusteringService.getDescriptorSelection();
+        if (this.checkedCountListener != null) {
+            for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
+                if (!tmpDescriptor.isFingerprint()) {
+                    tmpSelection.descriptorSelectionProperty(tmpDescriptor).removeListener(this.checkedCountListener);
+                }
+            }
+            this.checkedCountListener = null;
+        }
+        if (this.descriptorCheckList != null) {
+            this.descriptorCheckList.dispose();
+        }
+        if (this.presetComboBox != null) {
+            this.presetComboBox.valueProperty().unbindBidirectional(tmpSelection.descriptorPresetKeyProperty());
+            //the combo box observes the long-lived preset list
+            this.presetComboBox.setItems(FXCollections.observableArrayList());
+        }
+        if (this.deletePresetDisabledBinding != null) {
+            this.deletePresetDisabledBinding.dispose();
+            this.deletePresetDisabledBinding = null;
+        }
+        if (this.algorithmComboBox != null) {
+            this.algorithmComboBox.valueProperty().unbindBidirectional(this.clusteringService.selectedAlgorithmNameProperty());
+        }
     }
     //
     /**
@@ -318,10 +368,11 @@ public class ClusteringSettingsViewController {
         tmpDeletePresetButton.setTooltip(GuiUtil.createTooltip(Message.get("ClusteringSettingsView.deletePresetButton.tooltip")));
         tmpDeletePresetButton.setOnAction(anEvent -> this.confirmAndDeleteSelectedPreset());
         //only own presets can be deleted
-        tmpDeletePresetButton.disableProperty().bind(Bindings.createBooleanBinding(() -> {
+        this.deletePresetDisabledBinding = Bindings.createBooleanBinding(() -> {
             DescriptorPreset tmpPreset = tmpSelection.getDescriptorPreset(tmpSelection.descriptorPresetKeyProperty().get());
             return tmpPreset == null || !tmpPreset.isUserDefined();
-        }, tmpSelection.descriptorPresetKeyProperty(), tmpSelection.getDescriptorPresetKeyList()));
+        }, tmpSelection.descriptorPresetKeyProperty(), tmpSelection.getDescriptorPresetKeyList());
+        tmpDeletePresetButton.disableProperty().bind(this.deletePresetDisabledBinding);
         HBox tmpPresetControlBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, this.presetComboBox, tmpSavePresetButton,
                 tmpDeletePresetButton);
         tmpPresetControlBox.setAlignment(Pos.CENTER_RIGHT);
@@ -350,8 +401,10 @@ public class ClusteringSettingsViewController {
         Runnable tmpCheckedCountUpdater = () -> tmpCheckedCountLabel.setText(String.format(
                 Message.get("ClusteringSettingsView.descriptorList.checkedCount.text"),
                 tmpSelection.getSelectedNonFingerprintDescriptors().length, tmpDescriptorList.size()));
+        //removed when the window is hidden, see removeListenersFromSettings()
+        this.checkedCountListener = (anObservable, anOldValue, aNewValue) -> tmpCheckedCountUpdater.run();
         for (Descriptor tmpDescriptor : tmpDescriptorList) {
-            tmpSelection.descriptorSelectionProperty(tmpDescriptor).addListener((anObservable, anOldValue, aNewValue) -> tmpCheckedCountUpdater.run());
+            tmpSelection.descriptorSelectionProperty(tmpDescriptor).addListener(this.checkedCountListener);
         }
         tmpCheckedCountUpdater.run();
         this.descriptorCheckList.getChildren().add(tmpCheckedCountLabel);

@@ -51,7 +51,8 @@ import java.util.logging.Logger;
 /**
  * Common part of the two ART-2A clustering algorithms, {@link Art2aCosineClustering} and {@link Art2aEuclidClustering},
  * which run the kernels of {@link de.unijena.cheminf.mortar.model.clustering.art2a}. The resolution parameter is the
- * vigilance in (0,1) (see {@link #createResolutionScale()}); the settings are the maximum number of clusters, the
+ * vigilance in (0,1); its scale (steps, base value and search grid) is defined per kernel by
+ * {@link #createResolutionScale()}; the settings are the maximum number of clusters, the
  * maximum number of epochs, the convergence threshold (whose meaning and default depend on the kernel), the learning
  * parameter, the offset of the contrast enhancement and the random seed, with the default values of the kernels.
  * <p>
@@ -191,7 +192,7 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
                 "Art2aClustering.offsetForContrastEnhancementSetting");
         this.randomSeedSetting = this.createIntegerSetting("Random seed setting", AbstractArt2aClustering.RANDOM_SEED_DEFAULT, 1,
                 "Art2aClustering.randomSeedSetting");
-        this.resolutionScale = AbstractArt2aClustering.createResolutionScale();
+        this.resolutionScale = this.createResolutionScale();
     }
     //</editor-fold>
     //
@@ -437,6 +438,21 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     protected abstract AbstractArt2aClustering createNewInstance();
     //
     /**
+     * Creates the scale of the vigilance of the kernel; the default (cosine kernel) has the steps 0.1 to 0.9 in steps
+     * of 0.1, the base value 0.1, the allowed values in the open interval (0,1), in which higher values give more
+     * clusters, and the search grid 0.01, 0.02, ..., 0.99 over the whole allowed range, see {@link ResolutionScale}. A
+     * kernel whose number of clusters changes only in a part of the range overrides this method. Called by the
+     * constructor of this class, so it must not depend on fields of the subclass.
+     *
+     * @return resolution scale
+     */
+    protected ResolutionScale createResolutionScale() {
+        return new ResolutionScale(Message.get("Art2aClustering.resolutionScale.displayName"),
+                Message.get("Art2aClustering.resolutionScale.tooltip"), "0.1", "0.9", "0.1", "0.1",
+                0.0, false, 1.0, false, true, "0", "1", ResolutionScale.DEFAULT_NUMBER_OF_SEARCH_INTERVALS);
+    }
+    //
+    /**
      * Runs the kernel with the current settings.
      *
      * @param aData data matrix, one row per molecule, at least two finite columns; may be taken over
@@ -543,18 +559,6 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
-    /**
-     * Creates the scale of the vigilance: base value 0.1, steps 0.1 to 0.9 in steps of 0.1, allowed values in the open
-     * interval (0,1), higher values give more clusters.
-     *
-     * @return resolution scale
-     */
-    private static ResolutionScale createResolutionScale() {
-        return new ResolutionScale(Message.get("Art2aClustering.resolutionScale.displayName"),
-                Message.get("Art2aClustering.resolutionScale.tooltip"), "0.1", "0.9", "0.1", "0.1",
-                0.0, false, 1.0, false, true);
-    }
-    //
     /**
      * Logs an illegal setting value and shows it to the user, as done for the fragmenter settings.
      *

@@ -570,7 +570,7 @@ public final class DescriptorHistogram {
     //
     /**
      * Returns the header of the table of the histogram, e.g. for the CSV export with {@link CsvTableWriter}: bin
-     * label, lower border, upper border and per scope the absolute and the relative frequency.
+     * label, lower border, upper border and per scope the absolute and the relative frequency (in percent, "(%)").
      *
      * @return unmodifiable list of column names
      */
@@ -588,8 +588,8 @@ public final class DescriptorHistogram {
     //
     /**
      * Returns the rows of the table of {@link #getTableHeader()}: one row per bin with its label, its borders formatted
-     * as in the label, and per scope the absolute frequency (integer) and the relative frequency (fraction between 0 and
-     * 1). Optionally, a last row gives the number of missing values per scope, with empty borders and relative
+     * as in the label, and per scope the absolute frequency (integer) and the relative frequency in percent (between 0
+     * and 100, with all digits; the header says "(%)", like the share columns of the other CSV exports). Optionally, a last row gives the number of missing values per scope, with empty borders and relative
      * frequencies.
      *
      * @param anIsMissingValuesRowIncluded true: a last row with the number of missing values per scope is added
@@ -605,7 +605,7 @@ public final class DescriptorHistogram {
             tmpRow.add(tmpBin.upperBorderText());
             for (ScopeFrequencies tmpScope : this.scopeFrequenciesList) {
                 tmpRow.add(tmpScope.absoluteFrequencies[k]);
-                tmpRow.add(tmpScope.relativeFrequencies[k]);
+                tmpRow.add(100.0 * tmpScope.relativeFrequencies[k]);
             }
             tmpRows.add(Collections.unmodifiableList(tmpRow));
         }

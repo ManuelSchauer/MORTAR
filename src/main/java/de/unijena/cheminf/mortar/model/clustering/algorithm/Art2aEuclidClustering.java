@@ -34,8 +34,12 @@ import java.util.function.BooleanSupplier;
 
 /**
  * ART-2A-Euclid with the squared Euclidean distance of contrast-enhanced vectors (kernel {@link Art2aEuclidKernel}). As
- * for the cosine kernel, a higher vigilance in (0,1) gives more and smaller clusters; according to the experience with
- * the previous MORTAR clustering, the Euclid kernel reacts to the vigilance only in a narrow range.
+ * for the cosine kernel, a higher vigilance in (0,1) gives more and smaller clusters, but the Euclid kernel reacts to
+ * the vigilance only in a narrow range near 1: measured on the tutorial data set and on 2252 natural products, the number
+ * of clusters is constant up to a vigilance of 0.72 to 0.92 and changes in the top decade. The scale of this kernel (see
+ * {@link #createResolutionScale()}) therefore has the steps 0.90 to 0.99 in steps of 0.01 with the base value 0.90, which
+ * gave 7 to 10 different numbers of clusters on these data sets (1 to 3 on the cosine steps 0.1 to 0.9); above 0.99,
+ * the maximum number of clusters is soon reached.
  * <p>
  * Settings and their defaults see {@link AbstractArt2aClustering}; the convergence threshold is the
  * maximum shift of a cluster vector during an epoch (default {@value #CONVERGENCE_THRESHOLD_DEFAULT}, greater than 0).
@@ -49,6 +53,21 @@ public class Art2aEuclidClustering extends AbstractArt2aClustering {
      * Stable name of the algorithm, the key of its persisted settings.
      */
     public static final String ALGORITHM_NAME = "ART_2A_EUCLID";
+    /**
+     * Number of intervals of the search grid between {@value #SEARCH_START} and {@value #SEARCH_END}, a grid spacing of
+     * 0.0005.
+     */
+    public static final int NUMBER_OF_SEARCH_INTERVALS = 290;
+    /**
+     * Start of the interval of the search for a wanted number of clusters, below the first step, since the number of
+     * clusters may already change there.
+     */
+    public static final String SEARCH_START = "0.85";
+    /**
+     * End of the interval of the search for a wanted number of clusters, above the last step; higher values soon reach
+     * the maximum number of clusters.
+     */
+    public static final String SEARCH_END = "0.995";
     /**
      * Default convergence threshold (default of the kernel): the maximum shift of a cluster vector during an epoch.
      */
@@ -108,6 +127,22 @@ public class Art2aEuclidClustering extends AbstractArt2aClustering {
     @Override
     protected AbstractArt2aClustering createNewInstance() {
         return new Art2aEuclidClustering();
+    }
+    //
+    /**
+     * Creates the scale of the vigilance of the Euclid kernel: the steps 0.90 to 0.99 in steps of 0.01 with the base value
+     * 0.90, the allowed values in the open interval (0,1), in which higher values give more clusters, and the search grid
+     * from {@value #SEARCH_START} to {@value #SEARCH_END} with a spacing of 0.0005, where the number of clusters of this
+     * kernel changes (see the class description). The values of a range scan may still be any value in (0,1).
+     *
+     * @return resolution scale
+     */
+    @Override
+    protected ResolutionScale createResolutionScale() {
+        return new ResolutionScale(Message.get("Art2aClustering.resolutionScale.displayName"),
+                Message.get("Art2aClustering.resolutionScale.tooltip"), "0.90", "0.99", "0.01", "0.90",
+                0.0, false, 1.0, false, true, Art2aEuclidClustering.SEARCH_START, Art2aEuclidClustering.SEARCH_END,
+                Art2aEuclidClustering.NUMBER_OF_SEARCH_INTERVALS);
     }
     //
     /**

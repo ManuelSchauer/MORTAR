@@ -30,6 +30,7 @@ import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClusterin
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClustering;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.ResolutionScale;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
@@ -46,8 +47,10 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.DoubleConsumer;
@@ -209,7 +212,16 @@ class ParameterScanTest {
             Assertions.assertEquals((float) (i + 1) / 100, (float) tmpGrid.get(i).doubleValue());
         }
         Assertions.assertEquals(9, ParameterScan.getMaximumNumberOfSearchClusterings(tmpScale));
-        Assertions.assertEquals(tmpGrid, ParameterScan.getSearchGrid(new Art2aEuclidClustering().getResolutionScale()));
+        //the Euclid kernel searches around the range in which its number of clusters changes: 0.85 to 0.995 with a
+        // spacing of 0.0005
+        List<Double> tmpEuclidGrid = ParameterScan.getSearchGrid(new Art2aEuclidClustering().getResolutionScale());
+        Assertions.assertEquals(291, tmpEuclidGrid.size());
+        for (int i = 0; i < tmpEuclidGrid.size(); i++) {
+            Assertions.assertEquals(new BigDecimal("0.85").add(new BigDecimal("0.0005").multiply(BigDecimal.valueOf(i))).doubleValue(),
+                    tmpEuclidGrid.get(i));
+        }
+        Assertions.assertEquals(0.995, tmpEuclidGrid.getLast());
+        Assertions.assertEquals(11, ParameterScan.getMaximumNumberOfSearchClusterings(new Art2aEuclidClustering().getResolutionScale()));
         ResolutionScale tmpInclusiveScale = new ResolutionScale("P", "T", "2", "8", "2", "2", 0.0, true, 10.0, true, false);
         List<Double> tmpInclusiveGrid = ParameterScan.getSearchGrid(tmpInclusiveScale);
         Assertions.assertEquals(101, tmpInclusiveGrid.size());
@@ -230,8 +242,8 @@ class ParameterScanTest {
     //
     /**
      * Tests the entries of a range scan with the stub algorithm: values, numbers of clusters and singletons, largest
-     * cluster and its share, unclustered rows, flags, the order of the reported entries and the progress, and that an
-     * entry can be applied to the run.
+     * cluster and its share, unclustered rows, flags, the reported entries (all of them, in the order of completion) and
+     * the progress, and that an entry can be applied to the run.
      *
      * @throws Exception if a clustering fails
      */
@@ -247,7 +259,7 @@ class ParameterScanTest {
         Assertions.assertFalse(tmpResult.isCancelled());
         Assertions.assertEquals(tmpValues, tmpResult.values());
         Assertions.assertEquals(tmpValues, ParameterScanTest.getResolutions(tmpResult.entries()));
-        Assertions.assertEquals(tmpResult.entries(), tmpReported);
+        Assertions.assertEquals(tmpResult.entries(), tmpReported.stream().sorted(Comparator.comparingDouble(ParameterScan.ScanEntry::resolution)).toList());
         Assertions.assertEquals(tmpValues.size() + 1, tmpProgress.size());
         Assertions.assertEquals(0.0, tmpProgress.getFirst());
         Assertions.assertEquals(1.0, tmpProgress.getLast());
@@ -278,8 +290,8 @@ class ParameterScanTest {
     }
     //
     /**
-     * Tests that the entries of a range scan are reported in the order of the values although the clusterings run in
-     * parallel and the first values finish last.
+     * Tests that the entries of a range scan are in the order of the values although the clusterings run in parallel and
+     * the first values finish last, while the listener receives every entry as soon as it is finished.
      *
      * @throws Exception if a clustering fails
      */
@@ -298,7 +310,7 @@ class ParameterScanTest {
             List<Double> tmpReported = Collections.synchronizedList(new ArrayList<>());
             ParameterScan.RangeScanResult tmpResult = ParameterScan.scanRange(tmpRun, tmpValues, () -> false,
                     anEntry -> tmpReported.add(anEntry.resolution()), null);
-            Assertions.assertEquals(tmpValues, tmpReported);
+            Assertions.assertEquals(tmpValues, tmpReported.stream().sorted().toList());
             Assertions.assertEquals(tmpValues, ParameterScanTest.getResolutions(tmpResult.entries()));
         }
     }
@@ -323,9 +335,10 @@ class ParameterScanTest {
                 Assertions.assertArrayEquals(tmpSequential.getRepresentativeRows(), tmpScanned.getRepresentativeRows());
                 Assertions.assertEquals(tmpSequential.getNumberOfEpochs(), tmpScanned.getNumberOfEpochs());
             }
-            //the result at the base value equals the result of the run
-            Assertions.assertArrayEquals(tmpRun.getResult().getLabels(), ParameterScan.scanRange(tmpRun, List.of(0.1), () -> false, null, null)
-                    .entries().getFirst().result().getLabels());
+            //the result at the base value is the kept result of the run
+            double tmpBaseValue = tmpRun.getResolutionScale().getBaseValue();
+            Assertions.assertSame(tmpRun.getResult(), ParameterScan.scanRange(tmpRun, List.of(tmpBaseValue), () -> false, null, null)
+                    .entries().getFirst().result());
         }
     }
     //
@@ -364,7 +377,7 @@ class ParameterScanTest {
         Assertions.assertTrue(tmpResult.isCancelled());
         Assertions.assertTrue(tmpResult.entries().size() < tmpLongValues.size());
         List<Double> tmpEvaluated = ParameterScanTest.getResolutions(tmpResult.entries());
-        Assertions.assertEquals(tmpReported, tmpEvaluated);
+        Assertions.assertEquals(tmpReported.stream().sorted().toList(), tmpEvaluated);
         Assertions.assertEquals(tmpEvaluated.stream().sorted().toList(), tmpEvaluated);
         Assertions.assertTrue(tmpLongValues.containsAll(tmpEvaluated));
         //every recorded entry is a finished, not cancelled clustering
@@ -375,12 +388,12 @@ class ParameterScanTest {
         Assertions.assertTrue(tmpResult.isCancelled());
         Assertions.assertEquals(List.of(0.1, 0.2, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9), ParameterScanTest.getResolutions(tmpResult.entries()));
         //real ART-2A, cancelled after the first epoch: queried before the clustering, at the start of the kernel and at the
-        // end of every epoch
+        // end of every epoch; 0.905 is no step of either scale, so its result is not kept
         for (IClusteringAlgorithm tmpArt2a : List.of(new Art2aCosineClustering(), new Art2aEuclidClustering())) {
             ClusteringRun tmpArt2aRun = ParameterScanTest.createRun(tmpArt2a, 120);
-            Assertions.assertTrue(tmpArt2aRun.cluster(0.9, () -> false).getNumberOfEpochs() > 1);
+            Assertions.assertTrue(tmpArt2aRun.cluster(0.905, () -> false).getNumberOfEpochs() > 1);
             AtomicInteger tmpQueries = new AtomicInteger();
-            tmpResult = ParameterScan.scanRange(tmpArt2aRun, List.of(0.9), () -> tmpQueries.incrementAndGet() > 3, null, null);
+            tmpResult = ParameterScan.scanRange(tmpArt2aRun, List.of(0.905), () -> tmpQueries.incrementAndGet() > 3, null, null);
             Assertions.assertTrue(tmpResult.isCancelled());
             Assertions.assertTrue(tmpResult.entries().isEmpty());
         }
@@ -420,7 +433,9 @@ class ParameterScanTest {
         Assertions.assertEquals(0.37, tmpResult.bestEntry().resolution());
         //ends, then 0.50, 0.25, 0.37 (grid indices 1..99, middle (lower + upper) / 2)
         Assertions.assertEquals(List.of(0.01, 0.99, 0.5, 0.25, 0.37), ParameterScanTest.getResolutions(tmpResult.entries()));
-        Assertions.assertEquals(tmpResult.entries(), tmpReported);
+        //the two ends are reported in the order of completion
+        Assertions.assertEquals(Set.copyOf(tmpResult.entries().subList(0, 2)), Set.copyOf(tmpReported.subList(0, 2)));
+        Assertions.assertEquals(tmpResult.entries().subList(2, 5), tmpReported.subList(2, 5));
         Assertions.assertEquals(List.of(0.01, 0.25, 0.37, 0.5, 0.99), ParameterScanTest.getResolutions(tmpResult.getEntriesByResolution()));
         Assertions.assertEquals(0.0, tmpProgress.getFirst());
         Assertions.assertEquals(1.0, tmpProgress.getLast());
@@ -562,7 +577,7 @@ class ParameterScanTest {
         tmpTask.setProgressListener(tmpProgress::add);
         ParameterScan.RangeScanResult tmpResult = tmpTask.call();
         Assertions.assertEquals(9, tmpResult.entries().size());
-        Assertions.assertEquals(tmpResult.entries(), tmpReported);
+        Assertions.assertEquals(Set.copyOf(tmpResult.entries()), Set.copyOf(tmpReported));
         Assertions.assertEquals(1.0, tmpTask.getProgress());
         Assertions.assertEquals(1.0, tmpProgress.getLast());
         //cancelled before the start
@@ -598,8 +613,10 @@ class ParameterScanTest {
     }
     //
     /**
-     * Tests the table of a scan for the CSV export: header with the display name of the parameter, the resolution
-     * formatted with the scale, whole numbers as integers.
+     * Tests the table of a scan and its CSV export: the header of the table with the display name of the parameter; the
+     * CSV header with the share of the largest cluster marked "(%)"; the CSV rows with the resolution formatted with
+     * the scale, whole numbers as integers, the share in percent and the flags as "yes" or "no", as the table shows
+     * them.
      *
      * @throws Exception if a clustering or the writing fails
      */
@@ -611,17 +628,66 @@ class ParameterScanTest {
         List<String> tmpHeader = ParameterScan.getTableHeader(tmpScale);
         Assertions.assertEquals(List.of("Parameter", "Clusters", "Singletons", "Largest cluster", "Largest cluster share",
                 "Unclustered molecules", "Epochs", "Converged", "Cluster limit reached"), tmpHeader);
-        List<List<Object>> tmpRows = ParameterScan.getTableRows(tmpScale, tmpResult.entries());
+        List<String> tmpCsvHeader = ParameterScan.getCsvHeader(tmpScale);
+        Assertions.assertEquals(List.of("Parameter", "Clusters", "Singletons", "Largest cluster", "Largest cluster share (%)",
+                "Unclustered molecules", "Epochs", "Converged", "Cluster limit reached"), tmpCsvHeader);
+        List<List<Object>> tmpRows = ParameterScan.getCsvRows(tmpScale, tmpResult.entries());
         Assertions.assertEquals(2, tmpRows.size());
-        Assertions.assertEquals(List.of("0.3", 4, 1, 395, 395.0 / 400.0, 0, 3, "true", "false"), tmpRows.getFirst());
+        Assertions.assertEquals(List.of("0.3", 4, 1, 395, 100.0 * 395.0 / 400.0, 0, 3, "yes", "no"), tmpRows.getFirst());
         Assertions.assertEquals("0.45", tmpRows.get(1).getFirst());
         StringWriter tmpWriter = new StringWriter();
-        new CsvTableWriter(';').write(tmpWriter, tmpHeader, tmpRows);
+        new CsvTableWriter(';').write(tmpWriter, tmpCsvHeader, tmpRows);
         String[] tmpLines = tmpWriter.toString().split(System.lineSeparator());
-        Assertions.assertEquals("Parameter;Clusters;Singletons;Largest cluster;Largest cluster share;Unclustered molecules;Epochs;"
+        Assertions.assertEquals("Parameter;Clusters;Singletons;Largest cluster;Largest cluster share (%);Unclustered molecules;Epochs;"
                 + "Converged;Cluster limit reached", tmpLines[0]);
-        Assertions.assertEquals("0.3;4;1;395;0.9875;0;3;true;false", tmpLines[1]);
+        Assertions.assertEquals("0.3;4;1;395;98.75;0;3;yes;no", tmpLines[1]);
+        Assertions.assertEquals("yes", ParameterScan.formatFlag(true));
+        Assertions.assertEquals("no", ParameterScan.formatFlag(false));
         //the ART-2A scale names the parameter
         Assertions.assertEquals("Vigilance", ParameterScan.getTableHeader(ParameterScanTest.getArt2aScale()).getFirst());
+    }
+    //
+    /**
+     * Tests that a scan shares the kept results of the run: after "Finer" to the end, the default range scan (the steps)
+     * clusters nothing again; a scan over other values keeps only the results at the steps; a target search takes kept
+     * results; the entries are the same as without kept results.
+     *
+     * @throws Exception if a clustering fails
+     */
+    @Test
+    void testScanUsesKeptResults() throws Exception {
+        FunctionStubClusteringAlgorithm tmpAlgorithm = new FunctionStubClusteringAlgorithm(aValue -> Outcome.of(ParameterScanTest.toPercent(aValue) / 5 + 1, 0),
+                aValue -> { });
+        ClusteringRun tmpRun = ParameterScanTest.createRun(tmpAlgorithm, ParameterScanTest.ROW_COUNT);
+        ClusteringRun tmpStepped = tmpRun;
+        while (tmpStepped.canStep(StepDirection.FINER)) {
+            ResolutionStepResult tmpStep = tmpStepped.step(StepDirection.FINER, () -> false);
+            if (!tmpStep.isChanged()) {
+                break;
+            }
+            tmpStepped = tmpStepped.withResult(tmpStep.result());
+        }
+        int tmpClusterings = tmpAlgorithm.getClusteredResolutions().size();
+        ParameterScan.RangeScanResult tmpDefaultScan = ParameterScan.scanRange(tmpRun, ParameterScan.getDefaultRangeValues(tmpRun.getResolutionScale()),
+                () -> false, null, null);
+        Assertions.assertEquals(9, tmpDefaultScan.entries().size());
+        Assertions.assertEquals(tmpClusterings, tmpAlgorithm.getClusteredResolutions().size());
+        //a scan with values between the steps clusters them and keeps none of them; 0.3 and 0.5 are kept already
+        ParameterScan.RangeScanResult tmpOtherScan = ParameterScan.scanRange(tmpRun, List.of(0.25, 0.3, 0.35, 0.5), () -> false, null, null);
+        Assertions.assertEquals(tmpClusterings + 2, tmpAlgorithm.getClusteredResolutions().size());
+        Assertions.assertNull(tmpRun.getKeptResult(0.25));
+        Assertions.assertSame(tmpRun.getKeptResult(0.3), tmpOtherScan.entries().get(1).result());
+        //a new run (without kept results apart from its own) gives the same entries
+        ClusteringRun tmpFreshRun = ParameterScanTest.createRun(new FunctionStubClusteringAlgorithm(aValue -> Outcome.of(ParameterScanTest.toPercent(aValue) / 5 + 1,
+                0), aValue -> { }), ParameterScanTest.ROW_COUNT);
+        Assertions.assertEquals(ParameterScan.scanRange(tmpFreshRun, ParameterScan.getDefaultRangeValues(tmpFreshRun.getResolutionScale()), () -> false,
+                null, null).entries().stream().map(ParameterScan.ScanEntry::numberOfClusters).toList(),
+                tmpDefaultScan.entries().stream().map(ParameterScan.ScanEntry::numberOfClusters).toList());
+        //a scan of a fresh run fills the kept results at the steps, so "Finer" then clusters nothing
+        FunctionStubClusteringAlgorithm tmpScanFirst = new FunctionStubClusteringAlgorithm(aValue -> Outcome.of(ParameterScanTest.toPercent(aValue) / 5 + 1, 0),
+                aValue -> { });
+        ClusteringRun tmpScanFirstRun = ParameterScanTest.createRun(tmpScanFirst, ParameterScanTest.ROW_COUNT);
+        ParameterScan.scanRange(tmpScanFirstRun, ParameterScan.getDefaultRangeValues(tmpScanFirstRun.getResolutionScale()), () -> false, null, null);
+        Assertions.assertEquals(0, tmpScanFirstRun.step(StepDirection.FINER, () -> false).numberOfClusterings());
     }
 }

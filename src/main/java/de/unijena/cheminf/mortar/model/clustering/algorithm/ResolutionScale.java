@@ -26,12 +26,15 @@
 package de.unijena.cheminf.mortar.model.clustering.algorithm;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalDouble;
+import java.util.Set;
 
 /**
  * Scale of the resolution parameter of a clustering algorithm, i.e. of the parameter that controls how fine the
@@ -45,6 +48,16 @@ import java.util.OptionalDouble;
  * of more clusters, "Coarser" to the next step in the other direction; the current value does not have to be a step
  * (e.g. a value taken over from a parameter scan), values that differ from a step by less than
  * {@link #VALUE_TOLERANCE} count as that step.
+ * <p>
+ * The scale also defines the defaults of a parameter scan: the range scan proposes the steps (scan start, scan end and
+ * step size), and the search for a wanted number of clusters searches on the grid of {@link #getSearchGrid()}. The
+ * search grid divides a search interval into equal intervals; the grid points that are allowed values of the parameter
+ * are searched. The rule for the search interval: an algorithm whose number of clusters only changes in a part of the
+ * allowed range (e.g. the Euclidean ART-2A, whose number of clusters changes mainly between 0.9 and 1) gives that part as
+ * search interval, with a grid that is fine enough there; otherwise the search interval is the whole allowed range if it
+ * is bounded on both sides (the range from the first to the last step if not), divided into
+ * {@link #DEFAULT_NUMBER_OF_SEARCH_INTERVALS} intervals, e.g. 0.01, 0.02, ..., 0.99 for a parameter in (0,1). The values
+ * typed into a range scan are only limited by the allowed range, not by the steps or the search interval.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -55,6 +68,10 @@ public final class ResolutionScale {
      * Tolerance below which a value counts as equal to a step, e.g. a step that was converted to float and back.
      */
     public static final double VALUE_TOLERANCE = 1.0e-6;
+    /**
+     * Number of intervals of the default search grid, see the class description.
+     */
+    public static final int DEFAULT_NUMBER_OF_SEARCH_INTERVALS = 100;
     //</editor-fold>
     //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
@@ -105,11 +122,17 @@ public final class ResolutionScale {
      * True if higher values give finer clusterings (more clusters).
      */
     private final boolean isFinerAtHigherValues;
+    /**
+     * Grid points of the search for a wanted number of clusters in ascending order, at least one.
+     */
+    private final List<Double> searchGrid;
     //</editor-fold>
     //
-    //<editor-fold desc="Constructor" defaultstate="collapsed">
+    //<editor-fold desc="Constructors" defaultstate="collapsed">
     /**
-     * Constructor.
+     * Constructor of a scale with the default search grid: the allowed range of the parameter (if bounded on both sides,
+     * otherwise the range from the first to the last step) divided into {@link #DEFAULT_NUMBER_OF_SEARCH_INTERVALS}
+     * intervals, see the class description.
      *
      * @param aParameterDisplayName display name of the parameter, e.g. "Vigilance"
      * @param aParameterTooltipText tooltip text of the parameter
@@ -132,6 +155,45 @@ public final class ResolutionScale {
                            String aStepSize, String aBaseValue, double aMinimum, boolean anIsMinimumInclusive, double aMaximum,
                            boolean anIsMaximumInclusive, boolean anIsFinerAtHigherValues)
             throws NullPointerException, NumberFormatException, IllegalArgumentException {
+        this(aParameterDisplayName, aParameterTooltipText, aFirstStep, aLastStep, aStepSize, aBaseValue, aMinimum, anIsMinimumInclusive,
+                aMaximum, anIsMaximumInclusive, anIsFinerAtHigherValues,
+                Double.isFinite(aMinimum) && Double.isFinite(aMaximum) ? BigDecimal.valueOf(aMinimum).toPlainString() : aFirstStep,
+                Double.isFinite(aMinimum) && Double.isFinite(aMaximum) ? BigDecimal.valueOf(aMaximum).toPlainString() : aLastStep,
+                ResolutionScale.DEFAULT_NUMBER_OF_SEARCH_INTERVALS);
+    }
+    //
+    /**
+     * Constructor of a scale with the given search grid: the interval from the search start to the search end divided
+     * into the given number of equal intervals; the grid points that are allowed values are searched, see the class
+     * description.
+     *
+     * @param aParameterDisplayName display name of the parameter, e.g. "Vigilance"
+     * @param aParameterTooltipText tooltip text of the parameter
+     * @param aFirstStep smallest step, as decimal string, e.g. "0.1"
+     * @param aLastStep largest step, as decimal string, e.g. "0.9"; it must be reachable from the first step with the
+     *                  step size
+     * @param aStepSize distance between two steps, as decimal string, e.g. "0.1"
+     * @param aBaseValue base value, one of the steps, as decimal string
+     * @param aMinimum smallest allowed value of the parameter
+     * @param anIsMinimumInclusive true if the minimum itself is allowed
+     * @param aMaximum largest allowed value of the parameter
+     * @param anIsMaximumInclusive true if the maximum itself is allowed
+     * @param anIsFinerAtHigherValues true if higher values give more clusters, false if lower values do
+     * @param aSearchStart start of the search interval, as decimal string, e.g. "0.85"
+     * @param aSearchEnd end of the search interval, as decimal string, not smaller than the start, e.g. "0.995"
+     * @param aNumberOfSearchIntervals number of equal intervals of the search interval, at least 1, e.g. 290 for a grid
+     *                                 spacing of 0.0005 between 0.85 and 0.995
+     * @throws NullPointerException if a parameter is null
+     * @throws NumberFormatException if a decimal string is not a number
+     * @throws IllegalArgumentException if the step size is not positive, the last step is not reachable, the base value
+     *                                  is not a step, a step is outside the allowed range, the search end is smaller
+     *                                  than the search start, the number of search intervals is smaller than 1 or no
+     *                                  grid point is an allowed value
+     */
+    public ResolutionScale(String aParameterDisplayName, String aParameterTooltipText, String aFirstStep, String aLastStep,
+                           String aStepSize, String aBaseValue, double aMinimum, boolean anIsMinimumInclusive, double aMaximum,
+                           boolean anIsMaximumInclusive, boolean anIsFinerAtHigherValues, String aSearchStart, String aSearchEnd,
+                           int aNumberOfSearchIntervals) throws NullPointerException, NumberFormatException, IllegalArgumentException {
         this.parameterDisplayName = Objects.requireNonNull(aParameterDisplayName, "Given display name is null.");
         this.parameterTooltipText = Objects.requireNonNull(aParameterTooltipText, "Given tooltip text is null.");
         BigDecimal tmpFirst = new BigDecimal(Objects.requireNonNull(aFirstStep, "Given first step is null."));
@@ -165,6 +227,8 @@ public final class ResolutionScale {
             throw new IllegalArgumentException("The base value must be one of the steps.");
         }
         this.stepList = Collections.unmodifiableList(tmpSteps);
+        this.searchGrid = this.createSearchGrid(new BigDecimal(Objects.requireNonNull(aSearchStart, "Given search start is null.")),
+                new BigDecimal(Objects.requireNonNull(aSearchEnd, "Given search end is null.")), aNumberOfSearchIntervals);
     }
     //</editor-fold>
     //
@@ -230,6 +294,16 @@ public final class ResolutionScale {
      */
     public double getScanEnd() {
         return this.stepList.getLast().doubleValue();
+    }
+    //
+    /**
+     * Returns the grid of the search for a wanted number of clusters in ascending order, see the class description; for
+     * the vigilance of the cosine ART-2A 0.01, 0.02, ..., 0.99, for the Euclidean ART-2A 0.85, 0.8505, ..., 0.995.
+     *
+     * @return unmodifiable list of grid points, at least one
+     */
+    public List<Double> getSearchGrid() {
+        return this.searchGrid;
     }
     //
     /**
@@ -324,6 +398,22 @@ public final class ResolutionScale {
     }
     //
     /**
+     * Returns whether the given value is exactly one of the steps (as double, without tolerance), e.g. to decide
+     * whether a clustering at this value is kept for the steps "Finer" and "Coarser".
+     *
+     * @param aValue value
+     * @return true if the value is a step
+     */
+    public boolean isStep(double aValue) {
+        for (BigDecimal tmpStep : this.stepList) {
+            if (tmpStep.doubleValue() == aValue) {
+                return true;
+            }
+        }
+        return false;
+    }
+    //
+    /**
      * Returns whether there is a next step from the given value in the given direction.
      *
      * @param aCurrentValue current value of the parameter
@@ -348,6 +438,42 @@ public final class ResolutionScale {
         }
         BigDecimal tmpValue = new BigDecimal(aValue).setScale(ResolutionScale.MAXIMUM_NUMBER_OF_DECIMALS, RoundingMode.HALF_UP).stripTrailingZeros();
         return tmpValue.signum() == 0 ? "0" : tmpValue.toPlainString();
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Creates the search grid: the interval from the given start to the given end divided into the given number of
+     * equal intervals, calculated with decimals (e.g. 0.07 and not 0.07000000000000001); the interval borders that are
+     * allowed values are the grid points, a value occurring twice (interval of width 0) is kept once.
+     *
+     * @param aSearchStart start of the search interval
+     * @param aSearchEnd end of the search interval
+     * @param aNumberOfIntervals number of intervals
+     * @return unmodifiable list of grid points in ascending order
+     * @throws IllegalArgumentException if the end is smaller than the start, the number of intervals is smaller than 1
+     *                                  or no grid point is an allowed value
+     */
+    private List<Double> createSearchGrid(BigDecimal aSearchStart, BigDecimal aSearchEnd, int aNumberOfIntervals)
+            throws IllegalArgumentException {
+        if (aSearchEnd.compareTo(aSearchStart) < 0 || aNumberOfIntervals < 1) {
+            throw new IllegalArgumentException("The search end must not be smaller than the search start, and there must be at least one interval.");
+        }
+        BigDecimal tmpWidth = aSearchEnd.subtract(aSearchStart);
+        BigDecimal tmpIntervals = BigDecimal.valueOf(aNumberOfIntervals);
+        Set<Double> tmpGrid = new LinkedHashSet<>(aNumberOfIntervals + 1);
+        for (int i = 0; i <= aNumberOfIntervals; i++) {
+            //exact for the decimal grids of the algorithms, e.g. 7 / 100 = 0.07
+            double tmpValue = aSearchStart.add(tmpWidth.multiply(BigDecimal.valueOf(i)).divide(tmpIntervals, MathContext.DECIMAL128))
+                    .doubleValue();
+            if (this.isValidValue(tmpValue)) {
+                tmpGrid.add(tmpValue);
+            }
+        }
+        if (tmpGrid.isEmpty()) {
+            throw new IllegalArgumentException("No point of the search grid is an allowed value.");
+        }
+        return List.copyOf(tmpGrid);
     }
     //</editor-fold>
 }

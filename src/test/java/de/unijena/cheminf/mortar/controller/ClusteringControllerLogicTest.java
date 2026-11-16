@@ -29,6 +29,8 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
 import de.unijena.cheminf.mortar.model.clustering.DescriptorHistogram;
+import de.unijena.cheminf.mortar.model.clustering.ParameterScan;
+import de.unijena.cheminf.mortar.model.clustering.StubClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
@@ -44,6 +46,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -227,5 +230,38 @@ public class ClusteringControllerLogicTest {
         FeatureMatrix tmpEmptyMatrix = ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS, new float[] {Float.NaN}, new float[] {Float.NaN});
         Assertions.assertEquals("No molecule has a value for this descriptor.", DescriptorHistogramViewController.getMissingValuesText(
                 DescriptorHistogram.create(tmpEmptyMatrix, 0, List.of(DescriptorHistogram.Scope.ofAllRows("All molecules", tmpEmptyMatrix)), 4)));
+    }
+    //
+    /**
+     * The status text of a clustering with a single cluster adds the hint to use "Finer" if a finer step exists; the
+     * tooltip of a clustering tab names the COUNT columns left untransformed because of negative values; rows of the
+     * parameter scan are inserted in the order of the resolution.
+     *
+     * @throws Exception if the clustering fails
+     */
+    @Test
+    public void singleClusterHintAndUntransformedColumnsTest() throws Exception {
+        FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(20, 3, 11L);
+        FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, false,
+                0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+        StubClusteringAlgorithm tmpAlgorithm = new StubClusteringAlgorithm(new int[] {1, 1, 3, 4, 5, 6, 7, 8, 1}, -1);
+        ClusteringRun tmpAtBase = new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), List.of(tmpMatrix.getColumn(1)), tmpPreprocessing,
+                tmpAlgorithm, null, tmpAlgorithm.cluster(tmpMatrix, 0.1, () -> false));
+        Assertions.assertEquals("1 clusters of 20 molecules - All molecules are in one cluster, use \"Finer\" for more clusters",
+                ClusteringViewController.createResultStatusText(tmpAtBase));
+        //at the fine end, there is no finer step: no hint
+        ClusteringRun tmpAtEnd = tmpAtBase.withResult(tmpAtBase.cluster(0.9, () -> false));
+        Assertions.assertEquals("1 clusters of 20 molecules", ClusteringViewController.createResultStatusText(tmpAtEnd));
+        ClusteringRun tmpThree = tmpAtBase.withResult(tmpAtBase.cluster(0.3, () -> false));
+        Assertions.assertEquals("3 clusters of 20 molecules", ClusteringViewController.createResultStatusText(tmpThree));
+        String tmpTooltip = ClusteringTabController.createTooltipText(tmpAtBase);
+        Assertions.assertTrue(tmpTooltip.contains("1 count features contain negative values and were not transformed: c1"), tmpTooltip);
+        //insertion of scan rows in the order of the resolution
+        List<ParameterScan.ScanEntry> tmpEntries = new ArrayList<>();
+        for (double tmpValue : new double[] {0.5, 0.2, 0.9, 0.3, 0.2}) {
+            ParameterScan.ScanEntry tmpEntry = ParameterScan.ScanEntry.of(tmpAtBase.cluster(tmpValue, () -> false));
+            tmpEntries.add(ParameterScanViewController.getInsertionIndex(tmpEntries, tmpEntry), tmpEntry);
+        }
+        Assertions.assertEquals(List.of(0.2, 0.2, 0.3, 0.5, 0.9), tmpEntries.stream().map(ParameterScan.ScanEntry::resolution).toList());
     }
 }

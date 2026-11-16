@@ -25,13 +25,23 @@
 
 package de.unijena.cheminf.mortar.model.clustering.feature;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Settings of the preprocessing of a raw feature matrix before clustering and its application: first the
- * {@link FeatureTransformer} (count and continuous transformation), then the {@link FeatureFilter} (missing values,
- * constant columns, optional correlation filter). The order is the one of the previous MORTAR clustering; the filter
- * works on the transformed values, see {@link FeatureFilter}.
+ * Settings of the preprocessing of a raw feature matrix before clustering and its application, in this order:
+ * <ol>
+ *     <li>the {@link FeatureTransformer} (count and continuous transformation); a COUNT column with negative values is
+ *     left untransformed if the count transformation is not defined for them (LOG1P, SQRT), see
+ *     {@link Result#untransformedColumns()};</li>
+ *     <li>the {@link FeatureFilter} (missing values, constant columns, optional correlation filter) on the transformed
+ *     values.</li>
+ * </ol>
+ * Transforming first and filtering afterwards is deliberate (and the order of the previous MORTAR clustering): the
+ * filter judges the values that are actually clustered. Winsorizing can make a column constant (e.g. a descriptor that
+ * differs from a common value for less than one percent of the molecules), and the filter then removes it, which it
+ * could not do on the raw values; likewise, the correlation filter compares the transformed columns, whose rank order
+ * the monotonic transformations keep (Spearman) but whose linear correlation they change (Pearson).
  *
  * @param countTransformation transformation of the COUNT columns
  * @param continuousTransformation transformation of the CONTINUOUS columns
@@ -46,6 +56,32 @@ import java.util.Objects;
 public record FeaturePreprocessing(FeatureTransformation countTransformation, FeatureTransformation continuousTransformation,
                                    double maximumNaNFraction, boolean isCorrelationFilterEnabled, double correlationThreshold,
                                    FeatureFilter.CorrelationMethod correlationMethod, DescriptorPriorityTable priorityTable) {
+    //<editor-fold desc="Record Result" defaultstate="collapsed">
+    /**
+     * Result of the preprocessing of a raw matrix.
+     *
+     * @param filteredMatrix prepared matrix: the transformed and filtered matrix
+     * @param removedFeatures columns removed by the filter with their reasons, in the order of removal; unmodifiable
+     * @param untransformedColumns COUNT columns left untransformed because of negative values, in column order (also
+     *                             if the filter removed them afterwards); unmodifiable
+     */
+    public record Result(FeatureMatrix filteredMatrix, List<RemovedFeature> removedFeatures, List<FeatureColumn> untransformedColumns) {
+        /**
+         * Constructor, checks the parameters and copies the lists.
+         *
+         * @param filteredMatrix prepared matrix
+         * @param removedFeatures removed columns
+         * @param untransformedColumns untransformed columns
+         * @throws NullPointerException if a parameter or an element is null
+         */
+        public Result {
+            Objects.requireNonNull(filteredMatrix, "Given matrix is null.");
+            removedFeatures = List.copyOf(removedFeatures);
+            untransformedColumns = List.copyOf(untransformedColumns);
+        }
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
     /**
      * Constructor, checks the parameters.
@@ -76,19 +112,20 @@ public record FeaturePreprocessing(FeatureTransformation countTransformation, Fe
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
-     * Transforms and filters the given raw matrix.
+     * Transforms and then filters the given raw matrix, see the record description.
      *
      * @param aRawMatrix raw feature matrix (IS NOT CHANGED)
-     * @return filter result with the prepared matrix and the removed columns with their reasons
+     * @return prepared matrix, removed columns with their reasons and untransformed columns
      * @throws NullPointerException if the matrix is null
-     * @throws IllegalArgumentException if LOG1P or SQRT is applied to a column with negative values
      */
-    public FeatureFilter.FilterResult apply(FeatureMatrix aRawMatrix) throws NullPointerException, IllegalArgumentException {
+    public Result apply(FeatureMatrix aRawMatrix) throws NullPointerException {
         Objects.requireNonNull(aRawMatrix, "Given raw matrix is null.");
-        FeatureMatrix tmpTransformedMatrix = FeatureTransformer.transform(aRawMatrix, this.countTransformation, this.continuousTransformation);
+        FeatureTransformer.TransformationResult tmpTransformation = FeatureTransformer.transformWithReport(aRawMatrix,
+                this.countTransformation, this.continuousTransformation);
         //a threshold of 1 disables the correlation filter
-        return FeatureFilter.filter(tmpTransformedMatrix, this.priorityTable, this.maximumNaNFraction,
-                this.isCorrelationFilterEnabled ? this.correlationThreshold : 1.0, this.correlationMethod);
+        FeatureFilter.FilterResult tmpFilterResult = FeatureFilter.filter(tmpTransformation.transformedMatrix(), this.priorityTable,
+                this.maximumNaNFraction, this.isCorrelationFilterEnabled ? this.correlationThreshold : 1.0, this.correlationMethod);
+        return new Result(tmpFilterResult.filteredMatrix(), tmpFilterResult.removedFeatures(), tmpTransformation.untransformedColumns());
     }
     //</editor-fold>
 }

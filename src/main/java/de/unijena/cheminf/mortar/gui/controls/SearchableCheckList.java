@@ -31,12 +31,13 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import javafx.beans.property.BooleanProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.transformation.FilteredList;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
-import javafx.scene.control.cell.CheckBoxListCell;
 import javafx.scene.layout.VBox;
-import javafx.util.StringConverter;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -46,8 +47,10 @@ import java.util.function.Function;
  * List of entries with a check box each and a search field above it that filters the list: an entry is shown if its
  * search text contains the text of the search field (ignoring case and leading and trailing white space). The check
  * boxes are bound bidirectionally to boolean properties of the entries, so a change of a check box changes the property
- * and vice versa; filtering does not change the check boxes. Standard controls only (text field, list view with
- * {@link CheckBoxListCell}).
+ * and vice versa; filtering does not change the check boxes. Standard controls only (text field, list view with cells
+ * of a check box, like a {@code CheckBoxListCell}, which, however, does not unbind its check box when it becomes
+ * empty). {@link #dispose()} removes all bindings to the properties of the entries, e.g. when the window of the list
+ * is closed, so that no binding of the closed list remains at the long-lived properties.
  *
  * @param <T> type of the entries
  * @author Manuel Schauer
@@ -67,6 +70,10 @@ public class SearchableCheckList<T> extends VBox {
      * Entries filtered by the search text.
      */
     private final FilteredList<T> filteredEntryList;
+    /**
+     * Cells created by the list view, to remove their bindings in {@link #dispose()}.
+     */
+    private final List<CheckListCell> cellList;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -102,25 +109,10 @@ public class SearchableCheckList<T> extends VBox {
                     : anEntry -> aSearchTextFunction.apply(anEntry).toLowerCase(Locale.ROOT).contains(tmpSearchText));
         });
         this.listView = new ListView<>(this.filteredEntryList);
-        StringConverter<T> tmpConverter = new StringConverter<>() {
-            @Override
-            public String toString(T anEntry) {
-                return anEntry == null ? "" : aDisplayTextFunction.apply(anEntry);
-            }
-            //
-            @Override
-            public T fromString(String aString) {
-                throw new UnsupportedOperationException("The entries are not edited.");
-            }
-        };
+        this.cellList = new ArrayList<>();
         this.listView.setCellFactory(aListView -> {
-            CheckBoxListCell<T> tmpCell = new CheckBoxListCell<>(aCheckedPropertyFunction::apply, tmpConverter) {
-                @Override
-                public void updateItem(T anItem, boolean anIsEmpty) {
-                    super.updateItem(anItem, anIsEmpty);
-                    this.setTooltip(anIsEmpty || anItem == null ? null : GuiUtil.createTooltip(aTooltipTextFunction.apply(anItem)));
-                }
-            };
+            CheckListCell tmpCell = new CheckListCell(aCheckedPropertyFunction, aDisplayTextFunction, aTooltipTextFunction);
+            this.cellList.add(tmpCell);
             return tmpCell;
         });
         this.getChildren().addAll(this.searchField, this.listView);
@@ -147,12 +139,103 @@ public class SearchableCheckList<T> extends VBox {
     }
     //
     /**
+     * Removes the bindings of all check boxes to the properties of the entries, e.g. when the window of the list is
+     * closed; the list must not be used afterwards.
+     */
+    public void dispose() {
+        for (CheckListCell tmpCell : this.cellList) {
+            tmpCell.unbindCheckBox();
+        }
+        this.cellList.clear();
+    }
+    //
+    /**
      * Returns the entries that are currently shown, i.e. that match the search text.
      *
      * @return unmodifiable view of the shown entries
      */
     public List<T> getShownEntries() {
         return FXCollections.unmodifiableObservableList(this.filteredEntryList);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="Class CheckListCell" defaultstate="collapsed">
+    /**
+     * Cell of the list with a check box that is bound bidirectionally to the property of its entry, and unbound when the
+     * cell gets another entry or becomes empty.
+     */
+    private final class CheckListCell extends ListCell<T> {
+        /**
+         * Check box of the cell.
+         */
+        private final CheckBox checkBox;
+        /**
+         * Returns the property of the checked state of an entry.
+         */
+        private final Function<T, BooleanProperty> checkedPropertyFunction;
+        /**
+         * Returns the text shown for an entry.
+         */
+        private final Function<T, String> displayTextFunction;
+        /**
+         * Returns the tooltip text of an entry.
+         */
+        private final Function<T, String> tooltipTextFunction;
+        /**
+         * Property the check box is bound to, null if none.
+         */
+        private BooleanProperty boundProperty;
+        //
+        /**
+         * Constructor.
+         *
+         * @param aCheckedPropertyFunction returns the property of the checked state of an entry
+         * @param aDisplayTextFunction returns the text shown for an entry
+         * @param aTooltipTextFunction returns the tooltip text of an entry
+         */
+        private CheckListCell(Function<T, BooleanProperty> aCheckedPropertyFunction, Function<T, String> aDisplayTextFunction,
+                              Function<T, String> aTooltipTextFunction) {
+            this.checkBox = new CheckBox();
+            this.checkedPropertyFunction = aCheckedPropertyFunction;
+            this.displayTextFunction = aDisplayTextFunction;
+            this.tooltipTextFunction = aTooltipTextFunction;
+            this.boundProperty = null;
+        }
+        //
+        /**
+         * Shows the check box bound to the property of the given entry and its text and tooltip.
+         *
+         * @param anItem entry
+         * @param anIsEmpty true if the cell is empty
+         */
+        @Override
+        protected void updateItem(T anItem, boolean anIsEmpty) {
+            super.updateItem(anItem, anIsEmpty);
+            this.unbindCheckBox();
+            if (anIsEmpty || anItem == null) {
+                this.setText(null);
+                this.setGraphic(null);
+                this.setTooltip(null);
+                return;
+            }
+            this.boundProperty = this.checkedPropertyFunction.apply(anItem);
+            if (this.boundProperty != null) {
+                this.checkBox.selectedProperty().bindBidirectional(this.boundProperty);
+            }
+            this.setText(this.displayTextFunction.apply(anItem));
+            this.setGraphic(this.checkBox);
+            this.setTooltip(GuiUtil.createTooltip(this.tooltipTextFunction.apply(anItem)));
+        }
+        //
+        /**
+         * Removes the binding of the check box to the property of the entry, if there is one.
+         */
+        private void unbindCheckBox() {
+            if (this.boundProperty != null) {
+                this.checkBox.selectedProperty().unbindBidirectional(this.boundProperty);
+                this.boundProperty = null;
+            }
+        }
     }
     //</editor-fold>
 }

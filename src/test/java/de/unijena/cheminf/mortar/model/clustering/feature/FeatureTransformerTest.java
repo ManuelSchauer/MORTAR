@@ -30,6 +30,8 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 /**
  * Tests for {@link FeatureTransformer}, taken over from the previous MORTAR clustering.
  *
@@ -96,12 +98,54 @@ class FeatureTransformerTest {
     }
     //
     /**
-     * Tests that LOG1P on a column with negative values throws an exception.
+     * Tests that a column with negative values is left untransformed by LOG1P and SQRT instead of aborting, that it is
+     * reported, that the other columns are transformed, that BINARIZE and WINSORIZE still transform such a column, and
+     * that the preprocessing records the untransformed columns (also if the filter removes them afterwards).
      */
     @Test
-    void testLog1pOnNegativeValuesThrows() {
-        Assertions.assertThrows(IllegalArgumentException.class, () -> FeatureTransformer.transform(
-                FeatureTransformerTest.createTestMatrix(), FeatureTransformation.NONE, FeatureTransformation.LOG1P));
+    void testNegativeValuesAreLeftUntransformed() {
+        //COUNT columns: c0 with a negative value (e.g. a formal charge typed COUNT), c1 non-negative; CONTINUOUS c2
+        FeatureMatrix tmpMatrix = ClusteringTestUtil.createMatrix(new FeatureType[] {FeatureType.COUNT, FeatureType.COUNT, FeatureType.CONTINUOUS},
+                new float[] {-1.0f, 0.0f, 1.0f},
+                new float[] {2.0f, 3.0f, 2.0f},
+                new float[] {0.0f, 8.0f, 3.0f},
+                new float[] {Float.NaN, 1.0f, 4.0f});
+        for (FeatureTransformation tmpTransformation : new FeatureTransformation[] {FeatureTransformation.LOG1P, FeatureTransformation.SQRT}) {
+            FeatureTransformer.TransformationResult tmpResult = FeatureTransformer.transformWithReport(tmpMatrix, tmpTransformation,
+                    FeatureTransformation.NONE);
+            Assertions.assertEquals(1, tmpResult.untransformedColumns().size(), tmpTransformation.name());
+            Assertions.assertEquals(tmpMatrix.getColumn(0), tmpResult.untransformedColumns().getFirst());
+            Assertions.assertArrayEquals(tmpMatrix.getColumnValues(0), tmpResult.transformedMatrix().getColumnValues(0));
+            float tmpExpected = tmpTransformation == FeatureTransformation.LOG1P ? (float) Math.log1p(8.0) : (float) Math.sqrt(8.0);
+            Assertions.assertEquals(tmpExpected, tmpResult.transformedMatrix().getValue(2, 1));
+            //transform() gives the same matrix without the report
+            Assertions.assertArrayEquals(tmpResult.transformedMatrix().getColumnValues(1),
+                    FeatureTransformer.transform(tmpMatrix, tmpTransformation, FeatureTransformation.NONE).getColumnValues(1));
+        }
+        //the same for a continuous column with LOG1P (not offered in the settings, but defined)
+        FeatureTransformer.TransformationResult tmpContinuous = FeatureTransformer.transformWithReport(FeatureTransformerTest.createTestMatrix(),
+                FeatureTransformation.NONE, FeatureTransformation.LOG1P);
+        Assertions.assertEquals(1, tmpContinuous.untransformedColumns().size());
+        Assertions.assertEquals(-2.0f, tmpContinuous.transformedMatrix().getValue(0, 2));
+        //BINARIZE is defined for negative values
+        FeatureTransformer.TransformationResult tmpBinarized = FeatureTransformer.transformWithReport(tmpMatrix, FeatureTransformation.BINARIZE,
+                FeatureTransformation.NONE);
+        Assertions.assertTrue(tmpBinarized.untransformedColumns().isEmpty());
+        Assertions.assertEquals(0.0f, tmpBinarized.transformedMatrix().getValue(0, 0));
+        //nothing transformed: no copy, no report
+        FeatureTransformer.TransformationResult tmpNone = FeatureTransformer.transformWithReport(tmpMatrix, FeatureTransformation.NONE,
+                FeatureTransformation.NONE);
+        Assertions.assertSame(tmpMatrix, tmpNone.transformedMatrix());
+        Assertions.assertTrue(tmpNone.untransformedColumns().isEmpty());
+        //the preprocessing records the untransformed column
+        FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.LOG1P, FeatureTransformation.WINSORIZE, 0.5,
+                false, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+        FeaturePreprocessing.Result tmpPrepared = tmpPreprocessing.apply(tmpMatrix);
+        Assertions.assertEquals(List.of(tmpMatrix.getColumn(0)), tmpPrepared.untransformedColumns());
+        Assertions.assertEquals(3, tmpPrepared.filteredMatrix().getColumnCount());
+        //the column transformation of a single column still rejects negative values
+        Assertions.assertThrows(IllegalArgumentException.class, () -> FeatureTransformer.transformColumn(new float[] {-1.0f},
+                FeatureTransformation.LOG1P, "c0"));
     }
     //
     /**

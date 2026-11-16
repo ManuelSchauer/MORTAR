@@ -281,6 +281,21 @@ public class DescriptorsDataTableView extends TableView<MoleculeDataModel> imple
     }
     //
     /**
+     * Returns the text of a cell as it is shown, for copying: a descriptor value with the shown number of decimal places
+     * (an integer without decimal places), see {@link FeatureTableUtil#formatCellValue(Number)}; the name as it is.
+     *
+     * @param aColumn column of the cell
+     * @param aCellData value of the cell
+     * @return shown text, null if the value is shown as is
+     */
+    public String getCellText(TableColumn<?, ?> aColumn, Object aCellData) {
+        if (this.valueColumnToMatrixColumnIndexMap.containsKey(aColumn) && aCellData instanceof Number tmpNumber) {
+            return FeatureTableUtil.formatCellValue(tmpNumber);
+        }
+        return null;
+    }
+    //
+    /**
      * Returns the number of value columns, i.e. the shown molecular descriptor components.
      *
      * @return number of shown value columns

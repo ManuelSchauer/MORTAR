@@ -25,14 +25,21 @@
 
 package de.unijena.cheminf.mortar.model.clustering.feature;
 
+import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.descriptor.DescriptorComponentType;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Tests for {@link FeatureMatrix}, {@link FeatureColumn} and {@link FeatureType}.
@@ -217,5 +224,41 @@ class FeatureMatrixTest {
         FeatureMatrix tmpRows = tmpCombined.selectRows(new int[] {1});
         Assertions.assertSame(tmpMolecules.get(1), tmpRows.getMolecule(0));
         Assertions.assertArrayEquals(new float[] {2.0f, 4.0f, 0.5f}, tmpRows.getRowValues(0));
+    }
+    //
+    /**
+     * Tests that the row lookup by molecule is safe for concurrent use: many threads that look up rows of a new matrix
+     * at the same time (the lookup map is created on first use and published safely) all get the right rows.
+     *
+     * @throws Exception if a thread fails
+     */
+    @Test
+    void testRowIndexIsThreadSafe() throws Exception {
+        for (int tmpRepetition = 0; tmpRepetition < 20; tmpRepetition++) {
+            FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(2000, 1, tmpRepetition);
+            ExecutorService tmpExecutor = Executors.newFixedThreadPool(8);
+            try {
+                CountDownLatch tmpStart = new CountDownLatch(1);
+                List<Future<Boolean>> tmpFutures = new ArrayList<>();
+                for (int t = 0; t < 8; t++) {
+                    final int tmpOffset = t;
+                    tmpFutures.add(tmpExecutor.submit(() -> {
+                        tmpStart.await();
+                        for (int i = tmpOffset; i < tmpMatrix.getRowCount(); i += 7) {
+                            if (tmpMatrix.getRowIndex(tmpMatrix.getMolecule(i)) != i) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    }));
+                }
+                tmpStart.countDown();
+                for (Future<Boolean> tmpFuture : tmpFutures) {
+                    Assertions.assertTrue(tmpFuture.get(30, TimeUnit.SECONDS));
+                }
+            } finally {
+                tmpExecutor.shutdownNow();
+            }
+        }
     }
 }

@@ -36,7 +36,10 @@ import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SelectionMode;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -50,7 +53,9 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.text.Text;
 
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -124,6 +129,14 @@ public class ParameterScanView extends BorderPane {
      * Closes the window.
      */
     private final Button closeButton;
+    /**
+     * Menu item of the context menu of the table that copies the selected cell.
+     */
+    private final MenuItem copyMenuItem;
+    /**
+     * Formatters of the shown texts of the cells by their columns.
+     */
+    private final Map<TableColumn<ParameterScan.ScanEntry, ?>, Function<Object, String>> columnToFormatterMap;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -166,20 +179,24 @@ public class ParameterScanView extends BorderPane {
         //centre: table and message line
         this.tableView = new TableView<>();
         this.tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+        //cells are selected, so that a cell can be copied; several cells, so that a whole row can be marked (the best row
+        // of a target search)
+        this.tableView.getSelectionModel().setCellSelectionEnabled(true);
+        this.tableView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        this.columnToFormatterMap = new IdentityHashMap<>(12);
         this.tableView.setPlaceholder(new Label(Message.get("ParameterScanView.table.placeholder")));
         List<String> tmpHeader = ParameterScan.getTableHeader(aScale);
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(0), ParameterScan.ScanEntry::resolution, aScale::formatValue));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(1), ParameterScan.ScanEntry::numberOfClusters, Object::toString));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(2), ParameterScan.ScanEntry::numberOfSingletons, Object::toString));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(3), ParameterScan.ScanEntry::largestClusterSize, Object::toString));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(4), ParameterScan.ScanEntry::largestClusterShare,
-                ClusteringTableUtil::formatShare));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(5), ParameterScan.ScanEntry::numberOfUnclusteredRows, Object::toString));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(6), ParameterScan.ScanEntry::numberOfEpochs, Object::toString));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(7), ParameterScan.ScanEntry::isConverged,
-                ParameterScanView::formatFlag));
-        this.tableView.getColumns().add(ParameterScanView.createColumn(tmpHeader.get(8), ParameterScan.ScanEntry::isClusterLimitReached,
-                ParameterScanView::formatFlag));
+        this.addColumn(tmpHeader.get(0), ParameterScan.ScanEntry::resolution, aScale::formatValue);
+        this.addColumn(tmpHeader.get(1), ParameterScan.ScanEntry::numberOfClusters, Object::toString);
+        this.addColumn(tmpHeader.get(2), ParameterScan.ScanEntry::numberOfSingletons, Object::toString);
+        this.addColumn(tmpHeader.get(3), ParameterScan.ScanEntry::largestClusterSize, Object::toString);
+        this.addColumn(tmpHeader.get(4), ParameterScan.ScanEntry::largestClusterShare, ClusteringTableUtil::formatShare);
+        this.addColumn(tmpHeader.get(5), ParameterScan.ScanEntry::numberOfUnclusteredRows, Object::toString);
+        this.addColumn(tmpHeader.get(6), ParameterScan.ScanEntry::numberOfEpochs, Object::toString);
+        this.addColumn(tmpHeader.get(7), ParameterScan.ScanEntry::isConverged, ParameterScan::formatFlag);
+        this.addColumn(tmpHeader.get(8), ParameterScan.ScanEntry::isClusterLimitReached, ParameterScan::formatFlag);
+        this.copyMenuItem = new MenuItem(Message.get("TableView.contextMenu.copyMenuItem"));
+        this.tableView.setContextMenu(new ContextMenu(this.copyMenuItem));
         VBox.setVgrow(this.tableView, Priority.ALWAYS);
         this.messageLabel = new Label();
         this.messageLabel.setWrapText(true);
@@ -314,6 +331,46 @@ public class ParameterScanView extends BorderPane {
     public Button getCloseButton() {
         return this.closeButton;
     }
+    //
+    /**
+     * Returns the menu item "Copy" of the context menu of the table.
+     *
+     * @return menu item
+     */
+    public MenuItem getCopyMenuItem() {
+        return this.copyMenuItem;
+    }
+    //
+    /**
+     * Returns the text of a cell of the table as it is shown, for copying, e.g. "0.3" for the resolution, "53.34 %" for
+     * the share of the largest cluster and "yes" or "no" for a flag.
+     *
+     * @param aColumn column of the cell
+     * @param aCellData value of the cell
+     * @return shown text, null if the column is unknown or the value is null
+     */
+    public String getCellText(TableColumn<?, ?> aColumn, Object aCellData) {
+        Function<Object, String> tmpFormatter = this.columnToFormatterMap.get(aColumn);
+        return tmpFormatter == null || aCellData == null ? null : tmpFormatter.apply(aCellData);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Adds a column to the table, see {@link #createColumn(String, Function, Function)}, and records its formatter for
+     * {@link #getCellText(TableColumn, Object)}.
+     *
+     * @param aHeader header text
+     * @param aGetter value of an entry
+     * @param aFormatter text of a value
+     * @param <T> type of the value
+     */
+    @SuppressWarnings("unchecked")
+    private <T> void addColumn(String aHeader, Function<ParameterScan.ScanEntry, T> aGetter, Function<T, String> aFormatter) {
+        TableColumn<ParameterScan.ScanEntry, T> tmpColumn = ParameterScanView.createColumn(aHeader, aGetter, aFormatter);
+        this.tableView.getColumns().add(tmpColumn);
+        this.columnToFormatterMap.put(tmpColumn, aValue -> aFormatter.apply((T) aValue));
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
@@ -389,16 +446,6 @@ public class ParameterScanView extends BorderPane {
         //the constrained resize policy keeps the proportions of the preferred widths, which fit the header texts
         tmpColumn.setPrefWidth(new Text(aHeader).getLayoutBounds().getWidth() + ParameterScanView.COLUMN_HEADER_RESERVE);
         return tmpColumn;
-    }
-    //
-    /**
-     * Formats a flag of an entry as "yes" or "no".
-     *
-     * @param aFlag flag
-     * @return text
-     */
-    private static String formatFlag(Boolean aFlag) {
-        return Message.get(Boolean.TRUE.equals(aFlag) ? "ParameterScanView.yes" : "ParameterScanView.no");
     }
     //</editor-fold>
 }

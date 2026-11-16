@@ -28,6 +28,7 @@ package de.unijena.cheminf.mortar.controller;
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
 import de.unijena.cheminf.mortar.gui.controls.CustomPaginationSkin;
 import de.unijena.cheminf.mortar.gui.controls.GridTabForTableView;
+import de.unijena.cheminf.mortar.gui.util.ClusteringTableUtil;
 import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.gui.views.DescriptorsDataTableView;
@@ -39,9 +40,10 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTask;
 import de.unijena.cheminf.mortar.model.clustering.FeatureCalculationTask;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.clustering.feature.MatrixFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
-import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.io.FeatureMatrixCsvTable;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 import de.unijena.cheminf.mortar.model.util.LogUtil;
@@ -84,7 +86,8 @@ import java.util.logging.Logger;
  * <p>
  * "Cluster" clusters with the base value of the resolution scale of the selected algorithm; the source decides the
  * molecules and features: from the molecules tab the selected molecules (as for the fragmentation) with the
- * descriptors and fingerprints of the settings, from the descriptors tab the molecules and descriptors of that table,
+ * descriptors and fingerprints of the settings, from the descriptors tab the molecules and the calculated values of that
+ * table (its feature matrix, see {@link MatrixFeatureSource}, so that changed settings cannot change them),
  * and from a fragments or items tab the selected molecules that underwent its fragmentation, with the fragment
  * fingerprint of the fragmentation built from these molecules (if switched on in the settings) and the descriptors and
  * fingerprints of the settings. Clustering a source again updates its clustering tab in place.
@@ -92,7 +95,7 @@ import java.util.logging.Logger;
  * The molecules of a job are assembled in one place, {@link #selectMolecules(List, String)}, in the canonical order of a
  * {@link ClusteringMoleculeSelector} (the import order), so that sorting a table does not change a clustering; every
  * clustering and descriptor calculation runs on the canonical order (see
- * {@link #startClustering(List, String, Descriptor[], String, String)}), while the descriptors tab shows its molecules
+ * {@link #startClustering(List, String, FeatureMatrix, String, String)}), while the descriptors tab shows its molecules
  * in the order of the molecules table.
  * <p>
  * Only one job of this controller runs at a time; while it runs, the "Cancel" button next to its button is visible and
@@ -210,10 +213,6 @@ public class ClusteringViewController {
      */
     private GridTabForTableView descriptorsTab;
     /**
-     * Descriptors and fingerprints of the tab "Descriptors" in column order, null if there is no such tab.
-     */
-    private Descriptor[] descriptorsTabDescriptors;
-    /**
      * Canonical order (import order) of the molecules of the molecules tab, recorded when the molecules tab is created;
      * null before.
      */
@@ -295,7 +294,7 @@ public class ClusteringViewController {
      * items tab. "Cluster" clusters the selected molecules of the given list (selection check box of the molecules tab)
      * that underwent the given fragmentation, in canonical order, with the fragment fingerprint of the fragmentation
      * built from these molecules (if switched on in the settings), see {@link #selectMolecules(List, String)} and
-     * {@link #startClustering(List, String, Descriptor[], String, String)}; if no such molecule exists, a message is
+     * {@link #startClustering(List, String, FeatureMatrix, String, String)}; if no such molecule exists, a message is
      * shown. The fragments and the items tab of a fragmentation share one clustering tab.
      *
      * @param aFragmentationTab fragments or items tab of the fragmentation
@@ -328,14 +327,17 @@ public class ClusteringViewController {
      * @param aMoleculeList molecules to cluster, e.g. from {@link #selectMolecules(List, String)}
      * @param aFragmentationName name of the fragmentation whose fragment fingerprint is used (if switched on in the
      *                           settings); null for none
-     * @param aDescriptorArray descriptors and fingerprints to use instead of the ones of the settings (e.g. the ones of
-     *                         the descriptors tab); null for the ones of the settings
+     * @param aFeatureMatrix calculated features to cluster instead of the descriptors and fingerprints of the settings,
+     *                       e.g. the matrix of the descriptors tab, whose rows must include the given molecules; it is
+     *                       used as raw matrix of the clustering (see {@link MatrixFeatureSource}), so neither the
+     *                       aromaticity model nor the fingerprint size nor the descriptor selection of the settings can
+     *                       change the values; null for the features of the settings
      * @param aSourceKey key of the source, one clustering tab per key
      * @param aSourceDisplayName name of the source shown in the title of the clustering tab
      * @return true if the clustering was started
      * @throws NullPointerException if the list, a molecule, the key or the display name is null
      */
-    public boolean startClustering(List<MoleculeDataModel> aMoleculeList, String aFragmentationName, Descriptor[] aDescriptorArray,
+    public boolean startClustering(List<MoleculeDataModel> aMoleculeList, String aFragmentationName, FeatureMatrix aFeatureMatrix,
                                    String aSourceKey, String aSourceDisplayName) throws NullPointerException {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         Objects.requireNonNull(aSourceKey, "Given source key is null.");
@@ -351,10 +353,10 @@ public class ClusteringViewController {
                             : "ClusteringViewController.NoFragmentedMolecule.content"));
             return false;
         }
-        Descriptor[] tmpDescriptors = aDescriptorArray != null ? aDescriptorArray
-                : this.clusteringService.getDescriptorSelection().getSelectedDescriptors();
-        boolean tmpIsFragmentFingerprintUsed = aFragmentationName != null && this.clusteringService.isFragmentFingerprintUsed();
-        if (tmpDescriptors.length == 0 && !tmpIsFragmentFingerprintUsed) {
+        boolean tmpHasFeatures = aFeatureMatrix != null ? aFeatureMatrix.getColumnCount() > 0
+                : this.clusteringService.getDescriptorSelection().getSelectedDescriptors().length > 0
+                        || aFragmentationName != null && this.clusteringService.isFragmentFingerprintUsed();
+        if (!tmpHasFeatures) {
             GuiUtil.guiMessageAlert(Alert.AlertType.INFORMATION, Message.get("ClusteringViewController.NoDescriptorSelected.title"),
                     Message.get("ClusteringViewController.NoDescriptorSelected.header"),
                     Message.get("ClusteringViewController.NoFeatureSelected.content"));
@@ -362,10 +364,9 @@ public class ClusteringViewController {
         }
         //the task is a snapshot of the current settings and the selected algorithm, on the canonical order of the molecules
         List<MoleculeDataModel> tmpMolecules = this.getMoleculeSelector().sort(aMoleculeList);
-        ClusteringTask tmpClusteringTask = aDescriptorArray == null
+        ClusteringTask tmpClusteringTask = aFeatureMatrix == null
                 ? this.clusteringService.createClusteringTask(tmpMolecules, aFragmentationName, true)
-                : this.clusteringService.createClusteringTask(tmpMolecules,
-                        List.of(this.clusteringService.createDescriptorSource(aDescriptorArray, true)), null);
+                : this.clusteringService.createClusteringTask(tmpMolecules, List.of(new MatrixFeatureSource(aFeatureMatrix)), null);
         Task<ClusteringRun> tmpJob = new Task<>() {
             @Override
             protected ClusteringRun call() throws Exception {
@@ -394,7 +395,7 @@ public class ClusteringViewController {
             ClusteringRun tmpRun = tmpJob.getValue();
             try {
                 this.showClusteringRun(aSourceKey, aSourceDisplayName, tmpRun);
-                this.finishJob(ClusteringViewController.createResultStatusText(tmpRun.getResult()));
+                this.finishJob(ClusteringViewController.createResultStatusText(tmpRun));
             } catch (RuntimeException anException) {
                 this.finishJob(Message.get("Status.failed"));
                 ClusteringViewController.LOGGER.log(Level.SEVERE, anException.toString(), anException);
@@ -507,7 +508,6 @@ public class ClusteringViewController {
             return false;
         }
         //the task is a snapshot of the current settings
-        Descriptor[] tmpDescriptors = this.clusteringService.getDescriptorSelection().getSelectedDescriptors();
         FeatureCalculationTask tmpFeatureCalculationTask = this.clusteringService.createFeatureCalculationTask(
                 this.selectMolecules(aMoleculeList, null), true);
         Task<FeatureMatrix> tmpJob = new Task<>() {
@@ -531,7 +531,6 @@ public class ClusteringViewController {
             this.finishJob(Message.get("Status.finished"));
             try {
                 this.showDescriptorsTab(tmpJob.getValue(), tmpSelectedMolecules);
-                this.descriptorsTabDescriptors = tmpDescriptors;
             } catch (RuntimeException anException) {
                 ClusteringViewController.LOGGER.log(Level.SEVERE, anException.toString(), anException);
                 GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
@@ -590,7 +589,6 @@ public class ClusteringViewController {
         this.descriptorsCsvExportRunner.cancel();
         this.mainTabPane.getTabs().remove(this.descriptorsTab);
         this.descriptorsTab = null;
-        this.descriptorsTabDescriptors = null;
         if (this.descriptorsHistogramController != null) {
             this.descriptorsHistogramController.close();
             this.descriptorsHistogramController = null;
@@ -871,6 +869,22 @@ public class ClusteringViewController {
         tmpParts.addAll(ClusteringViewController.createResultHints(aResult));
         return String.join(" - ", tmpParts);
     }
+    //
+    /**
+     * Returns the status bar text after a clustering or a step of the given run, see
+     * {@link #createResultStatusText(ClusteringResult)}; if all molecules are in a single cluster and a finer step is
+     * possible, the hint to use "Finer" is added.
+     *
+     * @param aRun clustering run with the result to describe
+     * @return status text
+     */
+    static String createResultStatusText(ClusteringRun aRun) {
+        String tmpText = ClusteringViewController.createResultStatusText(aRun.getResult());
+        if (aRun.getResult().getNumberOfClusters() == 1 && aRun.canStep(StepDirection.FINER)) {
+            tmpText = tmpText + " - " + Message.get("ClusteringViewController.hint.singleCluster");
+        }
+        return tmpText;
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
@@ -976,9 +990,9 @@ public class ClusteringViewController {
         tmpCsvButton.disableProperty().bind(this.descriptorsCsvExportRunner.isRunningProperty());
         tmpCsvButton.setOnAction(anEvent -> this.exportDescriptorsCsv(tmpTableView));
         tmpTab.addNodeToFirstActionRow(tmpCsvButton);
-        //second action row: clustering of the molecules and descriptors of this table
+        //second action row: clustering of exactly the molecules and values of this table
         tmpTab.addNodeToSecondActionRow(this.createClusterButton(Message.get("ClusteringViewController.descriptorsClusterButton.tooltip"),
-                () -> this.startClustering(aFeatureMatrix.getMolecules(), null, this.descriptorsTabDescriptors,
+                () -> this.startClustering(aFeatureMatrix.getMolecules(), null, aFeatureMatrix,
                         ClusteringViewController.DESCRIPTORS_SOURCE_KEY, Message.get("ClusteringViewController.source.descriptors"))));
         tmpTab.addNodeToSecondActionRow(this.createCancelJobButton());
         //view button: histogram of a descriptor over all molecules of the table
@@ -989,10 +1003,11 @@ public class ClusteringViewController {
         //table behaviour like in the other tabs
         tmpTableView.setOnSort(anEvent -> tmpTableView.sortGlobally(anEvent, tmpPagination, this.settingsContainer.getRowsPerPageSetting()));
         tmpTableView.addTableViewHeightListener(this.settingsContainer);
-        tmpTableView.getCopyMenuItem().setOnAction(anEvent -> GuiUtil.copySelectedTableViewCellsToClipboard(tmpTableView));
+        //copying gives the shown text (e.g. the value with three decimal places), not the raw value
+        tmpTableView.getCopyMenuItem().setOnAction(anEvent -> ClusteringTableUtil.copySelectedCellText(tmpTableView, tmpTableView::getCellText));
         tmpTableView.setOnKeyPressed(anEvent -> {
             if (GuiDefinitions.KEY_CODE_COPY.match(anEvent)) {
-                GuiUtil.copySelectedTableViewCellsToClipboard(tmpTableView);
+                ClusteringTableUtil.copySelectedCellText(tmpTableView, tmpTableView::getCellText);
             }
         });
         return tmpTab;

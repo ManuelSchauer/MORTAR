@@ -35,16 +35,21 @@ import java.util.Objects;
  *
  * @param direction direction of the step
  * @param status outcome of the step
- * @param result for {@link Status#CHANGED} the first result whose number of clusters differs from the current one; for
- *               {@link Status#CANCELLED} the result of the completed epochs of the interrupted clustering, or null if
- *               the step was cancelled between two clusterings; null for {@link Status#NO_CHANGE}
- * @param evaluatedResults all results calculated during the step in the order of calculation, including the skipped
- *                         ones with the current number of clusters and the result of the field {@code result};
- *                         unmodifiable, e.g. for reuse by a parameter scan
+ * @param result for {@link Status#CHANGED} the result the step lands on (the coarsest step of the next plateau, see
+ *               {@link ClusteringRun#step}); for {@link Status#CANCELLED} the result of the completed epochs of the
+ *               interrupted clustering, or the coarsest complete result of the next plateau found before the
+ *               cancellation, or null if the step was cancelled before a different number of clusters was found; null
+ *               for {@link Status#NO_CHANGE}
+ * @param evaluatedResults all results looked at during the step in the order of the steps, calculated or taken from
+ *                         the results the run keeps (see {@link ClusteringRun}), including the skipped ones with the
+ *                         current number of clusters and the result of the field {@code result}; unmodifiable
+ * @param numberOfClusterings number of clusterings that were calculated during the step; the other evaluated results
+ *                            were kept by the run, so stepping back to an evaluated step costs no clustering
  * @author Manuel Schauer
  * @version 1.0.0.0
  */
-public record ResolutionStepResult(StepDirection direction, Status status, ClusteringResult result, List<ClusteringResult> evaluatedResults) {
+public record ResolutionStepResult(StepDirection direction, Status status, ClusteringResult result, List<ClusteringResult> evaluatedResults,
+                                   int numberOfClusterings) {
     //<editor-fold desc="Enum Status" defaultstate="collapsed">
     /**
      * Outcome of a step.
@@ -73,15 +78,20 @@ public record ResolutionStepResult(StepDirection direction, Status status, Clust
      * @param direction direction of the step
      * @param status outcome of the step
      * @param result result of the step, see the record description
-     * @param evaluatedResults all calculated results
+     * @param evaluatedResults all evaluated results
+     * @param numberOfClusterings number of calculated clusterings
      * @throws NullPointerException if the direction, the status or the list is null, or the result is null for
      *                              {@link Status#CHANGED}
-     * @throws IllegalArgumentException if a result is given for {@link Status#NO_CHANGE}
+     * @throws IllegalArgumentException if a result is given for {@link Status#NO_CHANGE} or the number of clusterings is
+     *                                  negative or greater than the number of evaluated results
      */
     public ResolutionStepResult {
         Objects.requireNonNull(direction, "Given direction is null.");
         Objects.requireNonNull(status, "Given status is null.");
         evaluatedResults = List.copyOf(Objects.requireNonNull(evaluatedResults, "Given list of results is null."));
+        if (numberOfClusterings < 0 || numberOfClusterings > evaluatedResults.size()) {
+            throw new IllegalArgumentException("Invalid number of clusterings: " + numberOfClusterings);
+        }
         if (status == Status.CHANGED) {
             Objects.requireNonNull(result, "Given result is null.");
         } else if (status == Status.NO_CHANGE && result != null) {

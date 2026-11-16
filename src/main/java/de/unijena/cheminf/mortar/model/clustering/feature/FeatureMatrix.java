@@ -172,7 +172,9 @@ public final class FeatureMatrix {
     //
     /**
      * Returns the row of the given molecule, looked up by identity; if the molecule occurs more than once, its first
-     * row is returned.
+     * row is returned. Safe for concurrent use, e.g. by a background calculation and the table on the JavaFX
+     * application thread: the lookup map is completely built in a local variable before it is published through a
+     * volatile field and never changed afterwards; if two threads build it at the same time, both maps are equal.
      *
      * @param aMolecule molecule
      * @return row index or -1 if the molecule is not a row of this matrix

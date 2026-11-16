@@ -39,14 +39,16 @@ import de.unijena.cheminf.mortar.model.clustering.feature.FeatureTransformation;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Tests for {@link ClusteringRun} and {@link ResolutionStepTask}: clustering again at another resolution and the
- * steps "Finer" and "Coarser" (skipping equal numbers of clusters, both ends of the scale, cancellation).
+ * Tests for {@link ClusteringRun} and {@link ResolutionStepTask}: clustering again at another resolution, the steps
+ * "Finer" and "Coarser" (skipping equal numbers of clusters, landing on the coarsest step of a plateau, both ends of the
+ * scale, steps from a resolution between two steps, cancellation) and the kept results of a run.
  *
  * @author Manuel Schauer
  */
@@ -96,10 +98,13 @@ class ClusteringRunTest {
         ClusteringRun tmpNewRun = tmpRun.withResult(tmpStep.result());
         Assertions.assertSame(tmpRun.getPreparedMatrix(), tmpNewRun.getPreparedMatrix());
         Assertions.assertSame(tmpStep.result(), tmpNewRun.getResult());
-        //"Coarser" from 0.4 goes back to 0.3 (2 clusters) at once
+        //"Coarser" from 0.4 goes back over the plateau 0.1 to 0.3 (2 clusters) to its coarsest step 0.1, where "Cluster"
+        // started, without clustering again
         ResolutionStepResult tmpBack = tmpNewRun.step(StepDirection.COARSER, () -> false);
-        Assertions.assertEquals(0.3, tmpBack.result().getResolution());
-        Assertions.assertEquals(2, tmpBack.result().getNumberOfClusters());
+        Assertions.assertEquals(0.1, tmpBack.result().getResolution());
+        Assertions.assertSame(tmpRun.getResult(), tmpBack.result());
+        Assertions.assertEquals(0, tmpBack.numberOfClusterings());
+        Assertions.assertFalse(tmpNewRun.withResult(tmpBack.result()).canStep(StepDirection.COARSER));
     }
     //
     /**
@@ -137,16 +142,23 @@ class ClusteringRunTest {
     void testCancellation() throws Exception {
         ClusteringRun tmpRun = ClusteringRunTest.createRun(new StubClusteringAlgorithm(new int[] {2, 2, 2, 5, 5, 7, 8, 9, 10}, -1), 0.1);
         Assertions.assertThrows(CancellationException.class, () -> tmpRun.step(StepDirection.FINER, () -> true));
+        //queries: 1 start of the step, 2 before and 3 in the clustering of 0.2, 4 before 0.3
         AtomicInteger tmpCalls = new AtomicInteger();
-        ResolutionStepResult tmpBetween = tmpRun.step(StepDirection.FINER, () -> tmpCalls.incrementAndGet() > 1);
+        ResolutionStepResult tmpBetween = tmpRun.step(StepDirection.FINER, () -> tmpCalls.incrementAndGet() > 3);
         Assertions.assertEquals(ResolutionStepResult.Status.CANCELLED, tmpBetween.status());
         Assertions.assertNull(tmpBetween.result());
         Assertions.assertEquals(1, tmpBetween.evaluatedResults().size());
+        Assertions.assertEquals(1, tmpBetween.numberOfClusterings());
+        //the complete result at 0.2 is kept
+        Assertions.assertNotNull(tmpRun.getKeptResult(0.2));
         ClusteringRun tmpPartialRun = ClusteringRunTest.createRun(new StubClusteringAlgorithm(new int[] {2, 2, 2, 5, 5, 7, 8, 9, 10}, 2), 0.1);
         ResolutionStepResult tmpDuring = tmpPartialRun.step(StepDirection.FINER, () -> false);
         Assertions.assertEquals(ResolutionStepResult.Status.CANCELLED, tmpDuring.status());
         Assertions.assertTrue(tmpDuring.result().isCancelled());
         Assertions.assertEquals(0.3, tmpDuring.result().getResolution());
+        //a partial result is never kept, also not when it is shown
+        Assertions.assertNull(tmpPartialRun.getKeptResult(0.3));
+        Assertions.assertNull(tmpPartialRun.withResult(tmpDuring.result()).getKeptResult(0.3));
         ResolutionStepTask tmpTask = new ResolutionStepTask(tmpRun, StepDirection.FINER);
         tmpTask.cancel();
         Assertions.assertTrue(tmpTask.isCancelled());
@@ -193,5 +205,147 @@ class ClusteringRunTest {
         Assertions.assertEquals(60, tmpRun.getMolecules().size());
         Assertions.assertNull(tmpRun.getFragmentationName());
         Assertions.assertNotNull(tmpRun.getAlgorithmDisplayName());
+    }
+    //
+    /**
+     * Tests the plateau rule with non-monotonic numbers of clusters: "Finer" lands on the first step of the next plateau,
+     * "Coarser" on the last (coarsest) step of the next plateau, so that the steps back land on the steps of the way
+     * forward and end where "Cluster" started; on the way back, nothing is clustered again; the availability of the
+     * steps follows from the kept results.
+     *
+     * @throws Exception if the clustering fails
+     */
+    @Test
+    void testPlateauSteppingIsSymmetric() throws Exception {
+        //steps 0.1 ... 0.9; plateaus {0.1, 0.2}: 5, {0.3}: 7, {0.4, 0.5}: 6, {0.6, 0.7}: 9, {0.8, 0.9}: 4
+        StubClusteringAlgorithm tmpAlgorithm = new StubClusteringAlgorithm(new int[] {5, 5, 7, 6, 6, 9, 9, 4, 4}, -1);
+        ClusteringRun tmpRun = ClusteringRunTest.createRun(tmpAlgorithm, 0.1);
+        Assertions.assertTrue(tmpRun.canStep(StepDirection.FINER));
+        Assertions.assertFalse(tmpRun.canStep(StepDirection.COARSER));
+        List<Double> tmpFinerResolutions = new ArrayList<>();
+        List<Integer> tmpFinerClusterings = new ArrayList<>();
+        while (true) {
+            ResolutionStepResult tmpStep = tmpRun.step(StepDirection.FINER, () -> false);
+            tmpFinerClusterings.add(tmpStep.numberOfClusterings());
+            if (!tmpStep.isChanged()) {
+                Assertions.assertEquals(ResolutionStepResult.Status.NO_CHANGE, tmpStep.status());
+                break;
+            }
+            tmpRun = tmpRun.withResult(tmpStep.result());
+            tmpFinerResolutions.add(tmpRun.getResult().getResolution());
+        }
+        Assertions.assertEquals(List.of(0.3, 0.4, 0.6, 0.8), tmpFinerResolutions);
+        Assertions.assertEquals(List.of(2, 1, 2, 2, 1), tmpFinerClusterings);
+        //all further steps are kept with the current number of clusters
+        Assertions.assertFalse(tmpRun.canStep(StepDirection.FINER));
+        Assertions.assertTrue(tmpRun.canStep(StepDirection.COARSER));
+        int tmpNumberOfClusterings = tmpAlgorithm.getClusteredResolutions().size();
+        List<Double> tmpCoarserResolutions = new ArrayList<>();
+        while (tmpRun.canStep(StepDirection.COARSER)) {
+            ResolutionStepResult tmpStep = tmpRun.step(StepDirection.COARSER, () -> false);
+            Assertions.assertTrue(tmpStep.isChanged());
+            Assertions.assertEquals(0, tmpStep.numberOfClusterings());
+            tmpRun = tmpRun.withResult(tmpStep.result());
+            tmpCoarserResolutions.add(tmpRun.getResult().getResolution());
+        }
+        //back: the coarsest steps of the plateaus {0.6, 0.7}, {0.4, 0.5}, {0.3}, {0.1, 0.2}
+        Assertions.assertEquals(List.of(0.6, 0.4, 0.3, 0.1), tmpCoarserResolutions);
+        Assertions.assertEquals(tmpNumberOfClusterings, tmpAlgorithm.getClusteredResolutions().size());
+        Assertions.assertFalse(tmpRun.canStep(StepDirection.COARSER));
+        //and forward again without clustering
+        ResolutionStepResult tmpAgain = tmpRun.step(StepDirection.FINER, () -> false);
+        Assertions.assertEquals(0.3, tmpAgain.result().getResolution());
+        Assertions.assertEquals(0, tmpAgain.numberOfClusterings());
+        //the case of the review: equal numbers from 0.1 to 0.5, "Finer" to 0.6 and "Coarser" back to 0.1
+        StubClusteringAlgorithm tmpReviewAlgorithm = new StubClusteringAlgorithm(new int[] {7, 7, 7, 7, 7, 13, 22, 25, 30}, -1);
+        ClusteringRun tmpReviewRun = ClusteringRunTest.createRun(tmpReviewAlgorithm, 0.1);
+        ClusteringRun tmpFiner = tmpReviewRun.withResult(tmpReviewRun.step(StepDirection.FINER, () -> false).result());
+        Assertions.assertEquals(0.6, tmpFiner.getResult().getResolution());
+        ResolutionStepResult tmpCoarser = tmpFiner.step(StepDirection.COARSER, () -> false);
+        Assertions.assertSame(tmpReviewRun.getResult(), tmpCoarser.result());
+        Assertions.assertEquals(List.of(0.5, 0.4, 0.3, 0.2, 0.1), tmpCoarser.evaluatedResults().stream().map(ClusteringResult::getResolution).toList());
+        Assertions.assertEquals(0, tmpCoarser.numberOfClusterings());
+        Assertions.assertFalse(tmpFiner.withResult(tmpCoarser.result()).canStep(StepDirection.COARSER));
+    }
+    //
+    /**
+     * Tests the steps from a resolution between two steps, e.g. taken over from a parameter scan: the first step in a
+     * direction is the next step of the scale whose number of clusters differs from the current one, then the plateau
+     * rule applies; a result between two steps is not kept.
+     *
+     * @throws Exception if the clustering fails
+     */
+    @Test
+    void testStepsFromValueBetweenSteps() throws Exception {
+        //5 clusters below 0.35, 8 from 0.35, 12 from 0.65; 0.55 itself has 8 (same as its neighbours) or 9 (different)
+        for (int tmpCountAtOffStep : new int[] {8, 9}) {
+            FunctionStubClusteringAlgorithm tmpAlgorithm = new FunctionStubClusteringAlgorithm(aValue -> {
+                if (Math.abs(aValue - 0.55) < 1.0e-9) {
+                    return FunctionStubClusteringAlgorithm.Outcome.of(tmpCountAtOffStep, 0);
+                }
+                return FunctionStubClusteringAlgorithm.Outcome.of(aValue < 0.35 ? 5 : aValue < 0.65 ? 8 : 12, 0);
+            }, aValue -> { });
+            ClusteringRun tmpRun = ClusteringRunTest.createRun(tmpAlgorithm, 0.55);
+            Assertions.assertNull(tmpRun.getKeptResult(0.55));
+            ResolutionStepResult tmpFiner = tmpRun.step(StepDirection.FINER, () -> false);
+            ResolutionStepResult tmpCoarser = tmpRun.step(StepDirection.COARSER, () -> false);
+            if (tmpCountAtOffStep == 8) {
+                //0.6 has the current number and is skipped; coarser: 0.5 and 0.4 skipped, plateau 0.3 to 0.1
+                Assertions.assertEquals(0.7, tmpFiner.result().getResolution());
+                Assertions.assertEquals(0.1, tmpCoarser.result().getResolution());
+            } else {
+                //0.6 differs and is the coarsest step of its plateau upwards; coarser: plateau 0.5, 0.4, coarsest 0.4
+                Assertions.assertEquals(0.6, tmpFiner.result().getResolution());
+                Assertions.assertEquals(0.4, tmpCoarser.result().getResolution());
+            }
+        }
+    }
+    //
+    /**
+     * Tests the kept results: shared by the runs created with withResult(), filled by the steps and by
+     * getOrCluster() at the steps of the scale only, taken without clustering again, never cancelled, and a step
+     * cancelled while "Coarser" looks for the end of the plateau ends with the complete result found so far.
+     *
+     * @throws Exception if the clustering fails
+     */
+    @Test
+    void testKeptResults() throws Exception {
+        StubClusteringAlgorithm tmpAlgorithm = new StubClusteringAlgorithm(new int[] {3, 3, 3, 7, 7, 7, 9, 10, 11}, 3);
+        ClusteringRun tmpRun = ClusteringRunTest.createRun(tmpAlgorithm, 0.7);
+        Assertions.assertSame(tmpRun.getResult(), tmpRun.getKeptResult(0.7));
+        //getOrCluster keeps a step, not a value between two steps, and takes kept results
+        ClusteringResult tmpAtSix = tmpRun.getOrCluster(0.6, () -> false);
+        Assertions.assertSame(tmpAtSix, tmpRun.getOrCluster(0.6, () -> true));
+        ClusteringResult tmpBetween = tmpRun.getOrCluster(0.65, () -> false);
+        Assertions.assertNull(tmpRun.getKeptResult(0.65));
+        Assertions.assertNotSame(tmpBetween, tmpRun.getOrCluster(0.65, () -> false));
+        int tmpClusterings = tmpAlgorithm.getClusteredResolutions().size();
+        //"Coarser" from 0.7: 0.6 (kept) and 0.5 have 7 clusters, 0.4 is cancelled after an epoch: the step ends with the
+        // complete result at 0.5 and the status CANCELLED
+        ResolutionStepResult tmpCoarser = tmpRun.step(StepDirection.COARSER, () -> false);
+        Assertions.assertEquals(ResolutionStepResult.Status.CANCELLED, tmpCoarser.status());
+        Assertions.assertEquals(0.5, tmpCoarser.result().getResolution());
+        Assertions.assertFalse(tmpCoarser.result().isCancelled());
+        Assertions.assertEquals(2, tmpCoarser.numberOfClusterings());
+        Assertions.assertEquals(tmpClusterings + 2, tmpAlgorithm.getClusteredResolutions().size());
+        Assertions.assertNull(tmpRun.getKeptResult(0.4));
+        //shared with a run with another result; 0.4 is not kept, so "Coarser" may still change the clustering
+        ClusteringRun tmpAtFive = tmpRun.withResult(tmpCoarser.result());
+        Assertions.assertSame(tmpAtSix, tmpAtFive.getKeptResult(0.6));
+        Assertions.assertTrue(tmpAtFive.canStep(StepDirection.COARSER));
+        Assertions.assertTrue(tmpAtFive.canStep(StepDirection.FINER));
+        //kept results are read and added from several threads
+        List<Double> tmpSteps = tmpRun.getResolutionScale().getSteps();
+        tmpSteps.parallelStream().forEach(aValue -> {
+            try {
+                tmpRun.getOrCluster(aValue, () -> false);
+            } catch (Exception anException) {
+                throw new IllegalStateException(anException);
+            }
+        });
+        for (double tmpStep : tmpSteps) {
+            //0.4 is cancelled after an epoch by the stub and never kept
+            Assertions.assertEquals(Math.abs(tmpStep - 0.4) > 1.0e-9, tmpAtFive.getKeptResult(tmpStep) != null, "step " + tmpStep);
+        }
     }
 }

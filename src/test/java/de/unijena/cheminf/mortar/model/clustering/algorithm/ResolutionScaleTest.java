@@ -79,7 +79,7 @@ class ResolutionScaleTest {
      */
     @Test
     void testNextValues() {
-        ResolutionScale tmpScale = new Art2aEuclidClustering().getResolutionScale();
+        ResolutionScale tmpScale = new Art2aCosineClustering().getResolutionScale();
         Assertions.assertEquals(OptionalDouble.of(0.2), tmpScale.getNextValue(0.1, StepDirection.FINER));
         Assertions.assertEquals(OptionalDouble.empty(), tmpScale.getNextValue(0.1, StepDirection.COARSER));
         Assertions.assertFalse(tmpScale.hasNextValue(0.1, StepDirection.COARSER));
@@ -114,5 +114,53 @@ class ResolutionScaleTest {
         Assertions.assertThrows(IllegalArgumentException.class, () -> new ResolutionScale("P", "T", "0.1", "0.9", "0.1", "0.15", 0.0, false, 1.0, false, true));
         Assertions.assertThrows(IllegalArgumentException.class, () -> new ResolutionScale("P", "T", "0.0", "0.9", "0.1", "0.1", 0.0, false, 1.0, false, true));
         Assertions.assertThrows(IllegalArgumentException.class, () -> new ResolutionScale("P", "T", "0.1", "0.9", "0", "0.1", 0.0, false, 1.0, false, true));
+    }
+    //
+    /**
+     * Tests the scales per kernel: the Euclid kernel has the steps 0.90 to 0.99 in steps of 0.01 with the base 0.90, the
+     * default range scan 0.90 to 0.99 with the step size 0.01 and the search grid 0.85 to 0.995; the cosine kernel keeps
+     * 0.1 to 0.9 with the base 0.1 and the search grid 0.01 to 0.99; both allow any value in (0,1) and know their steps.
+     */
+    @Test
+    void testScalesPerKernel() {
+        ResolutionScale tmpEuclid = new Art2aEuclidClustering().getResolutionScale();
+        Assertions.assertEquals(0.9, tmpEuclid.getBaseValue());
+        Assertions.assertEquals(List.of(0.9, 0.91, 0.92, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99), tmpEuclid.getSteps());
+        Assertions.assertEquals(0.9, tmpEuclid.getScanStart());
+        Assertions.assertEquals(0.99, tmpEuclid.getScanEnd());
+        Assertions.assertEquals(0.01, tmpEuclid.getStepSize());
+        Assertions.assertEquals(OptionalDouble.of(0.91), tmpEuclid.getNextValue(0.9, StepDirection.FINER));
+        Assertions.assertEquals(OptionalDouble.empty(), tmpEuclid.getNextValue(0.9, StepDirection.COARSER));
+        Assertions.assertEquals(OptionalDouble.empty(), tmpEuclid.getNextValue(0.99, StepDirection.FINER));
+        //a value below the scale, e.g. from a range scan: the first step is finer, there is no coarser one
+        Assertions.assertEquals(OptionalDouble.of(0.9), tmpEuclid.getNextValue(0.5, StepDirection.FINER));
+        Assertions.assertFalse(tmpEuclid.hasNextValue(0.5, StepDirection.COARSER));
+        Assertions.assertTrue(tmpEuclid.isValidValue(0.05));
+        Assertions.assertTrue(tmpEuclid.isValidValue(0.999));
+        Assertions.assertEquals(0.85, tmpEuclid.getSearchGrid().getFirst());
+        Assertions.assertEquals(0.995, tmpEuclid.getSearchGrid().getLast());
+        Assertions.assertEquals(291, tmpEuclid.getSearchGrid().size());
+        Assertions.assertEquals("0.9", tmpEuclid.formatValue(tmpEuclid.getBaseValue()));
+        Assertions.assertTrue(tmpEuclid.isStep(0.93));
+        Assertions.assertFalse(tmpEuclid.isStep(0.935));
+        Assertions.assertFalse(tmpEuclid.isStep(0.3));
+        ResolutionScale tmpCosine = new Art2aCosineClustering().getResolutionScale();
+        Assertions.assertEquals(0.1, tmpCosine.getBaseValue());
+        Assertions.assertEquals(List.of(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9), tmpCosine.getSteps());
+        Assertions.assertEquals(99, tmpCosine.getSearchGrid().size());
+        Assertions.assertEquals(0.01, tmpCosine.getSearchGrid().getFirst());
+        Assertions.assertEquals(0.99, tmpCosine.getSearchGrid().getLast());
+        Assertions.assertTrue(tmpCosine.isStep(0.3));
+        Assertions.assertFalse(tmpCosine.isStep(0.30000001));
+        //the old constructor gives the default search grid, equal to the explicit one of the cosine kernel
+        Assertions.assertEquals(tmpCosine.getSearchGrid(), new ResolutionScale("P", "T", "0.1", "0.9", "0.1", "0.1", 0.0, false, 1.0, false,
+                true).getSearchGrid());
+        //checks of the search interval
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new ResolutionScale("P", "T", "0.1", "0.9", "0.1", "0.1", 0.0, false,
+                1.0, false, true, "0.9", "0.8", 10));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new ResolutionScale("P", "T", "0.1", "0.9", "0.1", "0.1", 0.0, false,
+                1.0, false, true, "0.1", "0.9", 0));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new ResolutionScale("P", "T", "0.1", "0.9", "0.1", "0.1", 0.0, false,
+                1.0, false, true, "1", "2", 4));
     }
 }

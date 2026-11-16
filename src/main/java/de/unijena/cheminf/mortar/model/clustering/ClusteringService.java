@@ -541,9 +541,11 @@ public class ClusteringService {
     }
     //
     /**
-     * Creates a descriptor source with exactly the given descriptors and fingerprints instead of the selected ones (e.g.
-     * the ones calculated for a descriptor table, which are then taken from the cache), with the current aromaticity
-     * model and circular fingerprint size and the descriptor cache of this service.
+     * Creates a descriptor source with exactly the given descriptors and fingerprints instead of the selected ones, with
+     * the current aromaticity model and circular fingerprint size and the descriptor cache of this service. (The
+     * clustering of the descriptor table does not use it but the calculated values of the table, see
+     * {@link de.unijena.cheminf.mortar.model.clustering.feature.MatrixFeatureSource}, so that changed settings cannot
+     * change them.)
      *
      * @param aDescriptorArray descriptors and fingerprints in column order
      * @param anIsParallelCalculation true: the molecules are calculated in parallel
@@ -636,8 +638,8 @@ public class ClusteringService {
     }
     //
     /**
-     * Creates a task that clusters the given molecules with the given feature sources (e.g. a descriptor source with
-     * the descriptors of a descriptor table, see {@link #createDescriptorSource(Descriptor[], boolean)}), the current
+     * Creates a task that clusters the given molecules with the given feature sources (e.g. the calculated values of the
+     * descriptor table, see {@link de.unijena.cheminf.mortar.model.clustering.feature.MatrixFeatureSource}), the current
      * preprocessing settings and the selected algorithm.
      *
      * @param aMoleculeList molecules, at least one

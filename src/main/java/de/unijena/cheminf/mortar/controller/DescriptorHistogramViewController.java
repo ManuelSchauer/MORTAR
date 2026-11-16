@@ -94,14 +94,15 @@ import java.util.logging.Logger;
  * relative frequency in percent per bin (share of the molecules of the series with a value), the tooltip of a bar the
  * absolute number and the percentage; the number of molecules without a value is stated below the chart if it is not 0.
  * <p>
- * As in the fragment histogram, the descriptor, the number of bins and the cluster are applied with "Apply", while the
- * check box "Show all molecules" takes effect at once; the number of bins can only be edited for a continuous
- * descriptor and is checked against the bounds of the model on "Apply". "CSV" exports the bins with the absolute and
- * relative frequencies of the shown series, "PNG" saves the chart as image file, its context menu copies it as image.
+ * The choice of the descriptor and of the cluster and the check box "Show all molecules" take effect at once; the
+ * number of bins is applied with "Apply" (or Enter in its field), can only be edited for a continuous descriptor and is
+ * checked against the bounds of the model. "CSV" exports the bins with the absolute and relative frequencies (in
+ * percent) of the shown series, "PNG" saves the chart as image file, its context menu copies it as image.
  * <p>
  * The window is not modal, so that it can stay open next to the clustering tab; it follows a new result of its
- * clustering tab (see {@link #followRun(ClusteringRun, String)}) and is closed when its tab is removed (see
- * {@link #closeWhenRemoved(Tab)}).
+ * clustering tab (see {@link #followRun(ClusteringRun, String)}): since the clusters are numbered by size, a number
+ * means another cluster after the change, so the window shows cluster 1 and says in its info line that the clustering
+ * changed. It is closed when its tab is removed (see {@link #closeWhenRemoved(Tab)}).
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -198,6 +199,15 @@ public class DescriptorHistogramViewController {
      * Listener on the tab pane of the observed tab.
      */
     private ChangeListener<TabPane> tabRemovalListener;
+    /**
+     * True while the controls are filled with the applied values, so that their listeners do not apply them again.
+     */
+    private boolean isFillingControls;
+    /**
+     * Note in the info line that the clustering of the tab changed, empty if there is none; cleared by the next choice
+     * of the user.
+     */
+    private String clusteringChangedNote;
     //</editor-fold>
     //
     //<editor-fold desc="Constructors" defaultstate="collapsed">
@@ -261,6 +271,8 @@ public class DescriptorHistogramViewController {
         this.statusBarUpdater = Objects.requireNonNull(aStatusBarUpdater, "Given status bar updater is null.");
         this.isClusteringContext = anIsClusteringContext;
         this.appliedNumberOfBins = DescriptorHistogram.DEFAULT_NUMBER_OF_BINS;
+        this.isFillingControls = false;
+        this.clusteringChangedNote = "";
     }
     //</editor-fold>
     //
@@ -356,8 +368,9 @@ public class DescriptorHistogramViewController {
     /**
      * Shows the histogram of the given run, e.g. after "Finer", "Coarser", "Use" in the parameter scan or clustering the
      * source again: the applied descriptor is kept if the new raw matrix has a descriptor column with its name (otherwise
-     * the first one is shown), the number of bins is kept, the cluster number is kept if the new result has that cluster
-     * (otherwise cluster 1). Nothing happens in the context of the descriptors tab or if the window is not shown.
+     * the first one is shown), the number of bins is kept, and cluster 1 is shown, since the clusters are numbered by
+     * size and a kept number would silently show another cluster; the info line says that the clustering changed.
+     * Nothing happens in the context of the descriptors tab or if the window is not shown.
      *
      * @param aRun new run of the clustering tab
      * @param aTitleSource name of the source in the window title, e.g. the new title of the clustering tab
@@ -382,7 +395,8 @@ public class DescriptorHistogramViewController {
                 break;
             }
         }
-        this.appliedClusterNumber = DescriptorHistogramViewController.getValidClusterNumber(this.appliedClusterNumber,
+        this.appliedClusterNumber = DescriptorHistogramViewController.getValidClusterNumber(1, aRun.getResult().getNumberOfClusters());
+        this.clusteringChangedNote = String.format(Message.get("DescriptorHistogramViewController.clusteringChanged"),
                 aRun.getResult().getNumberOfClusters());
         this.updateTitle();
         this.fillControls();
@@ -436,7 +450,8 @@ public class DescriptorHistogramViewController {
     //
     /**
      * Applies the descriptor, the number of bins and the cluster of the controls, like "Apply": an invalid number of
-     * bins is reported in a message and nothing is changed.
+     * bins is reported in a message and nothing is changed. The descriptor and the cluster are also applied at once when
+     * they are chosen.
      *
      * @return true if the values were applied
      */
@@ -444,6 +459,7 @@ public class DescriptorHistogramViewController {
         if (this.view == null) {
             return false;
         }
+        this.clusteringChangedNote = "";
         Integer tmpColumnIndex = this.view.getDescriptorComboBox().getValue();
         if (tmpColumnIndex == null) {
             return false;
@@ -582,10 +598,24 @@ public class DescriptorHistogramViewController {
                 this.view.getDescriptorComboBox().setTooltip(GuiUtil.createTooltip(
                         FeatureTableUtil.getDescriptorDisplayName(this.matrix.getColumn(aNewValue))));
                 this.updateBinsControl(aNewValue);
+                //the choice takes effect at once, with the applied number of bins
+                if (!this.isFillingControls && aNewValue != this.appliedColumnIndex) {
+                    this.appliedColumnIndex = aNewValue;
+                    this.clusteringChangedNote = "";
+                    this.updateChart();
+                }
             }
         });
         this.view.getClusterComboBox().setCellFactory(aListView -> this.createClusterCell());
         this.view.getClusterComboBox().setButtonCell(this.createClusterCell());
+        this.view.getClusterComboBox().valueProperty().addListener((anObservable, anOldValue, aNewValue) -> {
+            //the choice takes effect at once
+            if (!this.isFillingControls && this.run != null && aNewValue != null && aNewValue != this.appliedClusterNumber) {
+                this.appliedClusterNumber = aNewValue;
+                this.clusteringChangedNote = "";
+                this.updateChart();
+            }
+        });
         this.view.getBinsTextField().setTextFormatter(new TextFormatter<>(GuiUtil.getStringToIntegerConverter(),
                 this.appliedNumberOfBins, GuiUtil.getPositiveIntegerFilter(false)));
         this.view.getBinsTextField().setOnAction(anEvent -> this.apply());
@@ -601,6 +631,18 @@ public class DescriptorHistogramViewController {
      * Fills the descriptor and cluster choices and the number of bins with the applied values.
      */
     private void fillControls() {
+        this.isFillingControls = true;
+        try {
+            this.fillControlsWithAppliedValues();
+        } finally {
+            this.isFillingControls = false;
+        }
+    }
+    //
+    /**
+     * Sets the items and values of the controls, see {@link #fillControls()}.
+     */
+    private void fillControlsWithAppliedValues() {
         List<Integer> tmpColumns = new ArrayList<>(this.selectableColumnIndices.length);
         for (int tmpIndex : this.selectableColumnIndices) {
             tmpColumns.add(tmpIndex);
@@ -655,10 +697,11 @@ public class DescriptorHistogramViewController {
         }
         this.histogram = DescriptorHistogram.create(this.matrix, this.appliedColumnIndex, tmpScopes, this.appliedNumberOfBins);
         this.view.setChart(this.createChart(this.histogram));
-        String tmpMissingText = DescriptorHistogramViewController.getMissingValuesText(this.histogram);
-        this.view.getInfoLabel().setText(tmpMissingText);
-        this.view.getInfoLabel().setVisible(!tmpMissingText.isEmpty());
-        this.view.getInfoLabel().setManaged(!tmpMissingText.isEmpty());
+        String tmpInfoText = DescriptorHistogramViewController.joinInfoTexts(this.clusteringChangedNote,
+                DescriptorHistogramViewController.getMissingValuesText(this.histogram));
+        this.view.getInfoLabel().setText(tmpInfoText);
+        this.view.getInfoLabel().setVisible(!tmpInfoText.isEmpty());
+        this.view.getInfoLabel().setManaged(!tmpInfoText.isEmpty());
     }
     //
     /**
@@ -862,6 +905,22 @@ public class DescriptorHistogramViewController {
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Joins the non-empty given texts of the info line with a space.
+     *
+     * @param aTexts texts, may be empty
+     * @return joined text, empty if all texts are empty
+     */
+    private static String joinInfoTexts(String... aTexts) {
+        List<String> tmpParts = new ArrayList<>(aTexts.length);
+        for (String tmpText : aTexts) {
+            if (tmpText != null && !tmpText.isEmpty()) {
+                tmpParts.add(tmpText);
+            }
+        }
+        return String.join(" ", tmpParts);
+    }
+    //
     /**
      * Returns the given cluster number if the result has that cluster, otherwise cluster 1, or 0 if there is no cluster.
      *

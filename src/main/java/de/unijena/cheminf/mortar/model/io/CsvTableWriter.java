@@ -35,6 +35,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Writes a table with a header row and rows of cells to a CSV file, with the conventions of the CSV exports of the
@@ -50,7 +52,8 @@ import java.util.Objects;
  *     are reported as {@link IOException} by the writer and not swallowed.</li>
  * </ul>
  * Cells are formatted independently of the locale, see {@link #formatCell(Object)}: numbers with a decimal point,
- * whole numbers without ".0", NaN and null as empty cell.
+ * whole numbers without ".0", NaN and null as empty cell. A write can be cancelled between two rows, see
+ * {@link #write(Path, List, Iterable, BooleanSupplier)}.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -116,13 +119,42 @@ public final class CsvTableWriter {
      * @throws IOException if the file cannot be opened or written
      */
     public void write(Path aPath, List<String> aHeader, Iterable<? extends List<?>> aRows) throws NullPointerException, IOException {
+        this.write(aPath, aHeader, aRows, () -> false);
+    }
+    //
+    /**
+     * Writes the given table to the given file in UTF-8; the file is created or truncated. The supplier is queried
+     * before the file is opened and before every row; if it returns true before the file is opened, the file is not
+     * touched, otherwise the writing stops, the file is closed and deleted; in both cases a
+     * {@link CancellationException} is thrown, so that no partial file remains.
+     *
+     * @param aPath file to write
+     * @param aHeader cells of the header row
+     * @param aRows rows of cells; a row may have another number of cells than the header
+     * @param anIsCancelledSupplier returns true if the writing is to be cancelled
+     * @throws NullPointerException if a parameter or a row is null
+     * @throws IOException if the file cannot be opened or written
+     * @throws CancellationException if the writing was cancelled; the file is deleted
+     */
+    public void write(Path aPath, List<String> aHeader, Iterable<? extends List<?>> aRows, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IOException, CancellationException {
         Objects.requireNonNull(aPath, "Given path is null.");
         Objects.requireNonNull(aHeader, "Given header is null.");
         Objects.requireNonNull(aRows, "Given rows are null.");
+        Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
+        if (anIsCancelledSupplier.getAsBoolean()) {
+            //cancelled before the file was touched
+            throw new CancellationException("Writing of the CSV table cancelled before it started.");
+        }
         //note: no PrintWriter, because it would swallow IOExceptions (e.g. disk full); an OutputStreamWriter replaces
         // characters that cannot be encoded instead of throwing, as in the Exporter
-        try (BufferedWriter tmpWriter = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(aPath), StandardCharsets.UTF_8))) {
-            this.write(tmpWriter, aHeader, aRows);
+        try {
+            try (BufferedWriter tmpWriter = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(aPath), StandardCharsets.UTF_8))) {
+                this.write(tmpWriter, aHeader, aRows, anIsCancelledSupplier);
+            }
+        } catch (CancellationException anException) {
+            Files.deleteIfExists(aPath);
+            throw anException;
         }
     }
     //
@@ -136,11 +168,32 @@ public final class CsvTableWriter {
      * @throws IOException if the writer fails
      */
     public void write(Writer aWriter, List<String> aHeader, Iterable<? extends List<?>> aRows) throws NullPointerException, IOException {
+        this.write(aWriter, aHeader, aRows, () -> false);
+    }
+    //
+    /**
+     * Writes the given table to the given writer, which is neither flushed nor closed; the supplier is queried before
+     * every row.
+     *
+     * @param aWriter writer
+     * @param aHeader cells of the header row
+     * @param aRows rows of cells; a row may have another number of cells than the header
+     * @param anIsCancelledSupplier returns true if the writing is to be cancelled
+     * @throws NullPointerException if a parameter or a row is null
+     * @throws IOException if the writer fails
+     * @throws CancellationException if the writing was cancelled; the rows written so far stay in the writer
+     */
+    public void write(Writer aWriter, List<String> aHeader, Iterable<? extends List<?>> aRows, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IOException, CancellationException {
         Objects.requireNonNull(aWriter, "Given writer is null.");
         Objects.requireNonNull(aHeader, "Given header is null.");
         Objects.requireNonNull(aRows, "Given rows are null.");
+        Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
         aWriter.write(this.formatRow(aHeader));
         for (List<?> tmpRow : aRows) {
+            if (anIsCancelledSupplier.getAsBoolean()) {
+                throw new CancellationException("Writing of the CSV table cancelled.");
+            }
             Objects.requireNonNull(tmpRow, "A given row is null.");
             aWriter.write(System.lineSeparator());
             aWriter.write(this.formatRow(tmpRow));

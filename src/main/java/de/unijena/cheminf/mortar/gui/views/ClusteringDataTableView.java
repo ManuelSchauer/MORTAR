@@ -182,7 +182,7 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
             @Override
             protected void updateItem(Double anItem, boolean anIsEmpty) {
                 super.updateItem(anItem, anIsEmpty);
-                this.setText(anIsEmpty || anItem == null ? null : ClusteringTableUtil.formatShare(anItem / 100.0));
+                this.setText(anIsEmpty || anItem == null ? null : ClusteringTableUtil.formatPercentage(anItem));
             }
         });
         this.shareColumn.setStyle("-fx-alignment: CENTER-RIGHT");
@@ -302,6 +302,21 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
                 aMolecule -> tmpValueFunction.apply(this.representativeToClusterMap.get(aMolecule)).doubleValue());
         this.itemsObservableList.sort(tmpSortColumn.getSortType() == TableColumn.SortType.ASCENDING ? tmpComparator : tmpComparator.reversed());
         this.showPage(aPagination.getCurrentPageIndex(), aRowsPerPage);
+    }
+    //
+    /**
+     * Returns the text of a cell as it is shown, for copying: the share in percent with two decimal places (e.g.
+     * "53.34 %"), the other values as they are (the numbers as integers).
+     *
+     * @param aColumn column of the cell
+     * @param aCellData value of the cell
+     * @return shown text, null if the value is shown as is
+     */
+    public String getCellText(TableColumn<?, ?> aColumn, Object aCellData) {
+        if (aColumn == this.shareColumn && aCellData instanceof Double tmpPercentage) {
+            return ClusteringTableUtil.formatPercentage(tmpPercentage);
+        }
+        return null;
     }
     //
     /**

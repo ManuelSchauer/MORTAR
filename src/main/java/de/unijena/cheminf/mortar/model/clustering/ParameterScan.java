@@ -32,10 +32,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -61,9 +59,14 @@ import java.util.stream.IntStream;
  * stream: although ART-2A already searches the winner cluster in parallel, a measurement of nine values on the tutorial
  * data set (583 molecules) and a data set of 2252 natural products gave a parallel scan 3 to 15 times faster than a
  * sequential one, with identical results. Every clustering is independent of the others, so the results do not depend on
- * the order in which the clusterings finish; the entries are recorded and reported in the order of the values (range
- * scan) or of the evaluation (target search), not in the order of completion. The listeners are called from the
- * threads of the calculation, one call at a time.
+ * the order in which the clusterings finish: the entries of a result are in the order of the values (range scan) or of
+ * the evaluation (target search). The entry listener, however, receives every entry as soon as its clustering is
+ * finished, i.e. in the order of completion, so that a consumer can show finished entries at once (sorted by itself,
+ * e.g. by the resolution). The listeners are called from the threads of the calculation, one call at a time.
+ * <p>
+ * The clusterings are evaluated with {@link ClusteringRun#getOrCluster(double, BooleanSupplier)}: a result the run
+ * keeps (at a step of its scale, e.g. from "Finer") is taken without clustering again, and a new complete result at a
+ * step is kept for the steps "Finer" and "Coarser".
  * <p>
  * Cancellation: the cancellation supplier is queried before every clustering and passed to the algorithm, which can
  * stop after an epoch. A cancellation ends the method after the running clusterings; the entries evaluated so far are
@@ -212,11 +215,6 @@ public final class ParameterScan {
      * Maximum number of values of a range scan.
      */
     public static final int MAXIMUM_NUMBER_OF_RANGE_VALUES = 1000;
-    /**
-     * Number of intervals of the grid of the target search over the allowed range of the resolution parameter: for the
-     * vigilance in (0,1), the grid points are 0.01, 0.02, ..., 0.99, i.e. the vigilance is searched with two decimals.
-     */
-    public static final int SEARCH_GRID_INTERVALS = 100;
     //</editor-fold>
     //
     //<editor-fold desc="Private constructor" defaultstate="collapsed">
@@ -231,7 +229,8 @@ public final class ParameterScan {
     //<editor-fold desc="public static methods" defaultstate="collapsed">
     /**
      * Returns the values of the default range of the given scale: from its scan start to its scan end with its step
-     * size (for ART-2A 0.1, 0.2, ..., 0.9).
+     * size, the steps of the scale (for the cosine ART-2A 0.1, 0.2, ..., 0.9, for the Euclidean ART-2A 0.90, 0.91, ...,
+     * 0.99).
      *
      * @param aScale resolution scale
      * @return values in ascending order, unmodifiable
@@ -285,11 +284,9 @@ public final class ParameterScan {
     }
     //
     /**
-     * Returns the grid of the target search for the given scale in ascending order: the allowed range of the parameter
-     * is divided into {@link #SEARCH_GRID_INTERVALS} equal intervals, and the interval borders that are allowed values
-     * are the grid points (an excluded minimum or maximum is left out). For the vigilance in (0,1), these are 0.01, 0.02,
-     * ..., 0.99. If the range is not bounded on both sides, the range from the scan start to the scan end of the scale
-     * is divided instead. The grid points are calculated with decimals, see {@link #getRangeValues}.
+     * Returns the grid of the target search for the given scale in ascending order, which the scale defines (see
+     * {@link ResolutionScale#getSearchGrid()}): for the cosine ART-2A 0.01, 0.02, ..., 0.99 over the whole allowed range,
+     * for the Euclidean ART-2A 0.85, 0.8505, ..., 0.995 around the range in which its number of clusters changes.
      *
      * @param aScale resolution scale
      * @return grid points in ascending order, at least one, unmodifiable
@@ -297,32 +294,12 @@ public final class ParameterScan {
      */
     public static List<Double> getSearchGrid(ResolutionScale aScale) throws NullPointerException {
         Objects.requireNonNull(aScale, "Given scale is null.");
-        boolean tmpIsBounded = Double.isFinite(aScale.getMinimum()) && Double.isFinite(aScale.getMaximum());
-        double tmpLowerEnd = tmpIsBounded ? aScale.getMinimum() : aScale.getScanStart();
-        double tmpUpperEnd = tmpIsBounded ? aScale.getMaximum() : aScale.getScanEnd();
-        BigDecimal tmpLower = BigDecimal.valueOf(tmpLowerEnd);
-        BigDecimal tmpWidth = BigDecimal.valueOf(tmpUpperEnd).subtract(tmpLower);
-        BigDecimal tmpIntervals = BigDecimal.valueOf(ParameterScan.SEARCH_GRID_INTERVALS);
-        //a set, so that a range of width zero gives one point; values outside the allowed range (an excluded bound) are
-        // left out
-        Set<Double> tmpGrid = new LinkedHashSet<>(ParameterScan.SEARCH_GRID_INTERVALS + 1);
-        for (int i = 0; i <= ParameterScan.SEARCH_GRID_INTERVALS; i++) {
-            //the division by 100 is exact for decimals
-            double tmpValue = tmpLower.add(tmpWidth.multiply(BigDecimal.valueOf(i)).divide(tmpIntervals)).doubleValue();
-            if (aScale.isValidValue(tmpValue)) {
-                tmpGrid.add(tmpValue);
-            }
-        }
-        if (tmpGrid.isEmpty()) {
-            //not possible for a valid scale, whose steps are allowed values
-            tmpGrid.add(aScale.getBaseValue());
-        }
-        return List.copyOf(tmpGrid);
+        return aScale.getSearchGrid();
     }
     //
     /**
      * Returns the maximum number of clusterings of a target search with the given scale: the two ends of the grid and
-     * the bisection of the grid points between them (9 for ART-2A).
+     * the bisection of the grid points between them (9 for the cosine ART-2A, 11 for the Euclidean ART-2A).
      *
      * @param aScale resolution scale
      * @return maximum number of clusterings
@@ -349,8 +326,8 @@ public final class ParameterScan {
      * @param aValueList values of the resolution parameter, at least one, each valid for the scale of the run (e.g. from
      *                   {@link #getRangeValues})
      * @param anIsCancelledSupplier returns true if the scan is to be cancelled; queried from several threads
-     * @param anEntryListener receives every finished entry in the order of the values, from a thread of the calculation;
-     *                        may be null
+     * @param anEntryListener receives every finished entry as soon as it is finished (order of completion), from a
+     *                        thread of the calculation; may be null
      * @param aProgressListener receives the fraction of the values done so far, from a thread of the calculation; may be
      *                          null
      * @return result with one entry per evaluated value, in the order of the values
@@ -374,7 +351,7 @@ public final class ParameterScan {
      * Target search: searches the resolution whose clustering has the given number of clusters, with the strategy of
      * the previous MORTAR clustering, generalised to any resolution scale. The grid points of {@link #getSearchGrid}
      * are ordered from the coarse end (fewest clusters) to the fine end (see
-     * {@link ResolutionScale#isFinerAtHigherValues()}); for ART-2A, this is 0.01 to 0.99.
+     * {@link ResolutionScale#isFinerAtHigherValues()}); for the cosine ART-2A, this is 0.01 to 0.99.
      * <ol>
      *     <li>Both ends are clustered at the same time (the coarse end is recorded first). If the target is not above the
      *     number of clusters of the coarse end or not below the one of the fine end, the search ends.</li>
@@ -393,8 +370,8 @@ public final class ParameterScan {
      * @param aRun clustering run
      * @param aTargetNumberOfClusters wanted number of clusters, at least 1
      * @param anIsCancelledSupplier returns true if the search is to be cancelled; queried from several threads
-     * @param anEntryListener receives every finished entry in the order of evaluation, from a thread of the calculation;
-     *                        may be null
+     * @param anEntryListener receives every finished entry as soon as it is finished (the two ends of the grid in the
+     *                        order of completion), from a thread of the calculation; may be null
      * @param aProgressListener receives the fraction of the maximum number of clusterings done so far, and 1 at the end,
      *                          from a thread of the calculation; may be null
      * @return result with the entries in the order of evaluation and the best entry
@@ -432,8 +409,7 @@ public final class ParameterScan {
     }
     //
     /**
-     * Returns the header of the table of scan entries, e.g. for the CSV export with
-     * {@link de.unijena.cheminf.mortar.model.io.CsvTableWriter}: the display name of the parameter, the number of
+     * Returns the header of the table of scan entries in the GUI: the display name of the parameter, the number of
      * clusters, singletons, the size and share of the largest cluster, the number of unclustered molecules, epochs,
      * converged and cluster limit reached.
      *
@@ -455,38 +431,65 @@ public final class ParameterScan {
     }
     //
     /**
-     * Returns the row of the given entry in the table of {@link #getTableHeader}: the resolution formatted with the
-     * scale (e.g. "0.3"), the counts as integers, the share of the largest cluster as fraction between 0 and 1 and the
-     * flags as "true" or "false".
+     * Returns the header of the CSV export of scan entries with {@link de.unijena.cheminf.mortar.model.io.CsvTableWriter}:
+     * the columns of {@link #getTableHeader}, the share of the largest cluster marked "(%)", as in the other CSV
+     * exports of the clustering.
+     *
+     * @param aScale resolution scale of the scanned run
+     * @return unmodifiable list of column names
+     * @throws NullPointerException if the scale is null
+     */
+    public static List<String> getCsvHeader(ResolutionScale aScale) throws NullPointerException {
+        List<String> tmpHeader = new ArrayList<>(ParameterScan.getTableHeader(aScale));
+        tmpHeader.set(4, Message.get("ParameterScan.csvColumn.largestClusterShare"));
+        return List.copyOf(tmpHeader);
+    }
+    //
+    /**
+     * Returns the row of the given entry in the CSV export of {@link #getCsvHeader}, with the rules of the CSV exports
+     * of the clustering: the resolution formatted with the scale (e.g. "0.3"), the counts as integers, the share of the
+     * largest cluster in percent (between 0 and 100, with all digits) and the flags as "yes" or "no", as the table shows
+     * them.
      *
      * @param aScale resolution scale of the scanned run
      * @param anEntry scan entry
      * @return unmodifiable list of cells
      * @throws NullPointerException if a parameter is null
      */
-    public static List<Object> getTableRow(ResolutionScale aScale, ScanEntry anEntry) throws NullPointerException {
+    public static List<Object> getCsvRow(ResolutionScale aScale, ScanEntry anEntry) throws NullPointerException {
         Objects.requireNonNull(aScale, "Given scale is null.");
         Objects.requireNonNull(anEntry, "Given entry is null.");
         return List.of(aScale.formatValue(anEntry.resolution()), anEntry.numberOfClusters(), anEntry.numberOfSingletons(),
-                anEntry.largestClusterSize(), anEntry.largestClusterShare(), anEntry.numberOfUnclusteredRows(),
-                anEntry.numberOfEpochs(), Boolean.toString(anEntry.isConverged()), Boolean.toString(anEntry.isClusterLimitReached()));
+                anEntry.largestClusterSize(), 100.0 * anEntry.largestClusterShare(), anEntry.numberOfUnclusteredRows(),
+                anEntry.numberOfEpochs(), ParameterScan.formatFlag(anEntry.isConverged()),
+                ParameterScan.formatFlag(anEntry.isClusterLimitReached()));
     }
     //
     /**
-     * Returns the rows of the given entries in the table of {@link #getTableHeader}, see {@link #getTableRow}.
+     * Returns the rows of the given entries in the CSV export of {@link #getCsvHeader}, see {@link #getCsvRow}.
      *
      * @param aScale resolution scale of the scanned run
      * @param anEntryList scan entries in the order of the rows
      * @return unmodifiable list of rows
      * @throws NullPointerException if a parameter or an entry is null
      */
-    public static List<List<Object>> getTableRows(ResolutionScale aScale, List<ScanEntry> anEntryList) throws NullPointerException {
+    public static List<List<Object>> getCsvRows(ResolutionScale aScale, List<ScanEntry> anEntryList) throws NullPointerException {
         Objects.requireNonNull(anEntryList, "Given entry list is null.");
         List<List<Object>> tmpRows = new ArrayList<>(anEntryList.size());
         for (ScanEntry tmpEntry : anEntryList) {
-            tmpRows.add(ParameterScan.getTableRow(aScale, tmpEntry));
+            tmpRows.add(ParameterScan.getCsvRow(aScale, tmpEntry));
         }
         return List.copyOf(tmpRows);
+    }
+    //
+    /**
+     * Returns the text of a flag of a scan entry as the table and the CSV export show it, "yes" or "no".
+     *
+     * @param aFlag flag
+     * @return text
+     */
+    public static String formatFlag(boolean aFlag) {
+        return Message.get(aFlag ? "ParameterScanView.yes" : "ParameterScanView.no");
     }
     //</editor-fold>
     //
@@ -529,7 +532,8 @@ public final class ParameterScan {
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
-     * Clusters the prepared matrix of the run with the given value unless the scan is cancelled.
+     * Clusters the prepared matrix of the run with the given value unless the scan is cancelled; a result the run keeps
+     * is taken, see {@link ClusteringRun#getOrCluster(double, BooleanSupplier)}.
      *
      * @param aRun clustering run
      * @param aValue value of the resolution parameter
@@ -543,7 +547,7 @@ public final class ParameterScan {
         }
         ClusteringResult tmpResult;
         try {
-            tmpResult = aRun.cluster(aValue, anIsCancelledSupplier);
+            tmpResult = aRun.getOrCluster(aValue, anIsCancelledSupplier);
         } catch (CancellationException anException) {
             return null;
         }
@@ -671,16 +675,18 @@ public final class ParameterScan {
             ScanEntry tmpEntry = ParameterScan.clusterOrNull(this.run, aValue, this.isCancelledSupplier);
             synchronized (this) {
                 this.finishClustering();
+                this.report(tmpEntry);
                 this.record(tmpEntry);
             }
             return tmpEntry;
         }
         //
         /**
-         * Clusters the given values at the same time (parallel stream) and records the entries in the order of the
-         * values, independent of the order in which the clusterings finish: an entry is recorded and reported as soon as
-         * the entries of all previous values are recorded. If a clustering fails, the clusterings that have not started
-         * are skipped, the running ones are cancelled, and the first exception is thrown.
+         * Clusters the given values at the same time (parallel stream): every entry is reported to the listener as soon
+         * as its clustering is finished, and the entries are recorded in the order of the values, independent of the
+         * order in which the clusterings finish (an entry is recorded as soon as the entries of all previous values are
+         * recorded). If a clustering fails, the clusterings that have not started are skipped, the running ones are
+         * cancelled, and the first exception is thrown.
          *
          * @param aValueList values of the resolution parameter
          * @return entries in the order of the values, null for values that were not evaluated because of a cancellation
@@ -703,6 +709,7 @@ public final class ParameterScan {
                 }
                 synchronized (this) {
                     this.finishClustering();
+                    this.report(tmpEntry);
                     tmpEntries[i] = tmpEntry;
                     tmpIsFinished[i] = true;
                     while (tmpNextIndex[0] < tmpNumberOfValues && tmpIsFinished[tmpNextIndex[0]]) {
@@ -756,8 +763,8 @@ public final class ParameterScan {
         }
         //
         /**
-         * Records an entry and reports it, or records the cancellation if there is no entry; to be called while holding
-         * the lock of this evaluator.
+         * Records an entry, or the cancellation if there is no entry; to be called while holding the lock of this
+         * evaluator.
          *
          * @param anEntry entry, null if the value was not evaluated because of a cancellation
          */
@@ -767,7 +774,16 @@ public final class ParameterScan {
                 return;
             }
             this.entryList.add(anEntry);
-            if (this.entryListener != null) {
+        }
+        //
+        /**
+         * Reports a finished entry to the listener, if there is one and the entry is not null; to be called while
+         * holding the lock of this evaluator.
+         *
+         * @param anEntry entry, null if the value was not evaluated because of a cancellation
+         */
+        private void report(ScanEntry anEntry) {
+            if (anEntry != null && this.entryListener != null) {
                 this.entryListener.accept(anEntry);
             }
         }

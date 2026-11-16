@@ -36,9 +36,12 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tests for {@link CsvTableWriter}.
@@ -180,5 +183,39 @@ class CsvTableWriterTest {
         Assertions.assertThrows(IOException.class, () -> tmpCsvWriter.write(aTempDirectory, List.of("A"), List.of(List.of(1))));
         Assertions.assertThrows(NullPointerException.class, () -> tmpCsvWriter.write(tmpStringWriter, List.of("A"),
                 Arrays.asList(List.of(1), null)));
+    }
+    //
+    /**
+     * Tests the cancellation of the writing: cancelled before the start, an existing file is not touched; cancelled
+     * between two rows, the partial file is deleted; the writer variant stops after the rows written so far.
+     *
+     * @param aTempDirectory temporary directory, provided by JUnit
+     * @throws IOException if a file cannot be written or read
+     */
+    @Test
+    void testCancellation(@TempDir Path aTempDirectory) throws IOException {
+        CsvTableWriter tmpWriter = new CsvTableWriter(',');
+        Path tmpExisting = aTempDirectory.resolve("existing.csv");
+        Files.writeString(tmpExisting, "old content", StandardCharsets.UTF_8);
+        Assertions.assertThrows(CancellationException.class, () -> tmpWriter.write(tmpExisting, List.of("a"), List.of(List.of(1)), () -> true));
+        Assertions.assertEquals("old content", Files.readString(tmpExisting, StandardCharsets.UTF_8));
+        //cancelled after the second row
+        Path tmpFile = aTempDirectory.resolve("partial.csv");
+        List<List<Object>> tmpRows = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            tmpRows.add(List.of(i, i * 2));
+        }
+        AtomicInteger tmpQueries = new AtomicInteger();
+        Assertions.assertThrows(CancellationException.class, () -> tmpWriter.write(tmpFile, List.of("a", "b"), tmpRows,
+                () -> tmpQueries.incrementAndGet() > 3));
+        Assertions.assertFalse(Files.exists(tmpFile));
+        //not cancelled: complete file
+        tmpWriter.write(tmpFile, List.of("a", "b"), tmpRows, () -> false);
+        Assertions.assertEquals(101, Files.readAllLines(tmpFile, StandardCharsets.UTF_8).size());
+        StringWriter tmpStringWriter = new StringWriter();
+        AtomicInteger tmpWriterQueries = new AtomicInteger();
+        Assertions.assertThrows(CancellationException.class, () -> tmpWriter.write(tmpStringWriter, List.of("a", "b"), tmpRows,
+                () -> tmpWriterQueries.incrementAndGet() > 2));
+        Assertions.assertEquals("a,b" + System.lineSeparator() + "0,0" + System.lineSeparator() + "1,2", tmpStringWriter.toString());
     }
 }

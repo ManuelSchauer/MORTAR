@@ -30,15 +30,26 @@ import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TablePosition;
+import javafx.scene.control.TableView;
+import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.BiFunction;
 
 /**
  * Helper methods for the display of a clustering result that do not need the JavaFX toolkit: the share of a cluster as
  * text, the representatives of the clusters as rows of the cluster table, the molecules of a cluster, and the labels
- * and bar lengths of the overview of the cluster representatives.
+ * and bar lengths of the overview of the cluster representatives. Only the copying of the shown text of a table cell to
+ * the clipboard ({@link #copySelectedCellText(TableView, BiFunction)}) needs the toolkit; it is used by the tables of
+ * the clustering (descriptors, clusters, parameter scan), whose cells show formatted values (e.g. "53.34 %" for the
+ * share 0.5334), so that a copied cell gives the shown text and not the raw value.
  * <p>
  * The share of a cluster is its size divided by the number of clustered molecules (molecules that could not be
  * clustered are not counted, see {@link ClusteringResult#getClusterShare(int)}); it is shown in percent with
@@ -96,6 +107,66 @@ public final class ClusteringTableUtil {
             return "";
         }
         return String.format(Locale.ROOT, ClusteringTableUtil.PERCENTAGE_FORMAT, ClusteringTableUtil.toPercentage(aShare)) + " %";
+    }
+    //
+    /**
+     * Returns the text of a share in percent as the cluster table shows it, e.g. "53.34 %" for 53.344768.
+     *
+     * @param aPercentage share in percent, may be null
+     * @return text, empty for null or NaN
+     */
+    public static String formatPercentage(Double aPercentage) {
+        return aPercentage == null ? "" : ClusteringTableUtil.formatShare(aPercentage / 100.0);
+    }
+    //
+    /**
+     * Returns the text of a table cell as it is shown, for the copying of a cell: the text of the given formatter, or the
+     * text of the value itself if there is no formatter or it gives null.
+     *
+     * @param aCellData value of the cell, may be null
+     * @param aFormattedText text of the formatter of the column, may be null
+     * @return shown text, empty for a cell without value
+     */
+    public static String getCopyText(Object aCellData, String aFormattedText) {
+        if (aFormattedText != null) {
+            return aFormattedText;
+        }
+        return aCellData == null ? "" : aCellData.toString();
+    }
+    //
+    /**
+     * Copies the shown text of the selected cell of the given table to the clipboard, e.g. "53.34 %" for a share or the
+     * value with the shown number of decimal places; a structure cell is copied as image like in the other tables (see
+     * {@link GuiUtil#copySelectedTableViewCellsToClipboard(TableView)}). If several cells are selected, the last one is
+     * copied, like in the other tables. Needs the JavaFX application thread.
+     *
+     * @param aTableView table with cell selection
+     * @param aCellTextFunction returns the shown text of a cell from its column and its value, or null if the value is
+     *                          shown as is
+     * @throws NullPointerException if a parameter is null
+     */
+    public static void copySelectedCellText(TableView<?> aTableView, BiFunction<TableColumn<?, ?>, Object, String> aCellTextFunction)
+            throws NullPointerException {
+        Objects.requireNonNull(aTableView, "Given table view is null.");
+        Objects.requireNonNull(aCellTextFunction, "Given cell text function is null.");
+        if (aTableView.getSelectionModel().getSelectedCells().isEmpty()) {
+            return;
+        }
+        TablePosition<?, ?> tmpPosition = aTableView.getSelectionModel().getSelectedCells().getLast();
+        TableColumn<?, ?> tmpColumn = tmpPosition.getTableColumn();
+        if (tmpColumn == null || tmpPosition.getRow() < 0 || tmpPosition.getRow() >= aTableView.getItems().size()) {
+            return;
+        }
+        Object tmpCellData = tmpColumn.getCellData(tmpPosition.getRow());
+        if (tmpCellData instanceof ImageView) {
+            //structures are copied as image, as in the other tables
+            GuiUtil.copySelectedTableViewCellsToClipboard(aTableView);
+            return;
+        }
+        ClipboardContent tmpContent = new ClipboardContent();
+        tmpContent.putString(ClusteringTableUtil.getCopyText(tmpCellData, tmpCellData == null ? null
+                : aCellTextFunction.apply(tmpColumn, tmpCellData)));
+        Clipboard.getSystemClipboard().setContent(tmpContent);
     }
     //
     /**

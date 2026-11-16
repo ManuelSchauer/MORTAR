@@ -27,7 +27,6 @@ package de.unijena.cheminf.mortar.model.clustering;
 
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
-import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
 import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
@@ -212,7 +211,7 @@ public class ClusteringTask implements Callable<ClusteringRun> {
      * @return clustering run; its result is marked as cancelled if the clustering was cancelled after an epoch
      * @throws CancellationException if the task was cancelled before the clustering started
      * @throws ClusteringInputException if the algorithm cannot cluster the prepared features, e.g. too few columns
-     * @throws IllegalArgumentException if the preprocessing fails, e.g. LOG1P of a negative count
+     * @throws IllegalArgumentException if a setting of the task is invalid for the data
      * @throws Exception if the clustering fails for another reason
      */
     @Override
@@ -230,7 +229,7 @@ public class ClusteringTask implements Callable<ClusteringRun> {
             //preprocessing
             this.checkCancellation();
             this.setPhase(Phase.PREPROCESSING);
-            FeatureFilter.FilterResult tmpFilterResult = this.preprocessing.apply(tmpRawMatrix);
+            FeaturePreprocessing.Result tmpFilterResult = this.preprocessing.apply(tmpRawMatrix);
             this.updateProgress(ClusteringTask.CLUSTERING_START_PROGRESS);
             //clustering; the algorithm checks the cancellation before it starts and returns a partial result if it is
             // cancelled later
@@ -239,7 +238,7 @@ public class ClusteringTask implements Callable<ClusteringRun> {
             ClusteringResult tmpResult = this.algorithm.cluster(tmpFilterResult.filteredMatrix(),
                     this.algorithm.getResolutionScale().getBaseValue(), this::isCancelledOrInterrupted);
             ClusteringRun tmpRun = new ClusteringRun(tmpRawMatrix, tmpFilterResult.filteredMatrix(), tmpFilterResult.removedFeatures(),
-                    this.preprocessing, this.algorithm, this.fragmentationName, tmpResult);
+                    tmpFilterResult.untransformedColumns(), this.preprocessing, this.algorithm, this.fragmentationName, tmpResult);
             this.updateProgress(1.0);
             this.setPhase(Phase.FINISHED);
             ClusteringTask.LOGGER.log(Level.INFO, "Clustering of {0} molecules finished after {1} ms: {2} raw and {3} prepared columns, {4}.",

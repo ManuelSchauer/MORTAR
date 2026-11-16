@@ -246,8 +246,9 @@ public class ParameterScanTask<T> implements Callable<T> {
     }
     //
     /**
-     * Sets the listener that receives every finished entry from a thread of the calculation, in the order of the values of
-     * a range scan or in the order of evaluation of a target search.
+     * Sets the listener that receives every finished entry from a thread of the calculation as soon as it is finished,
+     * i.e. in the order of completion (see {@link ParameterScan}); the entries of the result are in a deterministic
+     * order.
      *
      * @param anEntryListener entry listener; null removes the listener
      */

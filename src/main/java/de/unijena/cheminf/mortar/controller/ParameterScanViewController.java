@@ -26,6 +26,8 @@
 package de.unijena.cheminf.mortar.controller;
 
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
+import de.unijena.cheminf.mortar.gui.util.ClusteringTableUtil;
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.gui.views.ParameterScanView;
 import de.unijena.cheminf.mortar.message.Message;
@@ -51,6 +53,7 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -65,11 +68,16 @@ import java.util.logging.Logger;
  * the scan runs. The scan clusters the prepared matrix of the current run of the tab again, with its algorithm and
  * settings; it runs as the one background job of the {@link ClusteringViewController} (status bar, other clustering
  * buttons disabled, "Cancel" here or in the tab). A cancelled scan keeps the finished rows. At the end of a target
- * search, the best row is selected and a line states whether the target was hit exactly.
+ * search, the best row is selected and a line states whether the target was hit exactly. Finished rows appear as
+ * soon as their clustering is finished (also during a parallel range scan), at their place in the order of the
+ * resolution (or of the sort column chosen by the user). A scan takes results the run keeps (e.g. from "Finer") without
+ * clustering again and adds new ones at the steps of the scale, so afterwards the availability of "Finer" and "Coarser"
+ * of the tab is updated.
  * <p>
  * "Use" takes the clustering of the selected row into the clustering tab ({@link ClusteringRun#withResult}) without
- * clustering again; the window stays open, so that further rows can be tried. "CSV" exports the table with the header
- * and rows of {@link ParameterScan#getTableHeader(ResolutionScale)}.
+ * clustering again; the window stays open, so that further rows can be tried. "CSV" exports the rows in the order of
+ * the resolution with the header and rows of {@link ParameterScan#getCsvHeader(ResolutionScale)}. Ctrl+C or the context
+ * menu of the table copies the text of the selected cell as shown.
  * <p>
  * The window is not modal: "Use" changes the tab, and the user should be able to look at the changed tab, its overview
  * and histogram, and come back to try another row without reopening the window and scanning again. It belongs to its
@@ -231,6 +239,13 @@ public class ParameterScanViewController {
         this.view.getTableView().setOnMouseClicked(anEvent -> {
             if (anEvent.getClickCount() == 2 && !this.view.getUseButton().isDisabled()) {
                 this.useSelectedEntry();
+            }
+        });
+        this.view.getCopyMenuItem().setOnAction(anEvent -> ClusteringTableUtil.copySelectedCellText(this.view.getTableView(),
+                this.view::getCellText));
+        this.view.getTableView().setOnKeyPressed(anEvent -> {
+            if (GuiDefinitions.KEY_CODE_COPY.match(anEvent)) {
+                ClusteringTableUtil.copySelectedCellText(this.view.getTableView(), this.view::getCellText);
             }
         });
         this.stage.setOnHidden(anEvent -> this.dispose());
@@ -415,6 +430,28 @@ public class ParameterScanViewController {
     //
     //<editor-fold desc="public static methods" defaultstate="collapsed">
     /**
+     * Returns the index at which the given entry is inserted into the given list of entries in ascending order of the
+     * resolution, after the entries with the same resolution.
+     *
+     * @param anEntryList entries in ascending order of the resolution
+     * @param anEntry entry to insert
+     * @return insertion index
+     */
+    public static int getInsertionIndex(List<ParameterScan.ScanEntry> anEntryList, ParameterScan.ScanEntry anEntry) {
+        int tmpLow = 0;
+        int tmpHigh = anEntryList.size();
+        while (tmpLow < tmpHigh) {
+            int tmpMiddle = (tmpLow + tmpHigh) >>> 1;
+            if (anEntryList.get(tmpMiddle).resolution() <= anEntry.resolution()) {
+                tmpLow = tmpMiddle + 1;
+            } else {
+                tmpHigh = tmpMiddle;
+            }
+        }
+        return tmpLow;
+    }
+    //
+    /**
      * Parses a value of the range typed by the user; a comma is read as decimal point.
      *
      * @param aText text
@@ -483,10 +520,11 @@ public class ParameterScanViewController {
                 return true;
             }
         };
-        //the listener is called from the threads of the calculation while a lock is held, so it only hands over
+        //the listener is called from the threads of the calculation while a lock is held, so it only hands over; the
+        // entries come in the order of completion and are inserted in the order of the resolution
         aScanTask.setEntryListener(anEntry -> Platform.runLater(() -> {
             if (this.clusteringViewController.isCurrentJob(tmpJob) && this.view != null) {
-                this.entryList.add(anEntry);
+                this.entryList.add(ParameterScanViewController.getInsertionIndex(this.entryList, anEntry), anEntry);
                 this.view.getTableView().sort();
             }
         }));
@@ -496,6 +534,8 @@ public class ParameterScanViewController {
             }
             this.scanJob = null;
             this.isScanRunning.set(false);
+            //the scan may have added kept results of the run
+            this.tabController.updateStepAvailability();
             String tmpStatus;
             try {
                 tmpStatus = this.showScanResult(aRun.getResolutionScale(), tmpJob.getValue());
@@ -511,6 +551,7 @@ public class ParameterScanViewController {
             }
             this.scanJob = null;
             this.isScanRunning.set(false);
+            this.tabController.updateStepAvailability();
             this.clusteringViewController.finishJob(Message.get("Status.failed"));
             Throwable tmpCause = tmpJob.getException();
             if (this.view != null) {
@@ -566,7 +607,9 @@ public class ParameterScanViewController {
                 tmpLines.add(String.format(Locale.ROOT, Message.get(tmpSearchResult.isExact() ? "ParameterScanView.message.targetExact"
                                 : "ParameterScanView.message.targetClosest"), tmpSearchResult.targetNumberOfClusters(), tmpParameterName,
                         aScale.formatValue(tmpBest.resolution()), tmpBest.numberOfClusters(), tmpSearchResult.entries().size()));
-                this.view.getTableView().getSelectionModel().select(tmpBest);
+                //all cells of the row, the table selects cells
+                this.view.getTableView().getSelectionModel().clearSelection();
+                this.view.getTableView().getSelectionModel().select(this.view.getTableView().getItems().indexOf(tmpBest), null);
                 this.view.getTableView().scrollTo(tmpBest);
                 this.view.getTableView().requestFocus();
             }
@@ -576,7 +619,8 @@ public class ParameterScanViewController {
     }
     //
     /**
-     * Exports the table in its current order.
+     * Exports the rows in the order of the resolution, independent of the sort order of the table, see
+     * {@link ParameterScan#getCsvRows(ResolutionScale, List)}.
      *
      * @return true if the export was started
      */
@@ -585,9 +629,10 @@ public class ParameterScanViewController {
             return false;
         }
         ResolutionScale tmpScale = this.scannedRun.getResolutionScale();
-        List<ParameterScan.ScanEntry> tmpEntries = List.copyOf(this.entryList);
+        List<ParameterScan.ScanEntry> tmpEntries = this.entryList.stream()
+                .sorted(Comparator.comparingDouble(ParameterScan.ScanEntry::resolution)).toList();
         return this.csvExportRunner.export(ParameterScanViewController.CSV_FILE_NAME + "_" + this.sourceDisplayName,
-                ParameterScan.getTableHeader(tmpScale), ParameterScan.getTableRows(tmpScale, tmpEntries));
+                ParameterScan.getCsvHeader(tmpScale), ParameterScan.getCsvRows(tmpScale, tmpEntries));
     }
     //
     /**

@@ -137,4 +137,22 @@ public class ClusteringTableUtilTest {
         Assertions.assertEquals("Cluster 1: 3 (60.00 %)", tmpLabels.get(0)[0]);
         Assertions.assertEquals("Cluster 2: 2 (40.00 %)", tmpLabels.get(1)[0]);
     }
+    //
+    /**
+     * Tests the texts of copied cells: the share in percent with two decimal places as shown ("53.34 %" and not
+     * 53.344768439108056), a descriptor value with three decimal places, integers without decimal places, and a value
+     * without formatter as it is.
+     */
+    @Test
+    public void copyTextTest() {
+        Assertions.assertEquals("53.34 %", ClusteringTableUtil.formatPercentage(53.344768439108056));
+        Assertions.assertEquals("", ClusteringTableUtil.formatPercentage(null));
+        Assertions.assertEquals("53.34 %", ClusteringTableUtil.getCopyText(53.344768439108056,
+                ClusteringTableUtil.formatPercentage(53.344768439108056)));
+        Assertions.assertEquals("12", ClusteringTableUtil.getCopyText(12, null));
+        Assertions.assertEquals("Molecule 1", ClusteringTableUtil.getCopyText("Molecule 1", null));
+        Assertions.assertEquals("", ClusteringTableUtil.getCopyText(null, null));
+        Assertions.assertEquals("1.235", ClusteringTableUtil.getCopyText(1.23456, FeatureTableUtil.formatCellValue(1.23456)));
+        Assertions.assertEquals("12", ClusteringTableUtil.getCopyText(12, FeatureTableUtil.formatCellValue(12)));
+    }
 }

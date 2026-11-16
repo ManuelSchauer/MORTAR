@@ -39,9 +39,12 @@ import javafx.scene.control.ButtonType;
 import javafx.stage.Stage;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -51,7 +54,10 @@ import java.util.logging.Logger;
  * destination is chosen in a file chooser that starts in the recent directory and proposes a file name that does not
  * exist yet (see {@link Exporter#openFileChooserForCsvFile(Stage, String)}), the cells are separated by the character of
  * the CSV separator setting and written by the {@link CsvTableWriter}, and the status bar shows "Exporting" while the
- * export runs and the outcome afterwards. A failure is reported in an alert.
+ * export runs and the outcome afterwards. A failure is reported in an alert. A running export can be cancelled (see
+ * {@link #cancel()}): the writing stops before the next row and the files of the export written so far are deleted, so
+ * no partial file remains; the status bar says "Canceled" only if the export was really stopped, not if it had finished
+ * in the meantime.
  * <p>
  * Every table or evaluation with a "CSV" button (descriptor table, cluster table, parameter scan and descriptor
  * histogram) uses an instance of this class; only the header and the rows differ. One instance runs one export at a
@@ -89,13 +95,9 @@ public class CsvExportRunner {
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
     /**
-     * Running or last export task, may be null.
+     * Cancellation flag of the running or last export, may be null.
      */
-    private Task<Void> exportTask;
-    /**
-     * Thread of the running or last export, may be null.
-     */
-    private Thread exportThread;
+    private AtomicBoolean exportCancelledFlag;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -236,11 +238,21 @@ public class CsvExportRunner {
             tmpFiles.add(CsvExportRunner.getFileWithSuffix(aFirstFile, tmpTables.get(i).fileNameSuffix()));
         }
         CsvTableWriter tmpWriter = new CsvTableWriter(this.settingsContainer.getCsvExportSeparatorSettingCharacter());
+        AtomicBoolean tmpIsCancelled = new AtomicBoolean(false);
         Task<Void> tmpTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
                 for (int i = 0; i < tmpTables.size(); i++) {
-                    tmpWriter.write(tmpFiles.get(i).toPath(), tmpTables.get(i).header(), tmpTables.get(i).rows());
+                    try {
+                        //the writer deletes its file if it is cancelled
+                        tmpWriter.write(tmpFiles.get(i).toPath(), tmpTables.get(i).header(), tmpTables.get(i).rows(), tmpIsCancelled::get);
+                    } catch (CancellationException anException) {
+                        //the files of the tables written before are deleted as well
+                        for (int j = 0; j < i; j++) {
+                            Files.deleteIfExists(tmpFiles.get(j).toPath());
+                        }
+                        throw anException;
+                    }
                 }
                 return null;
             }
@@ -253,15 +265,16 @@ public class CsvExportRunner {
                             String.join(", ", tmpFiles.stream().map(File::getName).toList())));
             CsvExportRunner.LOGGER.log(Level.INFO, "CSV export to {0} finished.", tmpFiles);
         });
-        tmpTask.setOnCancelled(anEvent -> {
-            this.isRunning.set(false);
-            this.statusBarUpdater.accept(tmpThread, Message.get("Status.canceled"));
-            CsvExportRunner.LOGGER.log(Level.INFO, "CSV export cancelled.");
-        });
         tmpTask.setOnFailed(anEvent -> {
             this.isRunning.set(false);
-            this.statusBarUpdater.accept(tmpThread, Message.get("Status.failed"));
             Throwable tmpCause = tmpTask.getException();
+            if (tmpCause instanceof CancellationException) {
+                //stopped by cancel(), the files of the export are deleted
+                this.statusBarUpdater.accept(tmpThread, Message.get("Status.canceled"));
+                CsvExportRunner.LOGGER.log(Level.INFO, "CSV export to {0} cancelled, the files were deleted.", tmpFiles);
+                return;
+            }
+            this.statusBarUpdater.accept(tmpThread, Message.get("Status.failed"));
             CsvExportRunner.LOGGER.log(Level.WARNING, String.valueOf(tmpCause), tmpCause);
             GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
                     Message.get("CsvExportRunner.Error.header"),
@@ -269,8 +282,7 @@ public class CsvExportRunner {
                             String.join(", ", tmpFiles.stream().map(File::getAbsolutePath).toList())),
                     tmpCause instanceof Exception tmpException ? tmpException : new Exception(tmpCause));
         });
-        this.exportTask = tmpTask;
-        this.exportThread = tmpThread;
+        this.exportCancelledFlag = tmpIsCancelled;
         //the name of the export thread, so that the status bar shows "Exporting" while it runs
         tmpThread.setName(MainViewController.ThreadType.EXPORT_THREAD.getThreadName());
         tmpThread.setUncaughtExceptionHandler(LogUtil.getUncaughtExceptionHandler());
@@ -283,12 +295,13 @@ public class CsvExportRunner {
     }
     //
     /**
-     * Cancels a running export; the file may then be incomplete.
+     * Cancels a running export: the writing stops before the next row and the files of the export are deleted, see the
+     * class description. The thread is not interrupted, since an interrupt would close the file channel during a write
+     * and end the export with an I/O error instead.
      */
     public void cancel() {
-        if (this.isRunning.get() && this.exportTask != null) {
-            this.exportTask.cancel(true);
-            this.exportThread.interrupt();
+        if (this.isRunning.get() && this.exportCancelledFlag != null) {
+            this.exportCancelledFlag.set(true);
         }
     }
     //

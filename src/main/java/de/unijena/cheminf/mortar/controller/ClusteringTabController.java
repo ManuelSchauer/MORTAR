@@ -38,6 +38,7 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ResolutionStepResult;
 import de.unijena.cheminf.mortar.model.clustering.ResolutionStepTask;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.io.ClusteringCsvTables;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
@@ -148,14 +149,6 @@ public class ClusteringTabController {
      */
     private ClusteringRun run;
     /**
-     * True after a finer step of the current result found no other number of clusters.
-     */
-    private boolean isFinerExhausted;
-    /**
-     * True after a coarser step of the current result found no other number of clusters.
-     */
-    private boolean isCoarserExhausted;
-    /**
      * Button of the step "Finer".
      */
     private Button finerButton;
@@ -215,10 +208,11 @@ public class ClusteringTabController {
         //table behaviour like in the other tabs
         this.tableView.setOnSort(anEvent -> this.tableView.sortGlobally(anEvent, this.pagination, this.settingsContainer.getRowsPerPageSetting()));
         this.tableView.addTableViewHeightListener(this.settingsContainer);
-        this.tableView.getCopyMenuItem().setOnAction(anEvent -> GuiUtil.copySelectedTableViewCellsToClipboard(this.tableView));
+        //copying gives the shown text, e.g. "53.34 %", not the raw value
+        this.tableView.getCopyMenuItem().setOnAction(anEvent -> ClusteringTableUtil.copySelectedCellText(this.tableView, this.tableView::getCellText));
         this.tableView.setOnKeyPressed(anEvent -> {
             if (GuiDefinitions.KEY_CODE_COPY.match(anEvent)) {
-                GuiUtil.copySelectedTableViewCellsToClipboard(this.tableView);
+                ClusteringTableUtil.copySelectedCellText(this.tableView, this.tableView::getCellText);
             }
         });
         //the molecules of a cluster: double click on a row or context menu
@@ -235,16 +229,15 @@ public class ClusteringTabController {
     /**
      * Shows the given run in this tab: title with the number of clusters, tooltip, the clusters in the table on the first
      * page, and the availability of the steps (also from a resolution between two steps of the scale, e.g. taken over
-     * from the parameter scan). The tab keeps its position. An open histogram window follows the new run; an open
-     * parameter scan window removes its rows if the run has another prepared matrix (the source was clustered again).
+     * from the parameter scan), see {@link #updateStepAvailability()}. The tab keeps its position. An open histogram
+     * window follows the new run and shows cluster 1, since the cluster numbers changed; an open parameter scan window
+     * removes its rows if the run has another prepared matrix (the source was clustered again).
      *
      * @param aRun clustering run
      * @throws NullPointerException if the run is null
      */
     public void showRun(ClusteringRun aRun) throws NullPointerException {
         this.run = Objects.requireNonNull(aRun, "Given run is null.");
-        this.isFinerExhausted = false;
-        this.isCoarserExhausted = false;
         this.updateStepAvailability();
         ClusteringResult tmpResult = aRun.getResult();
         this.tab.setTitle(this.createTitle(tmpResult.getNumberOfClusters()));
@@ -264,7 +257,8 @@ public class ClusteringTabController {
     }
     //
     /**
-     * Starts the step "Finer" or "Coarser" from the current result as job of the {@link ClusteringViewController}.
+     * Starts the step "Finer" or "Coarser" from the current result as job of the {@link ClusteringViewController}, see
+     * {@link ClusteringRun#step} for the rule where a step lands; steps whose results the run keeps cost no clustering.
      * Nothing is started if a job runs or the step is not available.
      *
      * @param aDirection direction of the step
@@ -304,6 +298,7 @@ public class ClusteringTabController {
             Throwable tmpCause = tmpJob.getException();
             if (tmpCause instanceof CancellationException) {
                 //cancelled before the first clustering of the step, the tab stays as it was
+                this.updateStepAvailability();
                 this.clusteringViewController.finishJob(Message.get("ClusteringTabController.stepCancelled.status"));
                 return;
             }
@@ -493,14 +488,23 @@ public class ClusteringTabController {
     }
     //
     /**
-     * Returns whether the step in the given direction is not available: the scale has no further step or a step found
-     * no other number of clusters.
+     * Returns whether the step in the given direction is not available: the scale has no further step, or all further
+     * steps are evaluated and have the current number of clusters, see {@link ClusteringRun#canStep(StepDirection)}.
      *
      * @param aDirection direction
      * @return true if the step is not available
      */
     public boolean isStepUnavailable(StepDirection aDirection) {
         return aDirection == StepDirection.FINER ? this.isFinerUnavailable.get() : this.isCoarserUnavailable.get();
+    }
+    //
+    /**
+     * Updates the availability of the steps "Finer" and "Coarser" from the current run and the results it keeps, see
+     * {@link ClusteringRun#canStep(StepDirection)}; e.g. called after a parameter scan, which may add kept results.
+     */
+    public void updateStepAvailability() {
+        this.isFinerUnavailable.set(this.run == null || !this.run.canStep(StepDirection.FINER));
+        this.isCoarserUnavailable.set(this.run == null || !this.run.canStep(StepDirection.COARSER));
     }
     //</editor-fold>
     //
@@ -545,50 +549,47 @@ public class ClusteringTabController {
     }
     //
     /**
-     * Applies the result of a finished step: a changed result is shown; without change, the direction is disabled; a
-     * cancelled step shows the result of the completed epochs, if there is one, otherwise the tab stays as it was. The
-     * status bar tells the outcome.
+     * Applies the result of a finished step: a changed result is shown; without change, the direction is disabled (all
+     * further steps are now kept with the current number of clusters); a cancelled step shows the result it ended with,
+     * if there is one (the result of the completed epochs of the interrupted clustering, or a complete result of the
+     * next plateau), otherwise the tab stays as it was. The status bar tells the outcome.
      *
      * @param aRun run the step started from
      * @param aStepResult result of the step
      */
     private void finishStep(ClusteringRun aRun, ResolutionStepResult aStepResult) {
         boolean tmpIsFiner = aStepResult.direction() == StepDirection.FINER;
+        ClusteringTabController.LOGGER.log(Level.INFO, "Step {0}: {1}, {2} results evaluated, {3} clusterings calculated.",
+                new Object[] {aStepResult.direction(), aStepResult.status(), aStepResult.evaluatedResults().size(),
+                        aStepResult.numberOfClusterings()});
         switch (aStepResult.status()) {
             case CHANGED -> {
                 ClusteringRun tmpNewRun = aRun.withResult(aStepResult.result());
                 this.showRun(tmpNewRun);
-                this.clusteringViewController.finishJob(ClusteringViewController.createResultStatusText(tmpNewRun.getResult()));
+                this.clusteringViewController.finishJob(ClusteringViewController.createResultStatusText(tmpNewRun));
             }
             case NO_CHANGE -> {
-                if (tmpIsFiner) {
-                    this.isFinerExhausted = true;
-                } else {
-                    this.isCoarserExhausted = true;
-                }
                 this.updateStepAvailability();
                 this.clusteringViewController.finishJob(Message.get(tmpIsFiner ? "ClusteringTabController.noFinerClustering.status"
                         : "ClusteringTabController.noCoarserClustering.status"));
             }
             case CANCELLED -> {
                 if (aStepResult.result() == null) {
+                    this.updateStepAvailability();
                     this.clusteringViewController.finishJob(Message.get("ClusteringTabController.stepCancelled.status"));
                 } else {
                     ClusteringRun tmpNewRun = aRun.withResult(aStepResult.result());
                     this.showRun(tmpNewRun);
-                    this.clusteringViewController.finishJob(ClusteringViewController.createResultStatusText(tmpNewRun.getResult()));
+                    String tmpStatus = ClusteringViewController.createResultStatusText(tmpNewRun.getResult());
+                    if (!tmpNewRun.getResult().isCancelled()) {
+                        //a complete result, but the step did not reach the coarsest step of the plateau
+                        tmpStatus = tmpStatus + " - " + Message.get("ClusteringTabController.stepCancelledOnPlateau.status");
+                    }
+                    this.clusteringViewController.finishJob(tmpStatus);
                 }
             }
             default -> throw new IllegalStateException("Unknown step status " + aStepResult.status());
         }
-    }
-    //
-    /**
-     * Updates the availability of the steps from the current run and the exhausted directions.
-     */
-    private void updateStepAvailability() {
-        this.isFinerUnavailable.set(this.run == null || this.isFinerExhausted || !this.run.canStep(StepDirection.FINER));
-        this.isCoarserUnavailable.set(this.run == null || this.isCoarserExhausted || !this.run.canStep(StepDirection.COARSER));
     }
     //
     /**
@@ -633,7 +634,8 @@ public class ClusteringTabController {
     //<editor-fold desc="package-private static methods" defaultstate="collapsed">
     /**
      * Returns the tooltip of a clustering tab: algorithm, numbers of molecules and clusters, molecules that could not be
-     * clustered, feature columns used and removed by the filter, and the hints of the result; not the resolution value.
+     * clustered, feature columns used and removed by the filter, COUNT columns left untransformed because of negative
+     * values, and the hints of the result; not the resolution value.
      *
      * @param aRun clustering run
      * @return tooltip text, one line per piece of information
@@ -648,6 +650,10 @@ public class ClusteringTabController {
         }
         tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.features"), aRun.getPreparedMatrix().getColumnCount(),
                 aRun.getRemovedFeatures().size()));
+        if (!aRun.getUntransformedColumns().isEmpty()) {
+            tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.untransformed"), aRun.getUntransformedColumns().size(),
+                    String.join(", ", aRun.getUntransformedColumns().stream().map(FeatureColumn::name).toList())));
+        }
         if (aRun.getFragmentationName() != null) {
             tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.fragmentFingerprint"), aRun.getFragmentationName()));
         }

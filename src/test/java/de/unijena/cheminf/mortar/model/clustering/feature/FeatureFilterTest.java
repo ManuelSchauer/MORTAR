@@ -201,7 +201,7 @@ class FeatureFilterTest {
         FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(tmpOutlierColumn, tmpLinear, tmpDoubled);
         FeaturePreprocessing tmpWithoutCorrelationFilter = new FeaturePreprocessing(FeatureTransformation.LOG1P, FeatureTransformation.WINSORIZE,
                 0.1, false, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
-        FeatureFilter.FilterResult tmpResult = tmpWithoutCorrelationFilter.apply(tmpMatrix);
+        FeaturePreprocessing.Result tmpResult = tmpWithoutCorrelationFilter.apply(tmpMatrix);
         //the single outlier is clipped to the 99th percentile (0), the column becomes constant
         Assertions.assertEquals(List.of("c1", "c2"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
         Assertions.assertEquals(RemovedFeature.RemovalReason.CONSTANT, tmpResult.removedFeatures().getFirst().reason());
