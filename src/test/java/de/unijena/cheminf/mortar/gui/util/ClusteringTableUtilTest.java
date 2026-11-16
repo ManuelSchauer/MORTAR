@@ -1,0 +1,140 @@
+/*
+ * MORTAR - MOlecule fRagmenTAtion fRamework
+ * Copyright (C) 2026  Felix Baensch, Jonas Schaub (felix.j.baensch@gmail.com, jonas.schaub@uni-jena.de)
+ *
+ * Source code is available at <https://github.com/FelixBaensch/MORTAR>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package de.unijena.cheminf.mortar.gui.util;
+
+import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
+import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Tests of {@link ClusteringTableUtil}: share texts, rows of the cluster table, molecules of a cluster, labels and bar
+ * fractions of the overview of the cluster representatives.
+ *
+ * @author Manuel Schauer
+ * @version 1.0.0.0
+ */
+public class ClusteringTableUtilTest {
+    /**
+     * Constructor that sets the default locale to British English, which is needed for the MORTAR message bundle.
+     */
+    public ClusteringTableUtilTest() {
+        Locale.setDefault(Locale.of("en", "GB"));
+    }
+    //
+    /**
+     * Creates a result of six rows: cluster 1 with the rows 0, 2 and 5 (representative 2), cluster 2 with the rows 1 and
+     * 4 (representative 4), row 3 not clustered.
+     *
+     * @return result
+     */
+    static ClusteringResult createResult() {
+        return ClusteringResult.create(new int[] {1, 0, 1, -1, 0, 1}, 2, new int[] {4, 2}, 0.1, "Test", 3, true, false, false);
+    }
+    //
+    /**
+     * Shares are shown in percent with two decimal places and a decimal point, independently of the locale.
+     */
+    @Test
+    public void formatShareTest() {
+        Assertions.assertEquals("25.00 %", ClusteringTableUtil.formatShare(0.25));
+        Assertions.assertEquals("33.33 %", ClusteringTableUtil.formatShare(1.0 / 3.0));
+        Assertions.assertEquals("66.67 %", ClusteringTableUtil.formatShare(2.0 / 3.0));
+        Assertions.assertEquals("100.00 %", ClusteringTableUtil.formatShare(1.0));
+        Assertions.assertEquals("0.04 %", ClusteringTableUtil.formatShare(1.0 / 2252.0));
+        Assertions.assertEquals("", ClusteringTableUtil.formatShare(Double.NaN));
+        Locale tmpLocale = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.GERMANY);
+            Assertions.assertEquals("12.50 %", ClusteringTableUtil.formatShare(0.125));
+        } finally {
+            Locale.setDefault(tmpLocale);
+        }
+        Assertions.assertEquals(25.0, ClusteringTableUtil.toPercentage(0.25), 1.0e-12);
+    }
+    //
+    /**
+     * The rows of the cluster table are the representatives in the order of the clusters; the molecules of a cluster
+     * start with the representative; the shares refer to the clustered molecules and sum to 100 %.
+     */
+    @Test
+    public void representativesAndClusterMoleculesTest() {
+        List<MoleculeDataModel> tmpMolecules = ClusteringTestUtil.createMolecules(6);
+        ClusteringResult tmpResult = ClusteringTableUtilTest.createResult();
+        //the larger cluster (old index 1) becomes cluster 1
+        List<MoleculeDataModel> tmpRepresentatives = ClusteringTableUtil.getRepresentatives(tmpMolecules, tmpResult);
+        Assertions.assertEquals(List.of(tmpMolecules.get(2), tmpMolecules.get(4)), tmpRepresentatives);
+        List<ClusterSummary> tmpSummaries = tmpResult.getClusterSummaries();
+        Assertions.assertEquals(1, tmpSummaries.get(0).clusterNumber());
+        Assertions.assertEquals(3, tmpSummaries.get(0).size());
+        Assertions.assertEquals(List.of(tmpMolecules.get(2), tmpMolecules.get(0), tmpMolecules.get(5)),
+                ClusteringTableUtil.getClusterMolecules(tmpMolecules, tmpSummaries.get(0)));
+        Assertions.assertEquals(List.of(tmpMolecules.get(4), tmpMolecules.get(1)),
+                ClusteringTableUtil.getClusterMolecules(tmpMolecules, tmpSummaries.get(1)));
+        Assertions.assertEquals("60.00 %", ClusteringTableUtil.formatShare(tmpSummaries.get(0).share()));
+        Assertions.assertEquals("40.00 %", ClusteringTableUtil.formatShare(tmpSummaries.get(1).share()));
+        double tmpSum = 0.0;
+        for (ClusterSummary tmpSummary : tmpSummaries) {
+            tmpSum += ClusteringTableUtil.toPercentage(tmpSummary.share());
+        }
+        Assertions.assertEquals(100.0, tmpSum, 1.0e-9);
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ClusteringTableUtil.getRepresentatives(ClusteringTestUtil.createMolecules(5), tmpResult));
+    }
+    //
+    /**
+     * The bars are relative to the largest cluster, which has the full length.
+     */
+    @Test
+    public void barFractionsTest() {
+        double[] tmpFractions = ClusteringTableUtil.computeBarFractions(new int[] {7, 3, 1});
+        Assertions.assertArrayEquals(new double[] {1.0, 3.0 / 7.0, 1.0 / 7.0}, tmpFractions, 1.0e-12);
+        Assertions.assertArrayEquals(new double[] {1.0, 1.0}, ClusteringTableUtil.computeBarFractions(new int[] {2, 2}), 1.0e-12);
+        Assertions.assertEquals(0, ClusteringTableUtil.computeBarFractions(new int[0]).length);
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ClusteringTableUtil.computeBarFractions(new int[] {3, 0}));
+        Assertions.assertEquals(List.of(1.0, 2.0 / 3.0), ClusteringTableUtil.computeBarFractions(ClusteringTableUtilTest.createResult()));
+    }
+    //
+    /**
+     * The labels of the overview go from the longest to the shortest and contain the cluster number, the size and the
+     * share in percent.
+     */
+    @Test
+    public void overviewLabelsTest() {
+        Assertions.assertArrayEquals(new String[] {"Cluster 3: 12 (5.17 %)", "3: 12 (5.17 %)", "3: 12", "12"},
+                ClusteringTableUtil.createOverviewLabels(3, 12, 0.0517));
+        List<String[]> tmpLabels = ClusteringTableUtil.createOverviewLabels(ClusteringTableUtilTest.createResult());
+        Assertions.assertEquals(2, tmpLabels.size());
+        Assertions.assertEquals("Cluster 1: 3 (60.00 %)", tmpLabels.get(0)[0]);
+        Assertions.assertEquals("Cluster 2: 2 (40.00 %)", tmpLabels.get(1)[0]);
+    }
+}

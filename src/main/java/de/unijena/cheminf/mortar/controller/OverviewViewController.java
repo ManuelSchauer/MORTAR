@@ -99,6 +99,7 @@ import java.util.Objects;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -130,7 +131,16 @@ public class OverviewViewController implements IViewToolController {
         /**
          * Enum value for an item of an items tab as data source.
          */
-        ITEM_WITH_FRAGMENTS_SAMPLE;
+        ITEM_WITH_FRAGMENTS_SAMPLE,
+        /**
+         * Enum value for the representatives of the clusters of a clustering as data source, one structure per cluster
+         * with a label and a bar below it; a double click opens the molecules of the cluster.
+         */
+        CLUSTER_REPRESENTATIVES,
+        /**
+         * Enum value for the molecules of a cluster as data source, the representative of the cluster first.
+         */
+        CLUSTER;
     }
     //</editor-fold>
     //
@@ -270,6 +280,25 @@ public class OverviewViewController implements IViewToolController {
      */
     private boolean returnToStructureEventOccurred;
     /**
+     * Labels below the structures (index corresponds to the molecule data model list), each from the longest to the
+     * shortest alternative, of which the first one that fits is shown; null if no labels are given.
+     */
+    private List<String[]> structureLabelList;
+    /**
+     * Fractions in [0,1] shown as bars behind the structure labels (index corresponds to the molecule data model list);
+     * null if no bars are shown.
+     */
+    private List<Double> structureBarFractionList;
+    /**
+     * Action called with the index of a structure on a double click and by the context menu entry with the text
+     * {@link #structureOpenActionText}, e.g. opening the molecules of a cluster; null if there is none.
+     */
+    private IntConsumer structureOpenAction;
+    /**
+     * Text of the context menu entry of the {@link #structureOpenAction}.
+     */
+    private String structureOpenActionText;
+    /**
      * Context menu for the structure images.
      */
     private ContextMenu structureContextMenu;
@@ -357,6 +386,15 @@ public class OverviewViewController implements IViewToolController {
         this.returnToStructureEventOccurred = false;
         this.cachedIndexOfStructureInMoleculeDataModelList = -1;
     }
+    /**
+     * Returns the stage of the overview view while it is open, e.g. to make it the owner of a further overview view
+     * opened from it.
+     *
+     * @return stage of the overview view, null if it is not open
+     */
+    public Stage getOverviewViewStage() {
+        return this.overviewViewStage;
+    }
     //</editor-fold>
     //
     //<editor-fold desc="public methods">
@@ -398,6 +436,62 @@ public class OverviewViewController implements IViewToolController {
         };
     }
     //</editor-fold>
+    /**
+     * Initializes and opens the overview view with a label below every structure, optionally a bar behind every label,
+     * and an action on a double click and in the context menu, e.g. for the representatives of the clusters of a
+     * clustering, where the label tells the cluster size, the bar shows the size relative to the largest cluster, and the
+     * action opens the molecules of the cluster. The labels, bars and action only belong to this opening of the view.
+     *
+     * @param aMainStage Stage that is to be the owner of the overview view's stage
+     * @param aDataSource Source of the data to be shown in the overview view
+     * @param aTabName String containing the name of the data shown in the overview view
+     * @param aMoleculeDataModelList List of MoleculeDataModel instances
+     * @param aStructureLabelList labels below the structures, same size as the molecule list; every entry holds
+     *                            alternatives from the longest to the shortest, of which the first that fits is shown
+     * @param aStructureBarFractionList fractions in [0,1] shown as bars behind the labels, same size as the molecule
+     *                                  list; null for labels without bars
+     * @param aStructureOpenAction action called with the index of a structure on a double click and by a context menu
+     *                             entry; may be null
+     * @param aStructureOpenActionText text of the context menu entry of the action; may be null if there is no action
+     * @throws NullPointerException if the stage, data source, molecule list, label list or a label is null
+     * @throws IllegalArgumentException if the label or fraction list has a different size than the molecule list or a
+     *                                  label has no alternative
+     */
+    public void initializeAndShowOverviewView(
+            Stage aMainStage,
+            DataSources aDataSource,
+            String aTabName,
+            List<MoleculeDataModel> aMoleculeDataModelList,
+            List<String[]> aStructureLabelList,
+            List<Double> aStructureBarFractionList,
+            IntConsumer aStructureOpenAction,
+            String aStructureOpenActionText)
+            throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aMoleculeDataModelList, "aMoleculeDataModelList (list of MoleculeDataModel instances) is null");
+        Objects.requireNonNull(aStructureLabelList, "aStructureLabelList is null");
+        if (aStructureLabelList.size() != aMoleculeDataModelList.size()
+                || (aStructureBarFractionList != null && aStructureBarFractionList.size() != aMoleculeDataModelList.size())) {
+            throw new IllegalArgumentException("The number of structure labels or bar fractions differs from the number of molecules.");
+        }
+        for (String[] tmpLabels : aStructureLabelList) {
+            if (Objects.requireNonNull(tmpLabels, "A structure label is null").length == 0) {
+                throw new IllegalArgumentException("A structure label has no alternative.");
+            }
+        }
+        try {
+            this.structureLabelList = aStructureLabelList;
+            this.structureBarFractionList = aStructureBarFractionList;
+            this.structureOpenAction = aStructureOpenAction;
+            this.structureOpenActionText = aStructureOpenActionText;
+            this.initializeAndShowOverviewView(aMainStage, aDataSource, aTabName, aMoleculeDataModelList);
+        } finally {
+            this.structureLabelList = null;
+            this.structureBarFractionList = null;
+            this.structureOpenAction = null;
+            this.structureOpenActionText = null;
+        }
+    }
+    //
     /**
      * Initializes and opens the overview view.
      *
@@ -449,6 +543,26 @@ public class OverviewViewController implements IViewToolController {
                         Message.get(((aMoleculeDataModelList.size() - 1 == 1) ? "OverviewView.titleOfView.fragment"
                                 : "OverviewView.titleOfView.fragments"));
                 this.withShowInMainViewOption = false;
+                this.withFirstStructureHighlight = true;
+            }
+            case DataSources.CLUSTER_REPRESENTATIVES -> {
+                this.overviewViewTitle = (aTabName == null ? "" : aTabName + " - ")
+                        + Message.get("OverviewView.titleOfDataSource.clusterRepresentatives")
+                        + " - " + aMoleculeDataModelList.size() + " "
+                        + Message.get(aMoleculeDataModelList.size() == 1 ? "OverviewView.titleOfView.cluster"
+                                : "OverviewView.titleOfView.clusters");
+                this.withShowInMainViewOption = false;
+                this.withFirstStructureHighlight = false;
+            }
+            case DataSources.CLUSTER -> {
+                //the tab name names the cluster, e.g. "Clustering - Molecules (12) - Cluster 3"
+                this.overviewViewTitle = (aTabName == null ? Message.get("OverviewView.titleOfDataSource.cluster") : aTabName)
+                        + " - " + Message.get("OverviewView.nameOfView")
+                        + " - " + aMoleculeDataModelList.size() + " "
+                        + Message.get(aMoleculeDataModelList.size() == 1 ? "OverviewView.titleOfView.molecule"
+                                : "OverviewView.titleOfView.molecules");
+                this.withShowInMainViewOption = false;
+                //the representative is the first structure
                 this.withFirstStructureHighlight = true;
             }
             default -> {
@@ -590,7 +704,15 @@ public class OverviewViewController implements IViewToolController {
                         //terminating the scheduled single-click action
                         this.scheduledFuture.cancel(false);
                         //check whether it is the same structure
-                        if (this.getIndexOfStructureInMoleculeDataModelList(aMouseEvent)
+                        if (this.structureOpenAction != null
+                                && this.getIndexOfStructureInMoleculeDataModelList(aMouseEvent)
+                                == this.cachedIndexOfStructureInMoleculeDataModelList) {
+                            //e.g. opening the molecules of a cluster; after the mouse event, so that the further events
+                            // of the click do not reach the window that is blocked by the new one
+                            IntConsumer tmpAction = this.structureOpenAction;
+                            int tmpIndex = this.cachedIndexOfStructureInMoleculeDataModelList;
+                            Platform.runLater(() -> tmpAction.accept(tmpIndex));
+                        } else if (this.getIndexOfStructureInMoleculeDataModelList(aMouseEvent)
                                 == this.cachedIndexOfStructureInMoleculeDataModelList
                                 && (this.withShowInMainViewOption)) {
                             this.returnToStructureEventOccurred = true;
@@ -984,7 +1106,24 @@ public class OverviewViewController implements IViewToolController {
                                 //depiction of structure image
                                 final Node tmpFinalContentNode;
                                 if (!(tmpIterator == 0 && this.withFirstStructureHighlight)) {
-                                    if (this.dataSource == DataSources.FRAGMENTS_TAB && tmpMoleculeDataModel instanceof FragmentDataModel tmpFragment) {
+                                    if (this.structureLabelList != null) {
+                                        //given label, e.g. the size of a cluster below its representative; the first
+                                        // alternative that fits, otherwise the shortest one
+                                        String[] tmpLabels = this.structureLabelList.get(tmpIterator);
+                                        String tmpLabel = tmpLabels[tmpLabels.length - 1];
+                                        for (String tmpAlternative : tmpLabels) {
+                                            if (tmpImageWidth > tmpFontMetrics.stringWidth(tmpAlternative)) {
+                                                tmpLabel = tmpAlternative;
+                                                break;
+                                            }
+                                        }
+                                        tmpFinalContentNode = new ImageView(this.structureBarFractionList == null
+                                                ? DepictionUtil.depictImageWithText(tmpMoleculeDataModel.getAtomContainer(), 1.0,
+                                                        tmpImageWidth, tmpImageHeight, tmpLabel, false, true)
+                                                : DepictionUtil.depictImageWithTextAndBar(tmpMoleculeDataModel.getAtomContainer(), 1.0,
+                                                        tmpImageWidth, tmpImageHeight, tmpLabel,
+                                                        this.structureBarFractionList.get(tmpIterator)));
+                                    } else if (this.dataSource == DataSources.FRAGMENTS_TAB && tmpMoleculeDataModel instanceof FragmentDataModel tmpFragment) {
                                         String tmpFrequencyLabel =
                                                 //note: we could make it configurable to use the molecule freq. or fragment freq.
                                                 tmpFragment.getMoleculeFrequency()
@@ -1109,8 +1248,8 @@ public class OverviewViewController implements IViewToolController {
                                         OverviewViewController.OVERVIEW_VIEW_STRUCTURE_GRID_PANE_GRIDLINES_WIDTH / 4 + ", " +
                                         OverviewViewController.OVERVIEW_VIEW_STRUCTURE_GRID_PANE_GRIDLINES_WIDTH / 4 + ")");
                             }
-                            //highlighting the first structure of parent molecules and item overview view
-                            if (!this.withShowInMainViewOption && tmpIterator == 0) {
+                            //highlighting the first structure of parent molecules, item and cluster overview view
+                            if (this.withFirstStructureHighlight && tmpIterator == 0) {
                                 tmpContentNode.setStyle("-fx-alignment: CENTER; -fx-background-color: LIGHTGREY" +
                                         (tmpDrawImagesWithShadow
                                                 ? "; -fx-effect: dropshadow(three-pass-box, rgba(100, 100, 100, 0.6), " +
@@ -1366,6 +1505,18 @@ public class OverviewViewController implements IViewToolController {
                     tmpEnlargedStructureViewMenuItem,
                     tmpShowInMainViewMenuItem
             );
+            //given action, e.g. opening the molecules of a cluster
+            if (this.structureOpenAction != null) {
+                MenuItem tmpOpenActionMenuItem = new MenuItem(this.structureOpenActionText);
+                IntConsumer tmpAction = this.structureOpenAction;
+                tmpOpenActionMenuItem.setOnAction((ActionEvent anActionEvent) -> {
+                    if (this.cachedIndexOfStructureInMoleculeDataModelList >= 0) {
+                        int tmpIndex = this.cachedIndexOfStructureInMoleculeDataModelList;
+                        Platform.runLater(() -> tmpAction.accept(tmpIndex));
+                    }
+                });
+                tmpContextMenu.getItems().add(tmpOpenActionMenuItem);
+            }
         }
         return tmpContextMenu;
     }

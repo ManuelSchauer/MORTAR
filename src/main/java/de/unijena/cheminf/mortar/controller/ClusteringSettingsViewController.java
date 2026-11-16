@@ -33,6 +33,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.gui.views.SettingsView;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPreset;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSource;
@@ -41,6 +42,7 @@ import de.unijena.cheminf.mortar.model.descriptor.DescriptorCalculator;
 
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.Property;
+import javafx.collections.FXCollections;
 import javafx.geometry.HPos;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -86,13 +88,21 @@ import java.util.logging.Logger;
  * Saving and deleting an own descriptor preset is the exception: it is written to the settings directory at once and
  * is not undone by "Cancel".
  * <p>
- * In this version, the window has one tab:
+ * The window has three tabs:
  * <ul>
  *     <li>"Descriptors": the descriptor preset (built-in and own presets) with "Save as..." and "Delete", the list of
  *     all descriptors with check boxes and a search field (a change of a check box switches the preset to custom), the
  *     fingerprints (circular fingerprint with type, radius and length, MACCS, PubChem) and, in the collapsed section
  *     "Advanced", the aromaticity model of the descriptor calculation.</li>
+ *     <li>"Features": the fragment fingerprint (on/off, type), the transformations of the count and continuous
+ *     features, the correlation filter (on/off, threshold, coefficient) and, under "Advanced", the maximum fraction of
+ *     missing values.</li>
+ *     <li>"Clustering": the algorithm and, under "Advanced", the settings of every available algorithm, each in a
+ *     section of its own titled with the display name of the algorithm (an algorithm added to the clustering service
+ *     appears without a change of this class).</li>
  * </ul>
+ * "Default" restores only the settings of the selected tab. The settings take effect for the next "Cluster"; a
+ * clustering tab keeps the algorithm and preprocessing of its run for "Finer" and "Coarser".
  * Further tabs are added in {@link #openClusteringSettingsView()} via
  * {@link #addSettingsTab(String, Node, List, Runnable)}, with the settings whose values "Cancel" restores and the action
  * of the "Default" button.
@@ -160,6 +170,18 @@ public class ClusteringSettingsViewController {
      * Collapsible section with the aromaticity model.
      */
     private AdvancedSection advancedSection;
+    /**
+     * Collapsible section of the features tab with the advanced feature filter settings.
+     */
+    private AdvancedSection featuresAdvancedSection;
+    /**
+     * Combo box of the clustering algorithm.
+     */
+    private ComboBox<String> algorithmComboBox;
+    /**
+     * Collapsible section of the clustering tab with the settings of the algorithms.
+     */
+    private AdvancedSection clusteringAdvancedSection;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -209,6 +231,16 @@ public class ClusteringSettingsViewController {
                     this.clusteringService.restoreDefaultAromaticitySettings();
                     this.clusteringService.getDescriptorSelection().restoreDefaultSettings();
                 });
+        //features tab: fragment fingerprint, transformations, feature filter
+        this.addSettingsTab(Message.get("ClusteringSettingsView.featuresTab.title"), this.createFeaturesTabContent(),
+                new ArrayList<>(this.clusteringService.featureSettingsProperties()), this.clusteringService::restoreDefaultFeatureSettings);
+        //clustering tab: the algorithm choice first, then the settings of all algorithms
+        List<Property<?>> tmpClusteringTabSettings = new ArrayList<>(this.clusteringService.clusteringSettingsProperties());
+        for (IClusteringAlgorithm tmpAlgorithm : this.clusteringService.getAvailableAlgorithms()) {
+            tmpClusteringTabSettings.addAll(tmpAlgorithm.settingsProperties());
+        }
+        this.addSettingsTab(Message.get("ClusteringSettingsView.clusteringTab.title"), this.createClusteringTabContent(),
+                tmpClusteringTabSettings, this.clusteringService::restoreDefaultClusteringSettings);
         this.addListener();
         this.clusteringSettingsViewStage.show();
     }
@@ -354,6 +386,81 @@ public class ClusteringSettingsViewController {
     }
     //
     /**
+     * Creates the content of the features tab: the sections fragment fingerprint, transformation and feature filter,
+     * and the collapsed section "Advanced" with the maximum fraction of missing values.
+     *
+     * @return content of the tab
+     */
+    private VBox createFeaturesTabContent() {
+        Map<String, String> tmpDisplayNameMap = this.clusteringService.getSettingNameToDisplayNameMap();
+        Map<String, String> tmpTooltipMap = this.clusteringService.getSettingNameToTooltipTextMap();
+        GridPane tmpAdvancedGrid = this.settingsView.createPropertyGridPane(this.clusteringService.advancedFeatureFilterSettingsProperties(),
+                tmpDisplayNameMap, tmpTooltipMap, new HashMap<>());
+        this.featuresAdvancedSection = new AdvancedSection(new VBox(GuiDefinitions.GUI_SPACING_VALUE,
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.featuresAdvanced.explanation")),
+                tmpAdvancedGrid));
+        VBox tmpContent = new VBox(GuiDefinitions.GUI_SPACING_VALUE,
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.nextClustering.explanation")),
+                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.fragmentFingerprintSection.title")),
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.fragmentFingerprintSection.explanation")),
+                this.settingsView.createPropertyGridPane(this.clusteringService.fragmentFingerprintSettingsProperties(),
+                        tmpDisplayNameMap, tmpTooltipMap, new HashMap<>()),
+                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.transformationSection.title")),
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.transformationSection.explanation")),
+                this.settingsView.createPropertyGridPane(this.clusteringService.transformationSettingsProperties(),
+                        tmpDisplayNameMap, tmpTooltipMap, new HashMap<>()),
+                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.featureFilterSection.title")),
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.featureFilterSection.explanation")),
+                this.settingsView.createPropertyGridPane(this.clusteringService.featureFilterSettingsProperties(),
+                        tmpDisplayNameMap, tmpTooltipMap, new HashMap<>()),
+                this.featuresAdvancedSection);
+        tmpContent.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
+        return tmpContent;
+    }
+    //
+    /**
+     * Creates the content of the clustering tab: the algorithm and the collapsed section "Advanced" with the settings of
+     * every available algorithm, each in a section titled with the display name of the algorithm.
+     *
+     * @return content of the tab
+     */
+    private VBox createClusteringTabContent() {
+        String tmpAlgorithmSettingName = this.clusteringService.selectedAlgorithmNameProperty().getName();
+        Map<String, String> tmpAlgorithmDisplayNameMap = new HashMap<>();
+        List<String> tmpAlgorithmNames = new ArrayList<>();
+        List<Node> tmpAdvancedNodes = new ArrayList<>();
+        tmpAdvancedNodes.add(ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.algorithmSettings.explanation")));
+        for (IClusteringAlgorithm tmpAlgorithm : this.clusteringService.getAvailableAlgorithms()) {
+            tmpAlgorithmNames.add(tmpAlgorithm.getName());
+            tmpAlgorithmDisplayNameMap.put(tmpAlgorithm.getName(), tmpAlgorithm.getDisplayName());
+            tmpAdvancedNodes.add(ClusteringSettingsViewController.createSectionTitle(tmpAlgorithm.getDisplayName()));
+            tmpAdvancedNodes.add(this.settingsView.createPropertyGridPane(tmpAlgorithm.settingsProperties(),
+                    tmpAlgorithm.getSettingNameToDisplayNameMap(), tmpAlgorithm.getSettingNameToTooltipTextMap(), new HashMap<>()));
+        }
+        this.algorithmComboBox = new ComboBox<>(FXCollections.observableArrayList(tmpAlgorithmNames));
+        this.algorithmComboBox.setPrefWidth(GuiDefinitions.GUI_SETTING_COMBO_BOX_PREF_WIDTH_VALUE);
+        this.algorithmComboBox.setMaxWidth(GuiDefinitions.GUI_SETTING_COMBO_BOX_MAX_WIDTH_VALUE);
+        this.algorithmComboBox.setCellFactory(aListView -> ClusteringSettingsViewController.createDisplayNameListCell(tmpAlgorithmDisplayNameMap));
+        this.algorithmComboBox.setButtonCell(ClusteringSettingsViewController.createDisplayNameListCell(tmpAlgorithmDisplayNameMap));
+        this.algorithmComboBox.valueProperty().bindBidirectional(this.clusteringService.selectedAlgorithmNameProperty());
+        this.algorithmComboBox.setTooltip(GuiUtil.createTooltip(this.clusteringService.getSettingNameToTooltipTextMap().get(tmpAlgorithmSettingName)));
+        GridPane tmpAlgorithmGrid = ClusteringSettingsViewController.createSingleRowGrid(
+                this.clusteringService.getSettingNameToDisplayNameMap().get(tmpAlgorithmSettingName),
+                this.clusteringService.getSettingNameToTooltipTextMap().get(tmpAlgorithmSettingName), this.algorithmComboBox);
+        VBox tmpAdvancedContent = new VBox(GuiDefinitions.GUI_SPACING_VALUE);
+        tmpAdvancedContent.getChildren().addAll(tmpAdvancedNodes);
+        this.clusteringAdvancedSection = new AdvancedSection(tmpAdvancedContent);
+        VBox tmpContent = new VBox(GuiDefinitions.GUI_SPACING_VALUE,
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.nextClustering.explanation")),
+                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.algorithmSection.title")),
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.algorithmSection.explanation")),
+                tmpAlgorithmGrid,
+                this.clusteringAdvancedSection);
+        tmpContent.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
+        return tmpContent;
+    }
+    //
+    /**
      * Creates a cell of the preset combo box that shows the display name of a preset key and its tooltip.
      *
      * @return list cell
@@ -465,6 +572,22 @@ public class ClusteringSettingsViewController {
         VBox tmpBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, tmpTitleLabel, new Separator());
         tmpBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, 0.0, 0.0, 0.0));
         return tmpBox;
+    }
+    //
+    /**
+     * Creates a list cell that shows the display name of a key from the given map, or the key itself if it has none.
+     *
+     * @param aDisplayNameMap map of keys to display names
+     * @return list cell
+     */
+    private static ListCell<String> createDisplayNameListCell(Map<String, String> aDisplayNameMap) {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(String aKey, boolean anIsEmpty) {
+                super.updateItem(aKey, anIsEmpty);
+                this.setText(anIsEmpty || aKey == null ? null : aDisplayNameMap.getOrDefault(aKey, aKey));
+            }
+        };
     }
     //
     /**

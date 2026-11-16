@@ -232,7 +232,8 @@ public class GridTabForTableView extends Tab {
     //
     /**
      * Returns the name of the fragmentation used. For a tab without a fragmentation name in its title (e.g. the
-     * molecules or the descriptors tab), the tab ID is returned.
+     * molecules or the descriptors tab), the tab ID is returned. For a clustering tab, the number of clusters at the end
+     * of the title is not part of the name, e.g. "BRICS" for "Clustering - BRICS (12)".
      *
      * @return fragmentation name
      */
@@ -241,7 +242,14 @@ public class GridTabForTableView extends Tab {
             return TabNames.MOLECULES.name();
         }
         String[] tmpTitleParts = this.getText().split("-", 2);
-        return tmpTitleParts.length < 2 ? this.getId() : tmpTitleParts[1].trim();
+        if (tmpTitleParts.length < 2) {
+            return this.getId();
+        }
+        String tmpName = tmpTitleParts[1].trim();
+        if (this.getId().equals(TabNames.CLUSTERING.name())) {
+            tmpName = tmpName.replaceFirst("\\s*\\(\\d+\\)$", "");
+        }
+        return tmpName;
     }
     //</editor-fold>
     //

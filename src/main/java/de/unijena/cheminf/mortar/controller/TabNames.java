@@ -47,5 +47,9 @@ public enum TabNames {
     /**
      * enum value for descriptors tab.
      */
-    DESCRIPTORS;
+    DESCRIPTORS,
+    /**
+     * enum value for clustering tabs.
+     */
+    CLUSTERING;
 }

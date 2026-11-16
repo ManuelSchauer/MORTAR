@@ -1,0 +1,548 @@
+/*
+ * MORTAR - MOlecule fRagmenTAtion fRamework
+ * Copyright (C) 2026  Felix Baensch, Jonas Schaub (felix.j.baensch@gmail.com, jonas.schaub@uni-jena.de)
+ *
+ * Source code is available at <https://github.com/FelixBaensch/MORTAR>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package de.unijena.cheminf.mortar.controller;
+
+import de.unijena.cheminf.mortar.configuration.IConfiguration;
+import de.unijena.cheminf.mortar.gui.controls.GridTabForTableView;
+import de.unijena.cheminf.mortar.gui.util.ClusteringTableUtil;
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
+import de.unijena.cheminf.mortar.gui.util.GuiUtil;
+import de.unijena.cheminf.mortar.gui.views.ClusteringDataTableView;
+import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
+import de.unijena.cheminf.mortar.model.clustering.ResolutionStepResult;
+import de.unijena.cheminf.mortar.model.clustering.ResolutionStepTask;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
+import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+import de.unijena.cheminf.mortar.model.io.ClusteringCsvTables;
+import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
+
+import javafx.beans.binding.Bindings;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.value.ObservableBooleanValue;
+import javafx.concurrent.Task;
+import javafx.scene.control.Button;
+import javafx.scene.control.Pagination;
+import javafx.scene.control.TabPane;
+import javafx.scene.input.MouseButton;
+import javafx.stage.Stage;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.function.BiConsumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Controls one tab "Clustering": the clustering of one source (the molecules, the descriptor table or a fragmentation),
+ * see {@link ClusteringViewController}. The tab shows the clusters of the current {@link ClusteringRun} in a paginated
+ * {@link ClusteringDataTableView}, one row per cluster, and is titled with the source and the number of clusters, e.g.
+ * "Clustering - Molecules (12)". Clustering the same source again and the steps "Finer" and "Coarser" update this tab
+ * in place via {@link #showRun(ClusteringRun)}; the tooltip of the tab tells the algorithm, the numbers of molecules,
+ * unclustered molecules and feature columns, and the hints of the result (not converged, maximum number of clusters
+ * reached, cancelled). The resolution value of the run is not shown.
+ * <p>
+ * The bar of the tab: "CSV" in the first action row; "Finer", "Coarser" and the "Cancel" button of the running job in
+ * the second action row; "Overview" in the view buttons. Extension points of the later steps: the button "Scan..."
+ * belongs in the second action row between "Coarser" and "Cancel" (see {@link #createBar()}), works on
+ * {@link #getRun()} and takes a result back via {@link #showRun(ClusteringRun)} (e.g. with
+ * {@link ClusteringRun#withResult(ClusteringResult)}); the button "Histogram" belongs in the view buttons after
+ * "Overview".
+ * <p>
+ * The steps run as job of the {@link ClusteringViewController}, so only one clustering job runs at a time. A run keeps
+ * the algorithm and preprocessing it was created with, so changes of the settings affect the next "Cluster", not the
+ * steps of an existing tab.
+ *
+ * @author Manuel Schauer
+ * @version 1.0.0.0
+ */
+public class ClusteringTabController {
+    //<editor-fold desc="private static final class constants" defaultstate="collapsed">
+    /**
+     * Logger of this class.
+     */
+    private static final Logger LOGGER = Logger.getLogger(ClusteringTabController.class.getName());
+    /**
+     * Suffix of the file name of the molecule table of the CSV export.
+     */
+    private static final String MOLECULES_CSV_FILE_NAME_SUFFIX = "_molecules";
+    //</editor-fold>
+    //
+    //<editor-fold desc="private final variables" defaultstate="collapsed">
+    /**
+     * Controller of the clustering part of the main view, which runs the jobs.
+     */
+    private final ClusteringViewController clusteringViewController;
+    /**
+     * Main stage of the application.
+     */
+    private final Stage mainStage;
+    /**
+     * Tab pane of the main view.
+     */
+    private final TabPane mainTabPane;
+    /**
+     * Global settings.
+     */
+    private final SettingsContainer settingsContainer;
+    /**
+     * Name of the source shown in the title, e.g. "Molecules" or the name of a fragmentation.
+     */
+    private final String sourceDisplayName;
+    /**
+     * Table of the clusters.
+     */
+    private final ClusteringDataTableView tableView;
+    /**
+     * The tab.
+     */
+    private final GridTabForTableView tab;
+    /**
+     * Pagination of the table.
+     */
+    private final Pagination pagination;
+    /**
+     * CSV export of the clustering.
+     */
+    private final CsvExportRunner csvExportRunner;
+    /**
+     * True if there is no finer step of the current result, see {@link #updateStepAvailability()}.
+     */
+    private final SimpleBooleanProperty isFinerUnavailable;
+    /**
+     * True if there is no coarser step of the current result.
+     */
+    private final SimpleBooleanProperty isCoarserUnavailable;
+    //</editor-fold>
+    //
+    //<editor-fold desc="private variables" defaultstate="collapsed">
+    /**
+     * Current clustering run.
+     */
+    private ClusteringRun run;
+    /**
+     * True after a finer step of the current result found no other number of clusters.
+     */
+    private boolean isFinerExhausted;
+    /**
+     * True after a coarser step of the current result found no other number of clusters.
+     */
+    private boolean isCoarserExhausted;
+    /**
+     * Button of the step "Finer".
+     */
+    private Button finerButton;
+    /**
+     * Button of the step "Coarser".
+     */
+    private Button coarserButton;
+    //</editor-fold>
+    //
+    //<editor-fold desc="Constructor" defaultstate="collapsed">
+    /**
+     * Constructor, creates the tab without adding it to the tab pane; the clusters are set via
+     * {@link #showRun(ClusteringRun)}.
+     *
+     * @param aClusteringViewController controller of the clustering part of the main view, which runs the jobs
+     * @param aMainStage main stage of the application
+     * @param aMainTabPane tab pane of the main view
+     * @param aSettingsContainer global settings
+     * @param aConfiguration configuration instance to read resource file paths from
+     * @param aStatusBarUpdater updates the status bar of the main view with a thread that starts or ends and the message
+     *                          to show (for the CSV export)
+     * @param aSourceDisplayName name of the source shown in the title
+     * @throws NullPointerException if a parameter is null
+     */
+    public ClusteringTabController(ClusteringViewController aClusteringViewController, Stage aMainStage, TabPane aMainTabPane,
+                                   SettingsContainer aSettingsContainer, IConfiguration aConfiguration,
+                                   BiConsumer<Thread, String> aStatusBarUpdater, String aSourceDisplayName) throws NullPointerException {
+        this.clusteringViewController = Objects.requireNonNull(aClusteringViewController, "Given clustering view controller is null.");
+        this.mainStage = Objects.requireNonNull(aMainStage, "Given main stage is null.");
+        this.mainTabPane = Objects.requireNonNull(aMainTabPane, "Given main tab pane is null.");
+        this.settingsContainer = Objects.requireNonNull(aSettingsContainer, "Given settings container is null.");
+        Objects.requireNonNull(aConfiguration, "Given configuration is null.");
+        this.sourceDisplayName = Objects.requireNonNull(aSourceDisplayName, "Given source display name is null.");
+        this.csvExportRunner = new CsvExportRunner(aMainStage, aSettingsContainer, aStatusBarUpdater);
+        this.isFinerUnavailable = new SimpleBooleanProperty(this, "isFinerUnavailable", true);
+        this.isCoarserUnavailable = new SimpleBooleanProperty(this, "isCoarserUnavailable", true);
+        this.tableView = new ClusteringDataTableView(aConfiguration);
+        this.tab = new GridTabForTableView(this.createTitle(0), TabNames.CLUSTERING.name(), this.tableView);
+        this.pagination = ClusteringViewController.createPagination(0, aSettingsContainer);
+        this.pagination.setPageFactory(aPageIndex -> this.tableView.createClusteringTableViewPage(aPageIndex, this.settingsContainer));
+        this.tab.addPaginationToGridPane(this.pagination);
+        this.createBar();
+        //table behaviour like in the other tabs
+        this.tableView.setOnSort(anEvent -> this.tableView.sortGlobally(anEvent, this.pagination, this.settingsContainer.getRowsPerPageSetting()));
+        this.tableView.addTableViewHeightListener(this.settingsContainer);
+        this.tableView.getCopyMenuItem().setOnAction(anEvent -> GuiUtil.copySelectedTableViewCellsToClipboard(this.tableView));
+        this.tableView.setOnKeyPressed(anEvent -> {
+            if (GuiDefinitions.KEY_CODE_COPY.match(anEvent)) {
+                GuiUtil.copySelectedTableViewCellsToClipboard(this.tableView);
+            }
+        });
+        //the molecules of a cluster: double click on a row or context menu
+        this.tableView.getClusterOverviewMenuItem().setOnAction(anEvent -> this.openSelectedClusterOverview());
+        this.tableView.setOnMouseClicked(anEvent -> {
+            if (anEvent.getButton() == MouseButton.PRIMARY && anEvent.getClickCount() == 2) {
+                this.openSelectedClusterOverview();
+            }
+        });
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public methods" defaultstate="collapsed">
+    /**
+     * Shows the given run in this tab: title with the number of clusters, tooltip, the clusters in the table on the first
+     * page, and the availability of the steps. The tab keeps its position.
+     *
+     * @param aRun clustering run
+     * @throws NullPointerException if the run is null
+     */
+    public void showRun(ClusteringRun aRun) throws NullPointerException {
+        this.run = Objects.requireNonNull(aRun, "Given run is null.");
+        this.isFinerExhausted = false;
+        this.isCoarserExhausted = false;
+        this.updateStepAvailability();
+        ClusteringResult tmpResult = aRun.getResult();
+        this.tab.setTitle(this.createTitle(tmpResult.getNumberOfClusters()));
+        this.tab.setTooltip(GuiUtil.createTooltip(ClusteringTabController.createTooltipText(aRun)));
+        this.tableView.setClusters(aRun.getMolecules(), tmpResult);
+        int tmpRowsPerPage = this.settingsContainer.getRowsPerPageSetting();
+        this.pagination.setPageCount(Math.max(1, (tmpResult.getNumberOfClusters() + tmpRowsPerPage - 1) / tmpRowsPerPage));
+        this.pagination.setCurrentPageIndex(0);
+        //the page factory is not called again if the first page was shown before
+        this.tableView.showPage(0, tmpRowsPerPage);
+    }
+    //
+    /**
+     * Starts the step "Finer" or "Coarser" from the current result as job of the {@link ClusteringViewController}.
+     * Nothing is started if a job runs or the step is not available.
+     *
+     * @param aDirection direction of the step
+     * @return true if the step was started
+     * @throws NullPointerException if the direction is null
+     */
+    public boolean startStep(StepDirection aDirection) throws NullPointerException {
+        Objects.requireNonNull(aDirection, "Given direction is null.");
+        if (this.run == null || this.clusteringViewController.isJobRunning() || this.isStepUnavailable(aDirection)) {
+            return false;
+        }
+        ClusteringRun tmpRun = this.run;
+        ResolutionStepTask tmpStepTask = this.clusteringViewController.getClusteringService().createResolutionStepTask(tmpRun, aDirection);
+        Task<ResolutionStepResult> tmpJob = new Task<>() {
+            @Override
+            protected ResolutionStepResult call() throws Exception {
+                return tmpStepTask.call();
+            }
+            //
+            @Override
+            public boolean cancel(boolean anInterruptThread) {
+                //the step ends with the result of the completed epochs, so the job itself is not cancelled
+                tmpStepTask.cancel();
+                return true;
+            }
+        };
+        tmpJob.setOnSucceeded(anEvent -> {
+            if (!this.clusteringViewController.isCurrentJob(tmpJob)) {
+                return;
+            }
+            this.finishStep(tmpRun, tmpJob.getValue());
+        });
+        tmpJob.setOnFailed(anEvent -> {
+            if (!this.clusteringViewController.isCurrentJob(tmpJob)) {
+                return;
+            }
+            Throwable tmpCause = tmpJob.getException();
+            if (tmpCause instanceof CancellationException) {
+                //cancelled before the first clustering of the step, the tab stays as it was
+                this.clusteringViewController.finishJob(Message.get("ClusteringTabController.stepCancelled.status"));
+                return;
+            }
+            this.clusteringViewController.finishJob(Message.get("Status.failed"));
+            ClusteringTabController.LOGGER.log(Level.SEVERE, String.valueOf(tmpCause), tmpCause);
+            GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
+                    Message.get("ClusteringViewController.ClusteringError.header"),
+                    Message.get("ClusteringViewController.ClusteringError.content"),
+                    tmpCause instanceof Exception tmpException ? tmpException : new Exception(tmpCause));
+        });
+        tmpJob.setOnCancelled(anEvent -> {
+            if (this.clusteringViewController.isCurrentJob(tmpJob)) {
+                this.clusteringViewController.finishJob(Message.get("ClusteringTabController.stepCancelled.status"));
+            }
+        });
+        this.clusteringViewController.startJob(tmpJob, MainViewController.ThreadType.CLUSTERING_THREAD,
+                Message.get(aDirection == StepDirection.FINER ? "ClusteringTabController.finer.status" : "ClusteringTabController.coarser.status"));
+        return true;
+    }
+    //
+    /**
+     * Opens the overview of the representatives of all clusters, in the order of the clusters, with the cluster number,
+     * the number of molecules and the share below every structure and a bar whose length is the size of the cluster
+     * relative to the largest cluster; a double click or the context menu opens the molecules of a cluster.
+     */
+    public void openRepresentativesOverview() {
+        if (this.run == null || this.run.getResult().getNumberOfClusters() == 0) {
+            return;
+        }
+        ClusteringRun tmpRun = this.run;
+        ClusteringResult tmpResult = tmpRun.getResult();
+        List<ClusterSummary> tmpSummaries = tmpResult.getClusterSummaries();
+        String tmpTitle = this.tab.getTitle();
+        OverviewViewController tmpController = this.clusteringViewController.getOverviewViewController();
+        tmpController.initializeAndShowOverviewView(this.mainStage, OverviewViewController.DataSources.CLUSTER_REPRESENTATIVES,
+                tmpTitle, ClusteringTableUtil.getRepresentatives(tmpRun.getMolecules(), tmpResult),
+                ClusteringTableUtil.createOverviewLabels(tmpResult), ClusteringTableUtil.computeBarFractions(tmpResult),
+                anIndex -> {
+                    //owned by the overview of the representatives, which blocks the main window
+                    Stage tmpOwner = tmpController.getOverviewViewStage();
+                    this.openClusterOverview(tmpRun, tmpSummaries.get(anIndex), tmpTitle,
+                            tmpOwner != null && tmpOwner.isShowing() ? tmpOwner : this.mainStage);
+                },
+                Message.get("OverviewView.contextMenu.clusterMoleculesMenuItem"));
+    }
+    //
+    /**
+     * Exports the clustering to two CSV files with one file chooser, see {@link ClusteringCsvTables}: the cluster table
+     * under the chosen name and the molecules with their cluster under the chosen name with the suffix
+     * {@value #MOLECULES_CSV_FILE_NAME_SUFFIX}; the status bar names both files at the end.
+     *
+     * @return true if the export was started
+     */
+    public boolean exportCsv() {
+        if (this.run == null) {
+            return false;
+        }
+        ClusteringCsvTables tmpTables = new ClusteringCsvTables(this.run.getMolecules(), this.run.getResult());
+        List<CsvExportRunner.Table> tmpTableList = new ArrayList<>(2);
+        tmpTableList.add(new CsvExportRunner.Table("", tmpTables.getClusterHeader(), tmpTables.getClusterRows()));
+        tmpTableList.add(new CsvExportRunner.Table(ClusteringTabController.MOLECULES_CSV_FILE_NAME_SUFFIX,
+                tmpTables.getMoleculeHeader(), tmpTables.getMoleculeRows()));
+        return this.csvExportRunner.exportTables(Message.get("ClusteringTabController.csvFileName") + "_" + this.sourceDisplayName,
+                tmpTableList);
+    }
+    //
+    /**
+     * Cancels a running CSV export of this tab.
+     */
+    public void cancelExport() {
+        this.csvExportRunner.cancel();
+    }
+    //
+    /**
+     * Returns the tab.
+     *
+     * @return tab
+     */
+    public GridTabForTableView getTab() {
+        return this.tab;
+    }
+    //
+    /**
+     * Returns the current clustering run.
+     *
+     * @return run, null before {@link #showRun(ClusteringRun)}
+     */
+    public ClusteringRun getRun() {
+        return this.run;
+    }
+    //
+    /**
+     * Returns the table of the clusters.
+     *
+     * @return table view
+     */
+    public ClusteringDataTableView getTableView() {
+        return this.tableView;
+    }
+    //
+    /**
+     * Returns the CSV export runner of this tab.
+     *
+     * @return CSV export runner
+     */
+    public CsvExportRunner getCsvExportRunner() {
+        return this.csvExportRunner;
+    }
+    //
+    /**
+     * Returns whether the step in the given direction is not available: the scale has no further step or a step found
+     * no other number of clusters.
+     *
+     * @param aDirection direction
+     * @return true if the step is not available
+     */
+    public boolean isStepUnavailable(StepDirection aDirection) {
+        return aDirection == StepDirection.FINER ? this.isFinerUnavailable.get() : this.isCoarserUnavailable.get();
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Creates the buttons of the bar of the tab, see the class description.
+     */
+    private void createBar() {
+        //first action row: export
+        Button tmpCsvButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.csvButton.text"));
+        tmpCsvButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.csvButton.tooltip")));
+        tmpCsvButton.disableProperty().bind(this.csvExportRunner.isRunningProperty());
+        tmpCsvButton.setOnAction(anEvent -> this.exportCsv());
+        this.tab.addNodeToFirstActionRow(tmpCsvButton);
+        //second action row: the steps, later "Scan..." between "Coarser" and the cancel button
+        ObservableBooleanValue tmpActionsBlocked = this.clusteringViewController.createActionsBlockedBinding();
+        this.finerButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.finerButton.text"));
+        this.finerButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.finerButton.tooltip")));
+        this.finerButton.disableProperty().bind(Bindings.or(tmpActionsBlocked, this.isFinerUnavailable));
+        this.finerButton.setOnAction(anEvent -> this.startStep(StepDirection.FINER));
+        this.tab.addNodeToSecondActionRow(this.finerButton);
+        this.coarserButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.coarserButton.text"));
+        this.coarserButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.coarserButton.tooltip")));
+        this.coarserButton.disableProperty().bind(Bindings.or(tmpActionsBlocked, this.isCoarserUnavailable));
+        this.coarserButton.setOnAction(anEvent -> this.startStep(StepDirection.COARSER));
+        this.tab.addNodeToSecondActionRow(this.coarserButton);
+        this.tab.addNodeToSecondActionRow(this.clusteringViewController.createCancelJobButton());
+        //view buttons, later "Histogram" after "Overview"
+        Button tmpOverviewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showOverviewViewButton.text"));
+        tmpOverviewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.overviewButton.tooltip")));
+        tmpOverviewButton.setOnAction(anEvent -> this.openRepresentativesOverview());
+        this.tab.addNodeToViewButtonRow(tmpOverviewButton);
+    }
+    //
+    /**
+     * Applies the result of a finished step: a changed result is shown; without change, the direction is disabled; a
+     * cancelled step shows the result of the completed epochs, if there is one, otherwise the tab stays as it was. The
+     * status bar tells the outcome.
+     *
+     * @param aRun run the step started from
+     * @param aStepResult result of the step
+     */
+    private void finishStep(ClusteringRun aRun, ResolutionStepResult aStepResult) {
+        boolean tmpIsFiner = aStepResult.direction() == StepDirection.FINER;
+        switch (aStepResult.status()) {
+            case CHANGED -> {
+                ClusteringRun tmpNewRun = aRun.withResult(aStepResult.result());
+                this.showRun(tmpNewRun);
+                this.clusteringViewController.finishJob(ClusteringViewController.createResultStatusText(tmpNewRun.getResult()));
+            }
+            case NO_CHANGE -> {
+                if (tmpIsFiner) {
+                    this.isFinerExhausted = true;
+                } else {
+                    this.isCoarserExhausted = true;
+                }
+                this.updateStepAvailability();
+                this.clusteringViewController.finishJob(Message.get(tmpIsFiner ? "ClusteringTabController.noFinerClustering.status"
+                        : "ClusteringTabController.noCoarserClustering.status"));
+            }
+            case CANCELLED -> {
+                if (aStepResult.result() == null) {
+                    this.clusteringViewController.finishJob(Message.get("ClusteringTabController.stepCancelled.status"));
+                } else {
+                    ClusteringRun tmpNewRun = aRun.withResult(aStepResult.result());
+                    this.showRun(tmpNewRun);
+                    this.clusteringViewController.finishJob(ClusteringViewController.createResultStatusText(tmpNewRun.getResult()));
+                }
+            }
+            default -> throw new IllegalStateException("Unknown step status " + aStepResult.status());
+        }
+    }
+    //
+    /**
+     * Updates the availability of the steps from the current run and the exhausted directions.
+     */
+    private void updateStepAvailability() {
+        this.isFinerUnavailable.set(this.run == null || this.isFinerExhausted || !this.run.canStep(StepDirection.FINER));
+        this.isCoarserUnavailable.set(this.run == null || this.isCoarserExhausted || !this.run.canStep(StepDirection.COARSER));
+    }
+    //
+    /**
+     * Opens the molecules of the cluster of the selected cell of the table in the overview.
+     */
+    private void openSelectedClusterOverview() {
+        ClusterSummary tmpSummary = this.tableView.getSelectedCluster();
+        if (this.run == null || tmpSummary == null) {
+            return;
+        }
+        this.openClusterOverview(this.run, tmpSummary, this.tab.getTitle(), this.mainStage);
+    }
+    //
+    /**
+     * Opens the molecules of the given cluster in a new overview, the representative first (highlighted).
+     *
+     * @param aRun run of the cluster
+     * @param aSummary summary of the cluster
+     * @param aTitle title of the clustering tab
+     * @param anOwnerStage owner of the overview window
+     */
+    private void openClusterOverview(ClusteringRun aRun, ClusterSummary aSummary, String aTitle, Stage anOwnerStage) {
+        List<MoleculeDataModel> tmpMolecules = ClusteringTableUtil.getClusterMolecules(aRun.getMolecules(), aSummary);
+        //a new controller, so that it can be opened from the overview of the representatives
+        this.clusteringViewController.createOverviewViewController().initializeAndShowOverviewView(anOwnerStage,
+                OverviewViewController.DataSources.CLUSTER,
+                String.format(Message.get("ClusteringTabController.clusterOverview.title"), aTitle, aSummary.clusterNumber()),
+                tmpMolecules);
+    }
+    //
+    /**
+     * Returns the title of the tab for the given number of clusters, e.g. "Clustering - Molecules (12)".
+     *
+     * @param aNumberOfClusters number of clusters
+     * @return title
+     */
+    private String createTitle(int aNumberOfClusters) {
+        return Message.get("MainTabPane.clusteringTab.title") + " - " + this.sourceDisplayName + " (" + aNumberOfClusters + ")";
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Returns the tooltip of a clustering tab: algorithm, numbers of molecules and clusters, molecules that could not be
+     * clustered, feature columns used and removed by the filter, and the hints of the result; not the resolution value.
+     *
+     * @param aRun clustering run
+     * @return tooltip text, one line per piece of information
+     */
+    static String createTooltipText(ClusteringRun aRun) {
+        ClusteringResult tmpResult = aRun.getResult();
+        List<String> tmpLines = new ArrayList<>(6);
+        tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.summary"), aRun.getAlgorithmDisplayName(),
+                tmpResult.getRowCount(), tmpResult.getNumberOfClusters()));
+        if (tmpResult.getNumberOfUnclusteredRows() > 0) {
+            tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.unclustered"), tmpResult.getNumberOfUnclusteredRows()));
+        }
+        tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.features"), aRun.getPreparedMatrix().getColumnCount(),
+                aRun.getRemovedFeatures().size()));
+        if (aRun.getFragmentationName() != null) {
+            tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.fragmentFingerprint"), aRun.getFragmentationName()));
+        }
+        tmpLines.addAll(ClusteringViewController.createResultHints(tmpResult));
+        return String.join("\n", tmpLines);
+    }
+    //</editor-fold>
+}

@@ -38,6 +38,7 @@ import javafx.concurrent.Task;
 import javafx.stage.Stage;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
@@ -153,25 +154,74 @@ public class CsvExportRunner {
      * @throws NullPointerException if a parameter is null
      */
     public boolean export(File aFile, List<String> aHeader, Iterable<? extends List<?>> aRows) throws NullPointerException {
-        Objects.requireNonNull(aFile, "Given file is null.");
-        Objects.requireNonNull(aHeader, "Given header is null.");
-        Objects.requireNonNull(aRows, "Given rows are null.");
+        return this.exportTables(aFile, List.of(new Table("", aHeader, aRows)));
+    }
+    //
+    /**
+     * Asks for the destination file of the first of the given tables and writes all tables in one background thread,
+     * e.g. the cluster table and the molecule table of a clustering: the first table is written to the chosen file, every
+     * further table to a file whose name is the chosen name with the suffix of the table inserted before the extension
+     * (e.g. "Clustering_molecules.csv" for "Clustering.csv" and the suffix "_molecules"); an existing file of a further
+     * table is replaced. The status bar names all written files at the end. Nothing happens if an export of this
+     * instance is still running or the file chooser is cancelled.
+     *
+     * @param aFileNameProposal proposed file name of the first table without extension
+     * @param aTableList tables; the suffix of the first one is ignored
+     * @return true if the export was started
+     * @throws NullPointerException if a parameter or a table is null
+     * @throws IllegalArgumentException if no table is given
+     */
+    public boolean exportTables(String aFileNameProposal, List<Table> aTableList) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aFileNameProposal, "Given file name proposal is null.");
+        CsvExportRunner.checkTables(aTableList);
         if (this.isRunning.get()) {
             return false;
+        }
+        File tmpFile = new Exporter(this.settingsContainer).openFileChooserForCsvFile(this.ownerStage, aFileNameProposal);
+        if (tmpFile == null) {
+            return false;
+        }
+        return this.exportTables(tmpFile, aTableList);
+    }
+    //
+    /**
+     * Writes the given tables in one background thread without file chooser, see {@link #exportTables(String, List)}.
+     *
+     * @param aFirstFile destination file of the first table; created or truncated
+     * @param aTableList tables; the suffix of the first one is ignored
+     * @return true if the export was started
+     * @throws NullPointerException if a parameter or a table is null
+     * @throws IllegalArgumentException if no table is given
+     */
+    public boolean exportTables(File aFirstFile, List<Table> aTableList) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aFirstFile, "Given file is null.");
+        CsvExportRunner.checkTables(aTableList);
+        if (this.isRunning.get()) {
+            return false;
+        }
+        List<Table> tmpTables = List.copyOf(aTableList);
+        List<File> tmpFiles = new ArrayList<>(tmpTables.size());
+        tmpFiles.add(aFirstFile);
+        for (int i = 1; i < tmpTables.size(); i++) {
+            tmpFiles.add(CsvExportRunner.getFileWithSuffix(aFirstFile, tmpTables.get(i).fileNameSuffix()));
         }
         CsvTableWriter tmpWriter = new CsvTableWriter(this.settingsContainer.getCsvExportSeparatorSettingCharacter());
         Task<Void> tmpTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                tmpWriter.write(aFile.toPath(), aHeader, aRows);
+                for (int i = 0; i < tmpTables.size(); i++) {
+                    tmpWriter.write(tmpFiles.get(i).toPath(), tmpTables.get(i).header(), tmpTables.get(i).rows());
+                }
                 return null;
             }
         };
         Thread tmpThread = new Thread(tmpTask);
         tmpTask.setOnSucceeded(anEvent -> {
             this.isRunning.set(false);
-            this.statusBarUpdater.accept(tmpThread, Message.get("Status.finished"));
-            CsvExportRunner.LOGGER.log(Level.INFO, "CSV export to {0} finished.", aFile.getAbsolutePath());
+            this.statusBarUpdater.accept(tmpThread, tmpFiles.size() == 1 ? Message.get("Status.finished")
+                    : String.format(Message.get("CsvExportRunner.finishedFiles"),
+                            String.join(", ", tmpFiles.stream().map(File::getName).toList())));
+            CsvExportRunner.LOGGER.log(Level.INFO, "CSV export to {0} finished.", tmpFiles);
         });
         tmpTask.setOnCancelled(anEvent -> {
             this.isRunning.set(false);
@@ -185,7 +235,8 @@ public class CsvExportRunner {
             CsvExportRunner.LOGGER.log(Level.WARNING, String.valueOf(tmpCause), tmpCause);
             GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
                     Message.get("CsvExportRunner.Error.header"),
-                    String.format(Message.get("CsvExportRunner.Error.content"), aFile.getAbsolutePath()),
+                    String.format(Message.get("CsvExportRunner.Error.content"),
+                            String.join(", ", tmpFiles.stream().map(File::getAbsolutePath).toList())),
                     tmpCause instanceof Exception tmpException ? tmpException : new Exception(tmpCause));
         });
         this.exportTask = tmpTask;
@@ -218,6 +269,74 @@ public class CsvExportRunner {
      */
     public ReadOnlyBooleanProperty isRunningProperty() {
         return this.isRunning.getReadOnlyProperty();
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public static methods" defaultstate="collapsed">
+    /**
+     * Returns the file in the directory of the given file whose name is the name of the given file with the given suffix
+     * inserted before the extension, e.g. "Clustering_molecules.csv" for "Clustering.csv" and "_molecules"; a name
+     * without extension gets the suffix at its end.
+     *
+     * @param aFile file
+     * @param aSuffix suffix
+     * @return file with the suffix
+     * @throws NullPointerException if a parameter is null
+     */
+    public static File getFileWithSuffix(File aFile, String aSuffix) throws NullPointerException {
+        Objects.requireNonNull(aFile, "Given file is null.");
+        Objects.requireNonNull(aSuffix, "Given suffix is null.");
+        String tmpName = aFile.getName();
+        int tmpDotIndex = tmpName.lastIndexOf('.');
+        String tmpNewName = tmpDotIndex > 0
+                ? tmpName.substring(0, tmpDotIndex) + aSuffix + tmpName.substring(tmpDotIndex)
+                : tmpName + aSuffix;
+        return new File(aFile.getAbsoluteFile().getParentFile(), tmpNewName);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Checks that the given list contains at least one table and no null.
+     *
+     * @param aTableList tables
+     * @throws NullPointerException if the list or a table is null
+     * @throws IllegalArgumentException if the list is empty
+     */
+    private static void checkTables(List<Table> aTableList) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aTableList, "Given table list is null.");
+        if (aTableList.isEmpty()) {
+            throw new IllegalArgumentException("No table given.");
+        }
+        for (Table tmpTable : aTableList) {
+            Objects.requireNonNull(tmpTable, "A given table is null.");
+        }
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="Record Table" defaultstate="collapsed">
+    /**
+     * A table of a CSV export with several files, see {@link #exportTables(String, List)}.
+     *
+     * @param fileNameSuffix suffix of the file name of the table, inserted before the extension; ignored for the first
+     *                       table
+     * @param header header row
+     * @param rows rows of cells, iterated in the background thread, see {@link #export(String, List, Iterable)}
+     */
+    public record Table(String fileNameSuffix, List<String> header, Iterable<? extends List<?>> rows) {
+        /**
+         * Constructor, checks the parameters.
+         *
+         * @param fileNameSuffix suffix of the file name
+         * @param header header row
+         * @param rows rows of cells
+         * @throws NullPointerException if a parameter is null
+         */
+        public Table {
+            Objects.requireNonNull(fileNameSuffix, "Given file name suffix is null.");
+            Objects.requireNonNull(header, "Given header is null.");
+            Objects.requireNonNull(rows, "Given rows are null.");
+        }
     }
     //</editor-fold>
 }

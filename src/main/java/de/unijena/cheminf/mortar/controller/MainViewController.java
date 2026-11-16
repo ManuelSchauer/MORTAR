@@ -276,7 +276,8 @@ public class MainViewController {
         this.mapOfFragmentDataModelLists = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(5));
         this.threadList = new CopyOnWriteArrayList<>();
         this.clusteringViewController = new ClusteringViewController(this.primaryStage, this.mainTabPane, this.settingsContainer,
-                this.clusteringService, this.configuration, this::updateStatusBar);
+                this.clusteringService, this.configuration, this::updateStatusBar,
+                aText -> this.mainView.getStatusBar().getStatusLabel().setText(aText), this.viewToolsManager);
         this.addListener();
         this.addFragmentationAlgorithmCheckMenuItems();
         this.primaryStage.show();
@@ -365,6 +366,8 @@ public class MainViewController {
                     } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.ITEMIZATION.toString())) {
                         //should not happen, since menu item should be disabled if items tab is active
                         throw new IllegalStateException();
+                    } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.CLUSTERING.toString())) {
+                        this.clusteringViewController.openRepresentativesOverviewOfSelectedTab();
                     }
                 }
         );
@@ -398,7 +401,7 @@ public class MainViewController {
                 return;
             }
             this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(newValue.getId().equals(TabNames.MOLECULES.toString())
-                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()));
+                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()) || newValue.getId().equals(TabNames.CLUSTERING.toString()));
             this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(newValue.getId().equals(TabNames.ITEMIZATION.toString())
                     || newValue.getId().equals(TabNames.DESCRIPTORS.toString()));
         }));
@@ -1299,6 +1302,7 @@ public class MainViewController {
         tmpFragmentsTab.addNodeToViewButtonRow(tmpOpenHistogramViewButton);
         tmpOpenOverviewViewButton.setOnAction(event -> this.openOverviewView(OverviewViewController.DataSources.FRAGMENTS_TAB));
         tmpOpenHistogramViewButton.setOnAction(event -> this.openHistogramView());
+        this.clusteringViewController.addFragmentationTabButtons(tmpFragmentsTab, aFragmentationName, this.moleculeDataModelList);
         if (tmpList.isEmpty()) {
             tmpOpenOverviewViewButton.setDisable(true);
             tmpOpenHistogramViewButton.setDisable(true);
@@ -1356,6 +1360,7 @@ public class MainViewController {
         tmpOpenHistogramViewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainView.showHistogramViewButton.tooltip")));
         tmpItemizationTab.addNodeToViewButtonRow(tmpOpenHistogramViewButton);
         tmpOpenHistogramViewButton.setOnAction(event -> this.openHistogramView());
+        this.clusteringViewController.addFragmentationTabButtons(tmpItemizationTab, aFragmentationName, this.moleculeDataModelList);
         int tmpRowsPerPage = this.settingsContainer.getRowsPerPageSetting();
         tmpItemizationDataTableView.setOnSort((EventHandler<SortEvent<TableView>>) event -> GuiUtil.sortTableViewGlobally(event, tmpPagination, tmpRowsPerPage));
         tmpItemizationDataTableView.widthProperty().addListener((observable, oldValue, newValue) -> {
@@ -1456,6 +1461,7 @@ public class MainViewController {
             case IMPORT_THREAD -> Message.get("Status.importing");
             case EXPORT_THREAD -> Message.get("Status.exporting");
             case FEATURE_CALCULATION_THREAD -> Message.get("Status.calculatingDescriptors");
+            case CLUSTERING_THREAD -> Message.get("Status.clustering");
             default -> "Could not find message";
         };
     }
@@ -1481,7 +1487,11 @@ public class MainViewController {
         /**
          * enum value for the thread of the feature (descriptor) calculation
          */
-        FEATURE_CALCULATION_THREAD("Feature_Calculation_Thread");
+        FEATURE_CALCULATION_THREAD("Feature_Calculation_Thread"),
+        /**
+         * enum value for the thread of a clustering or of a step of a clustering
+         */
+        CLUSTERING_THREAD("Clustering_Thread");
 
         private final String threadName;
 

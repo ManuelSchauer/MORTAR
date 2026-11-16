@@ -32,20 +32,30 @@ import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.gui.views.DescriptorsDataTableView;
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringInputException;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringTask;
 import de.unijena.cheminf.mortar.model.clustering.FeatureCalculationTask;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.io.FeatureMatrixCsvTable;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 import de.unijena.cheminf.mortar.model.util.LogUtil;
 
+import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.beans.property.Property;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
+import javafx.beans.value.ObservableBooleanValue;
 import javafx.concurrent.Task;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.Pagination;
+import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -53,18 +63,30 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
  * Controls the clustering part of the main view, so that the {@link MainViewController} only delegates to it: the
- * buttons of the clustering actions in the second action row of the table tabs, the background job of the clustering
- * (in this version the calculation of the descriptors), the tab "Descriptors" with its CSV export, and the clustering
- * settings window.
+ * buttons of the clustering actions in the second action row of the table tabs ("Descriptors" and "Cluster" in the
+ * molecules tab, "Cluster" in the fragments, items and descriptors tabs, each followed by the "Cancel" button of the
+ * running job), the background job of the clustering (the calculation of the descriptors, a clustering, or a step
+ * "Finer" or "Coarser"), the tab "Descriptors" with its CSV export, the tabs "Clustering" (one per source, see
+ * {@link ClusteringTabController}), and the clustering settings window.
+ * <p>
+ * "Cluster" clusters with the base value of the resolution scale of the selected algorithm; the source decides the
+ * molecules and features: from the molecules tab the selected molecules (as for the fragmentation) with the
+ * descriptors and fingerprints of the settings, from the descriptors tab the molecules and descriptors of that table,
+ * and from a fragments or items tab all molecules that underwent its fragmentation, in the order of the molecules tab,
+ * with the fragment fingerprint of the fragmentation (if switched on in the settings) and the descriptors and
+ * fingerprints of the settings. Clustering a source again updates its clustering tab in place.
  * <p>
  * Only one job of this controller runs at a time; while it runs, the "Cancel" button next to its button is visible and
  * the fragmentation button is disabled, and while the fragmentation runs, the buttons of this controller are disabled
@@ -73,9 +95,9 @@ import java.util.logging.Logger;
  * new molecules are imported, see {@link #reset()}.
  * <p>
  * Extension points of the later steps: further clustering buttons are added in
- * {@link #addMoleculesTabButtons(GridTabForTableView, List, Button)} and {@link #createDescriptorsTab(FeatureMatrix, List)}
- * (second action row, before the cancel button) and run via {@link #startJob(Task, MainViewController.ThreadType, String)};
- * further CSV buttons use a {@link CsvExportRunner}.
+ * {@link #addMoleculesTabButtons(GridTabForTableView, List, Button)}, {@link #createDescriptorsTab(FeatureMatrix, List)}
+ * and {@link ClusteringTabController} (second action row, before the cancel button) and run via
+ * {@link #startJob(Task, MainViewController.ThreadType, String)}; further CSV buttons use a {@link CsvExportRunner}.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -90,6 +112,18 @@ public class ClusteringViewController {
      * Proposed file name (without extension) of the CSV export of the descriptor table.
      */
     private static final String DESCRIPTORS_CSV_FILE_NAME = "Descriptors";
+    /**
+     * Key of the source "molecules tab" of a clustering tab.
+     */
+    private static final String MOLECULES_SOURCE_KEY = "MOLECULES";
+    /**
+     * Key of the source "descriptors tab" of a clustering tab.
+     */
+    private static final String DESCRIPTORS_SOURCE_KEY = "DESCRIPTORS";
+    /**
+     * Prefix of the key of the source "fragmentation" of a clustering tab, followed by the fragmentation name.
+     */
+    private static final String FRAGMENTATION_SOURCE_KEY_PREFIX = "FRAGMENTATION:";
     //</editor-fold>
     //
     //<editor-fold desc="private final variables" defaultstate="collapsed">
@@ -117,6 +151,18 @@ public class ClusteringViewController {
      * Updates the status bar of the main view when a thread starts and ends.
      */
     private final BiConsumer<Thread, String> statusBarUpdater;
+    /**
+     * Sets the text of the status bar of the main view, e.g. the phase of the running clustering.
+     */
+    private final Consumer<String> statusMessageSetter;
+    /**
+     * Manager of the view tools with the overview view controller whose settings are used.
+     */
+    private final ViewToolsManager viewToolsManager;
+    /**
+     * Controllers of the clustering tabs by the keys of their sources, in the order of creation.
+     */
+    private final Map<String, ClusteringTabController> clusteringTabControllerMap;
     /**
      * True while a job of this controller runs.
      */
@@ -149,9 +195,17 @@ public class ClusteringViewController {
      */
     private Button fragmentationButton;
     /**
+     * Button that starts the clustering of the selected molecules, in the molecules tab.
+     */
+    private Button moleculesClusterButton;
+    /**
      * Tab "Descriptors", null if there is none.
      */
     private GridTabForTableView descriptorsTab;
+    /**
+     * Descriptors and fingerprints of the tab "Descriptors" in column order, null if there is no such tab.
+     */
+    private Descriptor[] descriptorsTabDescriptors;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -165,17 +219,23 @@ public class ClusteringViewController {
      * @param aConfiguration configuration instance to read resource file paths from
      * @param aStatusBarUpdater updates the status bar of the main view with a thread that starts or ends and the message
      *                          to show
+     * @param aStatusMessageSetter sets the text of the status bar of the main view
+     * @param aViewToolsManager manager of the view tools with the overview view controller whose settings are used
      * @throws NullPointerException if a parameter is null
      */
     public ClusteringViewController(Stage aMainStage, TabPane aMainTabPane, SettingsContainer aSettingsContainer,
                                     ClusteringService aClusteringService, IConfiguration aConfiguration,
-                                    BiConsumer<Thread, String> aStatusBarUpdater) throws NullPointerException {
+                                    BiConsumer<Thread, String> aStatusBarUpdater, Consumer<String> aStatusMessageSetter,
+                                    ViewToolsManager aViewToolsManager) throws NullPointerException {
         this.mainStage = Objects.requireNonNull(aMainStage, "Given main stage is null.");
         this.mainTabPane = Objects.requireNonNull(aMainTabPane, "Given main tab pane is null.");
         this.settingsContainer = Objects.requireNonNull(aSettingsContainer, "Given settings container is null.");
         this.clusteringService = Objects.requireNonNull(aClusteringService, "Given clustering service is null.");
         this.configuration = Objects.requireNonNull(aConfiguration, "Given configuration is null.");
         this.statusBarUpdater = Objects.requireNonNull(aStatusBarUpdater, "Given status bar updater is null.");
+        this.statusMessageSetter = Objects.requireNonNull(aStatusMessageSetter, "Given status message setter is null.");
+        this.viewToolsManager = Objects.requireNonNull(aViewToolsManager, "Given view tools manager is null.");
+        this.clusteringTabControllerMap = new LinkedHashMap<>();
         this.isJobRunning = new ReadOnlyBooleanWrapper(this, "isJobRunning", false);
         this.descriptorsCsvExportRunner = new CsvExportRunner(aMainStage, aSettingsContainer, aStatusBarUpdater);
     }
@@ -183,9 +243,10 @@ public class ClusteringViewController {
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
-     * Adds the clustering buttons to the second action row of the given molecules tab: "Descriptors" and the "Cancel"
-     * button of the running job (only visible while a job runs). The given fragmentation button is disabled while a job
-     * of this controller runs, and its disabled state (the fragmentation runs) disables the buttons of this controller.
+     * Adds the clustering buttons to the second action row of the given molecules tab: "Descriptors", "Cluster" and the
+     * "Cancel" button of the running job (only visible while a job runs). The given fragmentation button is disabled
+     * while a job of this controller runs, and its disabled state (the fragmentation runs) disables the buttons of this
+     * controller.
      *
      * @param aMoleculesTab molecules tab
      * @param aMoleculeList all molecules; the selected ones are used, like for the fragmentation
@@ -202,11 +263,192 @@ public class ClusteringViewController {
         this.descriptorsButton.disableProperty().bind(this.isJobRunning.or(aFragmentationButton.disableProperty()));
         this.descriptorsButton.setOnAction(anEvent -> this.startDescriptorCalculation(aMoleculeList));
         aMoleculesTab.addNodeToSecondActionRow(this.descriptorsButton);
-        this.cancelJobButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.cancelClusteringJobButton.text"));
-        this.cancelJobButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.moleculesTab.cancelClusteringJobButton.tooltip")));
-        this.cancelJobButton.visibleProperty().bind(this.isJobRunning);
-        this.cancelJobButton.setOnAction(anEvent -> this.cancelJob());
+        this.moleculesClusterButton = this.createClusterButton(() -> this.startClustering(
+                aMoleculeList.stream().filter(MoleculeDataModel::isSelected).toList(), null, null,
+                ClusteringViewController.MOLECULES_SOURCE_KEY, Message.get("ClusteringViewController.source.molecules")));
+        aMoleculesTab.addNodeToSecondActionRow(this.moleculesClusterButton);
+        this.cancelJobButton = this.createCancelJobButton();
         aMoleculesTab.addNodeToSecondActionRow(this.cancelJobButton);
+    }
+    //
+    /**
+     * Adds "Cluster" and the "Cancel" button of the running job to the second action row of the given fragments or
+     * items tab. "Cluster" clusters all molecules of the given list that underwent the given fragmentation, in the order
+     * of the list, with the fragment fingerprint of the fragmentation (if switched on in the settings), see
+     * {@link #startClustering(List, String, Descriptor[], String, String)}; the fragments and the items tab of a
+     * fragmentation share one clustering tab.
+     *
+     * @param aFragmentationTab fragments or items tab of the fragmentation
+     * @param aFragmentationName name of the fragmentation
+     * @param aMoleculeList all molecules, e.g. the list of the molecules tab
+     * @throws NullPointerException if a parameter is null
+     */
+    public void addFragmentationTabButtons(GridTabForTableView aFragmentationTab, String aFragmentationName,
+                                           List<MoleculeDataModel> aMoleculeList) throws NullPointerException {
+        Objects.requireNonNull(aFragmentationTab, "Given tab is null.");
+        Objects.requireNonNull(aFragmentationName, "Given fragmentation name is null.");
+        Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
+        aFragmentationTab.addNodeToSecondActionRow(this.createClusterButton(() -> this.startClustering(
+                aMoleculeList.stream().filter(aMolecule -> aMolecule.hasMoleculeUndergoneSpecificFragmentation(aFragmentationName)).toList(),
+                aFragmentationName, null, ClusteringViewController.FRAGMENTATION_SOURCE_KEY_PREFIX + aFragmentationName,
+                aFragmentationName)));
+        aFragmentationTab.addNodeToSecondActionRow(this.createCancelJobButton());
+    }
+    //
+    /**
+     * Clusters the given molecules in the background with the current settings and the base value of the resolution
+     * scale of the selected algorithm and shows the result in the clustering tab of the given source, which is created
+     * or updated in place and selected. The status bar shows the phases of the clustering; a cancelled clustering shows
+     * the result of the completed epochs, or leaves the tabs unchanged if there is none. Nothing is started if a job is
+     * running; a message is shown if no molecule is given or no feature is selected.
+     *
+     * @param aMoleculeList molecules to cluster
+     * @param aFragmentationName name of the fragmentation whose fragment fingerprint is used (if switched on in the
+     *                           settings); null for none
+     * @param aDescriptorArray descriptors and fingerprints to use instead of the ones of the settings (e.g. the ones of
+     *                         the descriptors tab); null for the ones of the settings
+     * @param aSourceKey key of the source, one clustering tab per key
+     * @param aSourceDisplayName name of the source shown in the title of the clustering tab
+     * @return true if the clustering was started
+     * @throws NullPointerException if the list, a molecule, the key or the display name is null
+     */
+    public boolean startClustering(List<MoleculeDataModel> aMoleculeList, String aFragmentationName, Descriptor[] aDescriptorArray,
+                                   String aSourceKey, String aSourceDisplayName) throws NullPointerException {
+        Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
+        Objects.requireNonNull(aSourceKey, "Given source key is null.");
+        Objects.requireNonNull(aSourceDisplayName, "Given source display name is null.");
+        if (this.isJobRunning.get()) {
+            return false;
+        }
+        if (aMoleculeList.isEmpty()) {
+            GuiUtil.guiMessageAlert(Alert.AlertType.INFORMATION, Message.get("ClusteringViewController.NoMoleculeSelected.title"),
+                    Message.get("ClusteringViewController.NoMoleculeSelected.header"),
+                    Message.get(aFragmentationName == null ? "ClusteringViewController.NoMoleculeToCluster.content"
+                            : "ClusteringViewController.NoFragmentedMolecule.content"));
+            return false;
+        }
+        Descriptor[] tmpDescriptors = aDescriptorArray != null ? aDescriptorArray
+                : this.clusteringService.getDescriptorSelection().getSelectedDescriptors();
+        boolean tmpIsFragmentFingerprintUsed = aFragmentationName != null && this.clusteringService.isFragmentFingerprintUsed();
+        if (tmpDescriptors.length == 0 && !tmpIsFragmentFingerprintUsed) {
+            GuiUtil.guiMessageAlert(Alert.AlertType.INFORMATION, Message.get("ClusteringViewController.NoDescriptorSelected.title"),
+                    Message.get("ClusteringViewController.NoDescriptorSelected.header"),
+                    Message.get("ClusteringViewController.NoFeatureSelected.content"));
+            return false;
+        }
+        //the task is a snapshot of the current settings and the selected algorithm
+        ClusteringTask tmpClusteringTask = aDescriptorArray == null
+                ? this.clusteringService.createClusteringTask(aMoleculeList, aFragmentationName, true)
+                : this.clusteringService.createClusteringTask(aMoleculeList,
+                        List.of(this.clusteringService.createDescriptorSource(aDescriptorArray, true)), null);
+        Task<ClusteringRun> tmpJob = new Task<>() {
+            @Override
+            protected ClusteringRun call() throws Exception {
+                tmpClusteringTask.setProgressListener(aProgress -> this.updateProgress(aProgress, 1.0));
+                tmpClusteringTask.setPhaseListener(aPhase -> Platform.runLater(() -> {
+                    if (ClusteringViewController.this.isCurrentJob(this)) {
+                        ClusteringViewController.this.statusMessageSetter.accept(aPhase.getMessage());
+                    }
+                }));
+                return tmpClusteringTask.call();
+            }
+            //
+            @Override
+            public boolean cancel(boolean anInterruptThread) {
+                //a clustering cancelled during the kernel returns the result of the completed epochs, so the job itself
+                // is not cancelled; before the kernel, the task ends with a CancellationException
+                tmpClusteringTask.cancel();
+                return true;
+            }
+        };
+        tmpJob.setOnSucceeded(anEvent -> {
+            if (!this.isCurrentJob(tmpJob)) {
+                //outdated, e.g. new molecules were imported in the meantime
+                return;
+            }
+            ClusteringRun tmpRun = tmpJob.getValue();
+            try {
+                this.showClusteringRun(aSourceKey, aSourceDisplayName, tmpRun);
+                this.finishJob(ClusteringViewController.createResultStatusText(tmpRun.getResult()));
+            } catch (RuntimeException anException) {
+                this.finishJob(Message.get("Status.failed"));
+                ClusteringViewController.LOGGER.log(Level.SEVERE, anException.toString(), anException);
+                GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
+                        Message.get("ClusteringViewController.ClusteringError.header"),
+                        Message.get("ClusteringViewController.ClusteringError.content"), anException);
+            }
+        });
+        tmpJob.setOnCancelled(anEvent -> {
+            if (this.isCurrentJob(tmpJob)) {
+                this.finishJob(Message.get("ClusteringViewController.clusteringCancelled.status"));
+            }
+        });
+        tmpJob.setOnFailed(anEvent -> {
+            if (!this.isCurrentJob(tmpJob)) {
+                return;
+            }
+            Throwable tmpCause = tmpJob.getException();
+            if (tmpCause instanceof CancellationException) {
+                //cancelled before the clustering algorithm started, there is no result
+                this.finishJob(Message.get("ClusteringViewController.clusteringCancelled.status"));
+                ClusteringViewController.LOGGER.info("Clustering cancelled by user before a result was available.");
+                return;
+            }
+            this.finishJob(Message.get("Status.failed"));
+            if (tmpCause instanceof ClusteringInputException) {
+                //e.g. fewer than two usable feature columns, a message for the user
+                ClusteringViewController.LOGGER.log(Level.INFO, tmpCause.getMessage());
+                GuiUtil.guiMessageAlert(Alert.AlertType.INFORMATION, Message.get("ClusteringViewController.ClusteringInput.title"),
+                        Message.get("ClusteringViewController.ClusteringInput.header"), tmpCause.getMessage());
+                return;
+            }
+            ClusteringViewController.LOGGER.log(Level.SEVERE, String.valueOf(tmpCause), tmpCause);
+            GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
+                    Message.get("ClusteringViewController.ClusteringError.header"),
+                    Message.get("ClusteringViewController.ClusteringError.content"),
+                    tmpCause instanceof Exception tmpException ? tmpException : new Exception(tmpCause));
+        });
+        this.startJob(tmpJob, MainViewController.ThreadType.CLUSTERING_THREAD, Message.get("Status.clustering"));
+        return true;
+    }
+    //
+    /**
+     * Opens the overview of the cluster representatives of the selected tab, if it is a clustering tab, see
+     * {@link ClusteringTabController#openRepresentativesOverview()}.
+     *
+     * @return true if the selected tab is a clustering tab
+     */
+    public boolean openRepresentativesOverviewOfSelectedTab() {
+        ClusteringTabController tmpController = this.getClusteringTabController(this.mainTabPane.getSelectionModel().getSelectedItem());
+        if (tmpController == null) {
+            return false;
+        }
+        tmpController.openRepresentativesOverview();
+        return true;
+    }
+    //
+    /**
+     * Returns the controller of the given clustering tab.
+     *
+     * @param aTab tab
+     * @return controller or null if the tab is no clustering tab of this controller
+     */
+    public ClusteringTabController getClusteringTabController(Tab aTab) {
+        for (ClusteringTabController tmpController : this.clusteringTabControllerMap.values()) {
+            if (tmpController.getTab() == aTab) {
+                return tmpController;
+            }
+        }
+        return null;
+    }
+    //
+    /**
+     * Returns the controllers of the clustering tabs in the order of their creation.
+     *
+     * @return unmodifiable list of controllers
+     */
+    public List<ClusteringTabController> getClusteringTabControllers() {
+        return List.copyOf(this.clusteringTabControllerMap.values());
     }
     //
     /**
@@ -238,6 +480,7 @@ public class ClusteringViewController {
             return false;
         }
         //the task is a snapshot of the current settings
+        Descriptor[] tmpDescriptors = this.clusteringService.getDescriptorSelection().getSelectedDescriptors();
         FeatureCalculationTask tmpFeatureCalculationTask = this.clusteringService.createFeatureCalculationTask(tmpSelectedMolecules, true);
         Task<FeatureMatrix> tmpJob = new Task<>() {
             @Override
@@ -260,6 +503,7 @@ public class ClusteringViewController {
             this.finishJob(Message.get("Status.finished"));
             try {
                 this.showDescriptorsTab(tmpJob.getValue(), tmpSelectedMolecules);
+                this.descriptorsTabDescriptors = tmpDescriptors;
             } catch (RuntimeException anException) {
                 ClusteringViewController.LOGGER.log(Level.SEVERE, anException.toString(), anException);
                 GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
@@ -305,8 +549,8 @@ public class ClusteringViewController {
     }
     //
     /**
-     * Cancels the running job and the CSV export and forgets the result tabs and the cached features, e.g. when new
-     * molecules are imported. The tabs themselves are removed from the tab pane by the caller.
+     * Cancels the running job and the CSV exports and removes the result tabs (descriptors and clustering tabs) and the
+     * cached features, e.g. when new molecules are imported.
      */
     public void reset() {
         Task<?> tmpJob = this.currentJob;
@@ -318,7 +562,14 @@ public class ClusteringViewController {
         this.descriptorsCsvExportRunner.cancel();
         this.mainTabPane.getTabs().remove(this.descriptorsTab);
         this.descriptorsTab = null;
+        this.descriptorsTabDescriptors = null;
+        for (ClusteringTabController tmpController : this.clusteringTabControllerMap.values()) {
+            tmpController.cancelExport();
+            this.mainTabPane.getTabs().remove(tmpController.getTab());
+        }
+        this.clusteringTabControllerMap.clear();
         this.descriptorsButton = null;
+        this.moleculesClusterButton = null;
         this.cancelJobButton = null;
         this.fragmentationButton = null;
         //the cache is locked while a cancelled calculation finishes, so it is cleared in the background
@@ -363,16 +614,17 @@ public class ClusteringViewController {
     }
     //</editor-fold>
     //
-    //<editor-fold desc="private methods" defaultstate="collapsed">
+    //<editor-fold desc="package-private methods" defaultstate="collapsed">
     /**
      * Starts the given job in a thread of its own, shows it in the status bar, shows the cancel button and disables the
-     * fragmentation button. The handlers of the job have to call {@link #finishJob(String)} when it ends.
+     * fragmentation button. The handlers of the job have to call {@link #finishJob(String)} when it ends, if it is still
+     * the current job (see {@link #isCurrentJob(Task)}).
      *
      * @param aJob job
      * @param aThreadType type of the thread, also used for the status bar
      * @param aStatusMessage message shown in the status bar while the job runs
      */
-    private void startJob(Task<?> aJob, MainViewController.ThreadType aThreadType, String aStatusMessage) {
+    void startJob(Task<?> aJob, MainViewController.ThreadType aThreadType, String aStatusMessage) {
         this.currentJob = aJob;
         this.currentJobThread = new Thread(aJob);
         this.currentJobThread.setName(aThreadType.getThreadName());
@@ -391,7 +643,7 @@ public class ClusteringViewController {
      *
      * @param aStatusMessage message shown in the status bar
      */
-    private void finishJob(String aStatusMessage) {
+    void finishJob(String aStatusMessage) {
         this.statusBarUpdater.accept(this.currentJobThread, aStatusMessage);
         this.currentJob = null;
         this.currentJobThread = null;
@@ -399,6 +651,191 @@ public class ClusteringViewController {
         if (this.fragmentationButton != null) {
             this.fragmentationButton.setDisable(false);
         }
+    }
+    //
+    /**
+     * Returns whether the given job is the running job; the handlers of a job ignore it otherwise (e.g. after new
+     * molecules were imported).
+     *
+     * @param aJob job
+     * @return true if the given job is the current one
+     */
+    boolean isCurrentJob(Task<?> aJob) {
+        return aJob != null && this.currentJob == aJob;
+    }
+    //
+    /**
+     * Returns the clustering service.
+     *
+     * @return clustering service
+     */
+    ClusteringService getClusteringService() {
+        return this.clusteringService;
+    }
+    //
+    /**
+     * Creates a binding that is true while a job of this controller or the fragmentation runs, to disable the buttons of
+     * the clustering actions.
+     *
+     * @return binding
+     */
+    ObservableBooleanValue createActionsBlockedBinding() {
+        return this.fragmentationButton == null ? this.isJobRunning
+                : Bindings.or(this.isJobRunning, this.fragmentationButton.disableProperty());
+    }
+    //
+    /**
+     * Creates a "Cancel" button of standard size that cancels the running job and is only visible while a job runs.
+     *
+     * @return new button
+     */
+    Button createCancelJobButton() {
+        Button tmpButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.cancelClusteringJobButton.text"));
+        tmpButton.setTooltip(GuiUtil.createTooltip(Message.get("ClusteringViewController.cancelJobButton.tooltip")));
+        tmpButton.visibleProperty().bind(this.isJobRunning);
+        tmpButton.setOnAction(anEvent -> this.cancelJob());
+        return tmpButton;
+    }
+    //
+    /**
+     * Returns the overview view controller of the view tools manager, whose settings (rows and columns per page) are
+     * persisted; if its view is open, a new controller with its settings is returned, see
+     * {@link #createOverviewViewController()}.
+     *
+     * @return overview view controller whose view is not open
+     */
+    OverviewViewController getOverviewViewController() {
+        OverviewViewController tmpSharedController = this.getSharedOverviewViewController();
+        if (tmpSharedController == null || tmpSharedController.getOverviewViewStage() != null) {
+            return this.createOverviewViewController();
+        }
+        return tmpSharedController;
+    }
+    //
+    /**
+     * Creates a new overview view controller with the settings of the one of the view tools manager, e.g. to open the
+     * molecules of a cluster from the overview of the cluster representatives.
+     *
+     * @return new overview view controller
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    OverviewViewController createOverviewViewController() {
+        OverviewViewController tmpController = new OverviewViewController(this.configuration, this.settingsContainer);
+        OverviewViewController tmpSharedController = this.getSharedOverviewViewController();
+        if (tmpSharedController != null) {
+            List<Property<?>> tmpSharedSettings = tmpSharedController.settingsProperties();
+            List<Property<?>> tmpSettings = tmpController.settingsProperties();
+            for (int i = 0; i < Math.min(tmpSharedSettings.size(), tmpSettings.size()); i++) {
+                ((Property) tmpSettings.get(i)).setValue(tmpSharedSettings.get(i).getValue());
+            }
+        }
+        return tmpController;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Creates a pagination with the MORTAR pagination skin and the page count for the given number of rows and the
+     * rows per page setting, like the pagination of the other table tabs; the page factory is not set.
+     *
+     * @param aListSize number of rows
+     * @param aSettingsContainer settings with the rows per page setting
+     * @return new pagination
+     */
+    static Pagination createPagination(int aListSize, SettingsContainer aSettingsContainer) {
+        int tmpRowsPerPage = aSettingsContainer.getRowsPerPageSetting();
+        int tmpPageCount = Math.max(1, (aListSize + tmpRowsPerPage - 1) / tmpRowsPerPage);
+        Pagination tmpPagination = new Pagination(tmpPageCount, 0);
+        tmpPagination.setSkin(new CustomPaginationSkin(tmpPagination));
+        VBox.setVgrow(tmpPagination, Priority.ALWAYS);
+        HBox.setHgrow(tmpPagination, Priority.ALWAYS);
+        return tmpPagination;
+    }
+    //
+    /**
+     * Returns the hints of the given result for the user: cancelled after n epochs (then the result of the completed
+     * epochs is shown), not converged, maximum number of clusters reached.
+     *
+     * @param aResult clustering result
+     * @return hints, empty if there is none
+     */
+    static List<String> createResultHints(ClusteringResult aResult) {
+        List<String> tmpHints = new ArrayList<>(3);
+        if (aResult.isCancelled()) {
+            tmpHints.add(String.format(Message.get("ClusteringViewController.hint.cancelled"), aResult.getNumberOfEpochs()));
+        } else if (!aResult.isConverged()) {
+            tmpHints.add(Message.get("ClusteringViewController.hint.notConverged"));
+        }
+        if (aResult.isClusterLimitReached()) {
+            tmpHints.add(Message.get("ClusteringViewController.hint.clusterLimitReached"));
+        }
+        return tmpHints;
+    }
+    //
+    /**
+     * Returns the status bar text after a clustering or a step: the numbers of clusters and molecules and the hints of
+     * the result, see {@link #createResultHints(ClusteringResult)}.
+     *
+     * @param aResult clustering result
+     * @return status text
+     */
+    static String createResultStatusText(ClusteringResult aResult) {
+        List<String> tmpParts = new ArrayList<>(4);
+        tmpParts.add(String.format(Message.get("ClusteringViewController.result.status"), aResult.getNumberOfClusters(),
+                aResult.getRowCount()));
+        tmpParts.addAll(ClusteringViewController.createResultHints(aResult));
+        return String.join(" - ", tmpParts);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Creates a "Cluster" button of standard size that runs the given action; it is disabled while a job of this
+     * controller or the fragmentation runs.
+     *
+     * @param anAction action that starts the clustering
+     * @return new button
+     */
+    private Button createClusterButton(Runnable anAction) {
+        Button tmpButton = GuiUtil.getButtonOfStandardSize(Message.get("ClusteringViewController.clusterButton.text"));
+        tmpButton.setTooltip(GuiUtil.createTooltip(Message.get("ClusteringViewController.clusterButton.tooltip")));
+        tmpButton.disableProperty().bind(this.createActionsBlockedBinding());
+        tmpButton.setOnAction(anEvent -> anAction.run());
+        return tmpButton;
+    }
+    //
+    /**
+     * Shows the given run in the clustering tab of the given source: an existing tab is updated in place, otherwise a
+     * new tab is added at the end; the tab is selected.
+     *
+     * @param aSourceKey key of the source
+     * @param aSourceDisplayName name of the source shown in the title
+     * @param aRun clustering run
+     */
+    private void showClusteringRun(String aSourceKey, String aSourceDisplayName, ClusteringRun aRun) {
+        ClusteringTabController tmpController = this.clusteringTabControllerMap.get(aSourceKey);
+        if (tmpController == null || !this.mainTabPane.getTabs().contains(tmpController.getTab())) {
+            tmpController = new ClusteringTabController(this, this.mainStage, this.mainTabPane, this.settingsContainer, this.configuration,
+                    this.statusBarUpdater, aSourceDisplayName);
+            this.clusteringTabControllerMap.put(aSourceKey, tmpController);
+            this.mainTabPane.getTabs().add(tmpController.getTab());
+        }
+        tmpController.showRun(aRun);
+        this.mainTabPane.getSelectionModel().select(tmpController.getTab());
+    }
+    //
+    /**
+     * Returns the overview view controller of the view tools manager.
+     *
+     * @return overview view controller or null if there is none
+     */
+    private OverviewViewController getSharedOverviewViewController() {
+        for (IViewToolController tmpViewTool : this.viewToolsManager.getViewToolControllers()) {
+            if (tmpViewTool instanceof OverviewViewController tmpOverviewViewController) {
+                return tmpOverviewViewController;
+            }
+        }
+        return null;
     }
     //
     /**
@@ -422,8 +859,8 @@ public class ClusteringViewController {
     //
     /**
      * Creates the tab "Descriptors" with the table of the given matrix in a pagination, like the other table tabs, and
-     * the bar below: "CSV" in the first action row; the second action row and the view buttons are left for the
-     * clustering actions. The tooltip of the tab tells the numbers of molecules, shown descriptor columns and fingerprint
+     * the bar below: "CSV" in the first action row, "Cluster" (the molecules of the table with its descriptors) and the
+     * "Cancel" button of the running job in the second action row; the view buttons are left for the histogram. The tooltip of the tab tells the numbers of molecules, shown descriptor columns and fingerprint
      * bits (calculated, part of the CSV export, but not shown).
      *
      * @param aFeatureMatrix calculated features of the molecules
@@ -441,7 +878,7 @@ public class ClusteringViewController {
                         tmpTableView.getNumberOfShownValueColumns())
                 : String.format(Message.get("MainTabPane.descriptorsTab.tooltip"), aMoleculeList.size(),
                         tmpTableView.getNumberOfShownValueColumns(), tmpTableView.getNumberOfHiddenColumns())));
-        Pagination tmpPagination = this.createPagination(aMoleculeList.size());
+        Pagination tmpPagination = ClusteringViewController.createPagination(aMoleculeList.size(), this.settingsContainer);
         tmpPagination.setPageFactory(aPageIndex -> tmpTableView.createDescriptorsTableViewPage(aPageIndex, this.settingsContainer));
         tmpTab.addPaginationToGridPane(tmpPagination);
         //first action row: export
@@ -452,6 +889,11 @@ public class ClusteringViewController {
         tmpCsvButton.disableProperty().bind(this.descriptorsCsvExportRunner.isRunningProperty());
         tmpCsvButton.setOnAction(anEvent -> this.exportDescriptorsCsv(tmpTableView));
         tmpTab.addNodeToFirstActionRow(tmpCsvButton);
+        //second action row: clustering of the molecules and descriptors of this table
+        tmpTab.addNodeToSecondActionRow(this.createClusterButton(() -> this.startClustering(aFeatureMatrix.getMolecules(), null,
+                this.descriptorsTabDescriptors, ClusteringViewController.DESCRIPTORS_SOURCE_KEY,
+                Message.get("ClusteringViewController.source.descriptors"))));
+        tmpTab.addNodeToSecondActionRow(this.createCancelJobButton());
         //table behaviour like in the other tabs
         tmpTableView.setOnSort(anEvent -> tmpTableView.sortGlobally(anEvent, tmpPagination, this.settingsContainer.getRowsPerPageSetting()));
         tmpTableView.addTableViewHeightListener(this.settingsContainer);
@@ -475,23 +917,6 @@ public class ClusteringViewController {
         FeatureMatrixCsvTable tmpTable = new FeatureMatrixCsvTable(aTableView.getFeatureMatrix(), aTableView.getItemsList());
         return this.descriptorsCsvExportRunner.export(ClusteringViewController.DESCRIPTORS_CSV_FILE_NAME, tmpTable.getHeader(),
                 tmpTable.getRows());
-    }
-    //
-    /**
-     * Creates a pagination with the MORTAR pagination skin and the page count for the given number of rows and the
-     * rows per page setting, like the pagination of the other table tabs; the page factory is not set.
-     *
-     * @param aListSize number of rows
-     * @return new pagination
-     */
-    private Pagination createPagination(int aListSize) {
-        int tmpRowsPerPage = this.settingsContainer.getRowsPerPageSetting();
-        int tmpPageCount = Math.max(1, (aListSize + tmpRowsPerPage - 1) / tmpRowsPerPage);
-        Pagination tmpPagination = new Pagination(tmpPageCount, 0);
-        tmpPagination.setSkin(new CustomPaginationSkin(tmpPagination));
-        VBox.setVgrow(tmpPagination, Priority.ALWAYS);
-        HBox.setHgrow(tmpPagination, Priority.ALWAYS);
-        return tmpPagination;
     }
     //</editor-fold>
 }
