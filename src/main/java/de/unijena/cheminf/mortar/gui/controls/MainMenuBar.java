@@ -117,6 +117,10 @@ public class MainMenuBar extends MenuBar {
      */
     private final MenuItem fragmentationSettingsMenuItem;
     /**
+     * MenuItem to open clustering settings.
+     */
+    private final MenuItem clusteringSettingsMenuItem;
+    /**
      * MenuItem to open global settings.
      */
     private final MenuItem globalSettingsMenuItem;
@@ -190,6 +194,7 @@ public class MainMenuBar extends MenuBar {
         this.globalSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.settingsMenu.globalSettingsMenuItem.text"));
         this.fragmentationAlgorithmMenu = new Menu(Message.get("MainView.menuBar.settingsMenu.fragmentationAlgorithmMenuItem.text"));
         this.fragmentationSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.settingsMenu.fragmentationSettingsMenuItem.text"));
+        this.clusteringSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.settingsMenu.clusteringSettingsMenuItem.text"));
         //pipelineMenu
         this.pipelineMenu = new Menu(Message.get("MainView.menuBar.pipelineMenu.text"));
         this.pipelineSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.pipelineMenu.pipelineSettingsMenuItem.text"));
@@ -240,6 +245,8 @@ public class MainMenuBar extends MenuBar {
         this.settingsMenu.getItems().add(this.fragmentationAlgorithmMenu);
         //fragmentationSettingsMenuItem
         this.settingsMenu.getItems().add(this.fragmentationSettingsMenuItem);
+        //clusteringSettingsMenuItem
+        this.settingsMenu.getItems().add(this.clusteringSettingsMenuItem);
         //</editor-fold>
         //<editor-fold desc="pipelineMenu" defaultstate="collapsed">
         this.getMenus().add(this.pipelineMenu);
@@ -444,6 +451,16 @@ public class MainMenuBar extends MenuBar {
      */
     public MenuItem getFragmentationSettingsMenuItem() {
         return this.fragmentationSettingsMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getClusteringSettingsMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the clustering settings window.
+     *
+     * @return the menu item that should open the clustering settings window
+     */
+    public MenuItem getClusteringSettingsMenuItem() {
+        return this.clusteringSettingsMenuItem;
     }
     //</editor-fold>
     //<editor-fold desc="getPipelineSettingsMenuItem" defaultstate="collapsed">

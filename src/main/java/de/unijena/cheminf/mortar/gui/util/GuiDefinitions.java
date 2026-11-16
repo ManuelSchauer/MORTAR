@@ -109,6 +109,11 @@ public final class GuiDefinitions {
      */
     public static final double GUI_MOLECULES_TAB_TABLEVIEW_SELECTION_COLUMN_WIDTH = 40.0;
     /**
+     * Minimum width of the columns of the descriptor table, whose columns all have the same width; with many
+     * descriptors the table scrolls horizontally.
+     */
+    public static final double GUI_DESCRIPTORS_TABLE_VIEW_MINIMUM_COLUMN_WIDTH = 100.0;
+    /**
      * Height of the table view header.
      */
     public static final double GUI_TABLE_VIEW_HEADER_HEIGHT = 24.0;

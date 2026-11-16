@@ -36,6 +36,7 @@ import de.unijena.cheminf.mortar.gui.views.ItemizationDataTableView;
 import de.unijena.cheminf.mortar.gui.views.MainView;
 import de.unijena.cheminf.mortar.gui.views.MoleculesDataTableView;
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.fragmentation.FragmentationService;
@@ -142,6 +143,14 @@ public class MainViewController {
      */
     private final ViewToolsManager viewToolsManager;
     /**
+     * ClusteringService.
+     */
+    private final ClusteringService clusteringService;
+    /**
+     * Controller of the clustering part of the main view (descriptor calculation and descriptors tab).
+     */
+    private final ClusteringViewController clusteringViewController;
+    /**
      * Button to start single algorithm fragmentation.
      */
     private Button fragmentationButton;
@@ -243,6 +252,8 @@ public class MainViewController {
         this.fragmentationService.reloadActiveFragmenterAndPipeline();
         this.viewToolsManager = new ViewToolsManager(this.configuration, this.settingsContainer);
         this.viewToolsManager.reloadViewToolsSettings();
+        this.clusteringService = new ClusteringService();
+        this.clusteringService.reloadSettings();
         //<editor-fold desc="show MainView inside primaryStage" defaultstate="collapsed">
         this.mainTabPane = new TabPane();
         this.mainView.getMainCenterPane().getChildren().add(this.mainTabPane);
@@ -264,6 +275,8 @@ public class MainViewController {
         this.isExportRunningProperty = new SimpleBooleanProperty(false);
         this.mapOfFragmentDataModelLists = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(5));
         this.threadList = new CopyOnWriteArrayList<>();
+        this.clusteringViewController = new ClusteringViewController(this.primaryStage, this.mainTabPane, this.settingsContainer,
+                this.clusteringService, this.configuration, this::updateStatusBar);
         this.addListener();
         this.addFragmentationAlgorithmCheckMenuItems();
         this.primaryStage.show();
@@ -326,6 +339,10 @@ public class MainViewController {
                 EventType.ROOT,
                 anEvent -> this.openFragmentationSettingsView()
         );
+        this.mainView.getMainMenuBar().getClusteringSettingsMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openClusteringSettingsView()
+        );
         this.mainView.getMainMenuBar().getGlobalSettingsMenuItem().addEventHandler(
                 EventType.ROOT,
                 anEvent -> this.openGlobalSettingsView()
@@ -380,8 +397,10 @@ public class MainViewController {
             if (newValue == null) {
                 return;
             }
-            this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(newValue.getId().equals(TabNames.MOLECULES.toString()));
-            this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(newValue.getId().equals(TabNames.ITEMIZATION.toString()));
+            this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(newValue.getId().equals(TabNames.MOLECULES.toString())
+                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()));
+            this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(newValue.getId().equals(TabNames.ITEMIZATION.toString())
+                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()));
         }));
         this.mainView.getMainCenterPane().setOnDragOver(aDragEvent -> {
             if (aDragEvent.getGestureSource() != this.mainView.getMainCenterPane() && aDragEvent.getDragboard().hasFiles()){
@@ -421,9 +440,11 @@ public class MainViewController {
         this.viewToolsManager.persistViewToolsSettings();
         this.fragmentationService.persistFragmenterSettings();
         this.fragmentationService.persistSelectedFragmenterAndPipeline();
+        this.clusteringService.persistSettings();
         if (this.isFragmentationRunning) {
             this.interruptFragmentation();
         }
+        this.clusteringViewController.cancelJob();
         MainViewController.LOGGER.info(BasicDefinitions.MORTAR_SESSION_END);
         Platform.exit();
         System.exit(aStatus);
@@ -443,6 +464,11 @@ public class MainViewController {
                     Message.get("MainViewController.Warning.FragmentationRunning.Title"),
                     Message.get("MainViewController.Warning.FragmentationRunning.Header"),
                     Message.get("MainViewController.Warning.FragmentationRunning.Content"));
+        } else if (this.clusteringViewController.isJobRunning()) {
+            tmpConfirmationResult = GuiUtil.guiConfirmationAlert(
+                    Message.get("MainViewController.Warning.ClusteringJobRunning.Title"),
+                    Message.get("MainViewController.Warning.ClusteringJobRunning.Header"),
+                    Message.get("MainViewController.Warning.ClusteringJobRunning.Content"));
         } else {
             tmpConfirmationResult = GuiUtil.guiConfirmationAlert(
                     Message.get("MainViewController.Warning.DataLoss.Title"),
@@ -798,7 +824,7 @@ public class MainViewController {
      */
     private void openPipelineSettingsView() {
         PipelineSettingsViewController tmpPipelineSettingsViewController =
-                new PipelineSettingsViewController(this.primaryStage, this.fragmentationService, !this.moleculeDataModelList.isEmpty(), this.isFragmentationRunning, this.configuration);
+                new PipelineSettingsViewController(this.primaryStage, this.fragmentationService, !this.moleculeDataModelList.isEmpty(), this.isFragmentationRunning || this.clusteringViewController.isJobRunning(), this.configuration);
         if (tmpPipelineSettingsViewController.isFragmentationStarted()) {
             this.startFragmentation(tmpPipelineSettingsViewController.isFragmentationStarted());
         }
@@ -1040,6 +1066,7 @@ public class MainViewController {
         this.cancelFragmentationButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.moleculesTab.cancelFragmentationButton.tooltip")));
         this.cancelFragmentationButton.setVisible(false);
         tmpMoleculesTab.addNodeToFirstActionRow(this.cancelFragmentationButton);
+        this.clusteringViewController.addMoleculesTabButtons(tmpMoleculesTab, this.moleculeDataModelList, this.fragmentationButton);
         this.fragmentationButton.setOnAction(event -> this.startFragmentation());
         this.cancelFragmentationButton.setOnAction(event -> this.interruptFragmentation());
         Button tmpOpenOverviewViewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showOverviewViewButton.text"));
@@ -1357,6 +1384,7 @@ public class MainViewController {
      * start-up, since it would otherwise still name the previously imported file.
      */
     private void clearGuiAndCollections() {
+        this.clusteringViewController.reset();
         this.moleculeDataModelList.clear();
         this.mapOfFragmentDataModelLists.clear();
         this.moleculesDataTableView = null;
@@ -1427,6 +1455,7 @@ public class MainViewController {
             case FRAGMENTATION_THREAD -> Message.get("Status.running");
             case IMPORT_THREAD -> Message.get("Status.importing");
             case EXPORT_THREAD -> Message.get("Status.exporting");
+            case FEATURE_CALCULATION_THREAD -> Message.get("Status.calculatingDescriptors");
             default -> "Could not find message";
         };
     }
@@ -1448,7 +1477,11 @@ public class MainViewController {
         /**
          * enum value for export thread
          */
-        EXPORT_THREAD("Export_Thread");
+        EXPORT_THREAD("Export_Thread"),
+        /**
+         * enum value for the thread of the feature (descriptor) calculation
+         */
+        FEATURE_CALCULATION_THREAD("Feature_Calculation_Thread");
 
         private final String threadName;
 

@@ -27,6 +27,7 @@ package de.unijena.cheminf.mortar.gui.util;
 
 import de.unijena.cheminf.mortar.configuration.Configuration;
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
+import de.unijena.cheminf.mortar.gui.views.DescriptorsDataTableView;
 import de.unijena.cheminf.mortar.gui.views.FragmentsDataTableView;
 import de.unijena.cheminf.mortar.gui.views.IDataTableView;
 import de.unijena.cheminf.mortar.gui.views.ItemizationDataTableView;
@@ -555,6 +556,14 @@ public class GuiUtil {
         if (aTableView.getClass().equals(ItemizationDataTableView.class)) {
             tmpHeight = (aHeight
                             - 2 * GuiDefinitions.GUI_TABLE_VIEW_HEADER_HEIGHT
+                            - GuiDefinitions.GUI_PAGINATION_CONTROL_PANEL_HEIGHT
+                            - GuiDefinitions.GUI_SCROLL_BAR_HEIGHT)
+                            / aRowsPerPage;
+        }
+        if (aTableView.getClass().equals(DescriptorsDataTableView.class)) {
+            //the room of the horizontal scroll bar is always left free, see DescriptorsDataTableView
+            tmpHeight = (aHeight
+                            - GuiDefinitions.GUI_TABLE_VIEW_HEADER_HEIGHT
                             - GuiDefinitions.GUI_PAGINATION_CONTROL_PANEL_HEIGHT
                             - GuiDefinitions.GUI_SCROLL_BAR_HEIGHT)
                             / aRowsPerPage;

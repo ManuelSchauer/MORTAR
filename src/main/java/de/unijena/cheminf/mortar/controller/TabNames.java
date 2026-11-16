@@ -43,5 +43,9 @@ public enum TabNames {
     /**
      * enum value for items tab.
      */
-    ITEMIZATION;
+    ITEMIZATION,
+    /**
+     * enum value for descriptors tab.
+     */
+    DESCRIPTORS;
 }

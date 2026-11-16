@@ -364,6 +364,24 @@ public class Exporter {
     }
     //
     /**
+     * Opens a file chooser to choose the destination of a CSV export, with the conventions of the other exports (recent
+     * directory, proposed file name that does not exist yet, ".csv" appended if missing).
+     *
+     * @param aParentStage stage of the file chooser dialog
+     * @param aFileName proposed file name without extension, e.g. "Descriptors"
+     * @return the chosen file or null if the user cancelled the dialog
+     * @throws NullPointerException if a parameter is null
+     */
+    public File openFileChooserForCsvFile(Stage aParentStage, String aFileName) throws NullPointerException {
+        Objects.requireNonNull(aFileName, "aFileName must not be null");
+        File tmpFile = this.chooseFile(aParentStage, "CSV", FileExtension.CSV.toString(), aFileName.replaceAll("\\s+", "_").trim());
+        if (tmpFile != null && !tmpFile.getName().toLowerCase(Locale.ROOT).endsWith(FileExtension.CSV.extension.toLowerCase(Locale.ROOT))) {
+            tmpFile = new File(tmpFile.getAbsolutePath() + FileExtension.CSV);
+        }
+        return tmpFile;
+    }
+    //
+    /**
      * Exports the fragmentation results as displayed on the Itemisation tab or
      * on the Fragments tab, depending on aTabName, to a CSV file.
      * Returns a list containing SMILES of the molecules that cause an error when exported.
