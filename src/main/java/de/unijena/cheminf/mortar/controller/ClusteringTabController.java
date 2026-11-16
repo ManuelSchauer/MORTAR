@@ -69,12 +69,12 @@ import java.util.logging.Logger;
  * unclustered molecules and feature columns, and the hints of the result (not converged, maximum number of clusters
  * reached, cancelled). The resolution value of the run is not shown.
  * <p>
- * The bar of the tab: "CSV" in the first action row; "Finer", "Coarser" and the "Cancel" button of the running job in
- * the second action row; "Overview" in the view buttons. Extension points of the later steps: the button "Scan..."
- * belongs in the second action row between "Coarser" and "Cancel" (see {@link #createBar()}), works on
- * {@link #getRun()} and takes a result back via {@link #showRun(ClusteringRun)} (e.g. with
- * {@link ClusteringRun#withResult(ClusteringResult)}); the button "Histogram" belongs in the view buttons after
- * "Overview".
+ * The bar of the tab: "CSV" in the first action row; "Finer", "Coarser", "Scan..." and the "Cancel" button of the
+ * running job in the second action row; "Overview" and "Hist" in the view buttons. "Scan..." opens the parameter scan
+ * window of the tab ({@link ParameterScanViewController}), which works on {@link #getRun()} and takes a result back via
+ * {@link #showRun(ClusteringRun)} with {@link ClusteringRun#withResult(ClusteringResult)}; "Hist" opens the histogram
+ * window of the tab ({@link DescriptorHistogramViewController}). Both windows exist at most once per tab, follow a new
+ * run of the tab (see {@link #showRun(ClusteringRun)}) and are closed when the tab is removed from the tab pane.
  * <p>
  * The steps run as job of the {@link ClusteringViewController}, so only one clustering job runs at a time. A run keeps
  * the algorithm and preprocessing it was created with, so changes of the settings affect the next "Cluster", not the
@@ -163,6 +163,14 @@ public class ClusteringTabController {
      * Button of the step "Coarser".
      */
     private Button coarserButton;
+    /**
+     * Parameter scan window of the tab, null if none was opened.
+     */
+    private ParameterScanViewController parameterScanViewController;
+    /**
+     * Histogram window of the tab, null if none was opened.
+     */
+    private DescriptorHistogramViewController histogramViewController;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -198,6 +206,12 @@ public class ClusteringTabController {
         this.pagination.setPageFactory(aPageIndex -> this.tableView.createClusteringTableViewPage(aPageIndex, this.settingsContainer));
         this.tab.addPaginationToGridPane(this.pagination);
         this.createBar();
+        //the windows of the tab are closed when the tab is removed (import, "Clear")
+        this.tab.tabPaneProperty().addListener((anObservable, anOldTabPane, aNewTabPane) -> {
+            if (aNewTabPane == null) {
+                this.closeWindows();
+            }
+        });
         //table behaviour like in the other tabs
         this.tableView.setOnSort(anEvent -> this.tableView.sortGlobally(anEvent, this.pagination, this.settingsContainer.getRowsPerPageSetting()));
         this.tableView.addTableViewHeightListener(this.settingsContainer);
@@ -220,7 +234,9 @@ public class ClusteringTabController {
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
      * Shows the given run in this tab: title with the number of clusters, tooltip, the clusters in the table on the first
-     * page, and the availability of the steps. The tab keeps its position.
+     * page, and the availability of the steps (also from a resolution between two steps of the scale, e.g. taken over
+     * from the parameter scan). The tab keeps its position. An open histogram window follows the new run; an open
+     * parameter scan window removes its rows if the run has another prepared matrix (the source was clustered again).
      *
      * @param aRun clustering run
      * @throws NullPointerException if the run is null
@@ -239,6 +255,12 @@ public class ClusteringTabController {
         this.pagination.setCurrentPageIndex(0);
         //the page factory is not called again if the first page was shown before
         this.tableView.showPage(0, tmpRowsPerPage);
+        if (this.parameterScanViewController != null) {
+            this.parameterScanViewController.onRunChanged(aRun);
+        }
+        if (this.histogramViewController != null && this.histogramViewController.isShowing()) {
+            this.histogramViewController.followRun(aRun, this.tab.getTitle());
+        }
     }
     //
     /**
@@ -349,6 +371,85 @@ public class ClusteringTabController {
     }
     //
     /**
+     * Opens the parameter scan window of this tab, or brings the open one to the front.
+     *
+     * @return true if the window is shown
+     */
+    public boolean openParameterScan() {
+        if (this.run == null) {
+            return false;
+        }
+        if (this.parameterScanViewController == null || !this.parameterScanViewController.isShowing()) {
+            this.parameterScanViewController = new ParameterScanViewController(this.clusteringViewController, this, this.mainStage,
+                    this.sourceDisplayName);
+            this.parameterScanViewController.show();
+        } else {
+            this.parameterScanViewController.toFront();
+        }
+        return true;
+    }
+    //
+    /**
+     * Opens the histogram window of this tab for the current run, with the cluster of the selected table row (cluster 1
+     * if no row is selected), or brings the open one to the front. A message is shown if the features of the run
+     * contain no molecular descriptor.
+     *
+     * @return true if the window is shown
+     */
+    public boolean openHistogram() {
+        if (this.run == null) {
+            return false;
+        }
+        if (this.histogramViewController != null && this.histogramViewController.isShowing()) {
+            this.histogramViewController.toFront();
+            return true;
+        }
+        ClusterSummary tmpSelectedCluster = this.tableView.getSelectedCluster();
+        DescriptorHistogramViewController tmpController = new DescriptorHistogramViewController(this.mainStage, this.settingsContainer,
+                this.clusteringViewController.getConfiguration(), this.clusteringViewController.getStatusBarUpdater(), this.run,
+                this.tab.getTitle(), tmpSelectedCluster == null ? 1 : tmpSelectedCluster.clusterNumber());
+        if (!tmpController.hasDescriptorColumns()) {
+            DescriptorHistogramViewController.showNoDescriptorColumnsMessage();
+            return false;
+        }
+        this.histogramViewController = tmpController;
+        tmpController.show();
+        return true;
+    }
+    //
+    /**
+     * Closes the parameter scan and histogram windows of this tab, e.g. when the tab is removed.
+     */
+    public void closeWindows() {
+        if (this.parameterScanViewController != null) {
+            this.parameterScanViewController.close();
+            this.parameterScanViewController = null;
+        }
+        if (this.histogramViewController != null) {
+            this.histogramViewController.close();
+            this.histogramViewController = null;
+        }
+    }
+    //
+    /**
+     * Returns the controller of the parameter scan window of this tab.
+     *
+     * @return controller, null if the window was never opened or was closed with the tab
+     */
+    public ParameterScanViewController getParameterScanViewController() {
+        return this.parameterScanViewController;
+    }
+    //
+    /**
+     * Returns the controller of the histogram window of this tab.
+     *
+     * @return controller, null if the window was never opened or was closed with the tab
+     */
+    public DescriptorHistogramViewController getHistogramViewController() {
+        return this.histogramViewController;
+    }
+    //
+    /**
      * Cancels a running CSV export of this tab.
      */
     public void cancelExport() {
@@ -414,7 +515,7 @@ public class ClusteringTabController {
         tmpCsvButton.disableProperty().bind(this.csvExportRunner.isRunningProperty());
         tmpCsvButton.setOnAction(anEvent -> this.exportCsv());
         this.tab.addNodeToFirstActionRow(tmpCsvButton);
-        //second action row: the steps, later "Scan..." between "Coarser" and the cancel button
+        //second action row: the steps, the parameter scan and the cancel button
         ObservableBooleanValue tmpActionsBlocked = this.clusteringViewController.createActionsBlockedBinding();
         this.finerButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.finerButton.text"));
         this.finerButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.finerButton.tooltip")));
@@ -426,12 +527,21 @@ public class ClusteringTabController {
         this.coarserButton.disableProperty().bind(Bindings.or(tmpActionsBlocked, this.isCoarserUnavailable));
         this.coarserButton.setOnAction(anEvent -> this.startStep(StepDirection.COARSER));
         this.tab.addNodeToSecondActionRow(this.coarserButton);
+        Button tmpScanButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.scanButton.text"));
+        tmpScanButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.scanButton.tooltip")));
+        tmpScanButton.disableProperty().bind(Bindings.createBooleanBinding(tmpActionsBlocked::get, tmpActionsBlocked));
+        tmpScanButton.setOnAction(anEvent -> this.openParameterScan());
+        this.tab.addNodeToSecondActionRow(tmpScanButton);
         this.tab.addNodeToSecondActionRow(this.clusteringViewController.createCancelJobButton());
-        //view buttons, later "Histogram" after "Overview"
+        //view buttons
         Button tmpOverviewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showOverviewViewButton.text"));
         tmpOverviewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.overviewButton.tooltip")));
         tmpOverviewButton.setOnAction(anEvent -> this.openRepresentativesOverview());
         this.tab.addNodeToViewButtonRow(tmpOverviewButton);
+        Button tmpHistogramButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showHistogramViewButton.text"));
+        tmpHistogramButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.histogramButton.tooltip")));
+        tmpHistogramButton.setOnAction(anEvent -> this.openHistogram());
+        this.tab.addNodeToViewButtonRow(tmpHistogramButton);
     }
     //
     /**

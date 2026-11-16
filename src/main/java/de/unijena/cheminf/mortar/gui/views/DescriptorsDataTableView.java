@@ -35,7 +35,6 @@ import de.unijena.cheminf.mortar.model.clustering.feature.FeatureKind;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.data.DataModelPropertiesForTableView;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
-import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 
 import javafx.beans.binding.Bindings;
@@ -392,7 +391,7 @@ public class DescriptorsDataTableView extends TableView<MoleculeDataModel> imple
         boolean tmpIsIntegerValued = tmpFeatureColumn.isIntegerValued();
         TableColumn<MoleculeDataModel, Number> tmpColumn = new TableColumn<>();
         Label tmpHeaderLabel = new Label(tmpFeatureColumn.name());
-        tmpHeaderLabel.setTooltip(GuiUtil.createTooltip(DescriptorsDataTableView.getHeaderTooltipText(tmpFeatureColumn)));
+        tmpHeaderLabel.setTooltip(GuiUtil.createTooltip(FeatureTableUtil.getDescriptorDisplayName(tmpFeatureColumn)));
         tmpColumn.setGraphic(tmpHeaderLabel);
         tmpColumn.setEditable(false);
         tmpColumn.setSortable(true);
@@ -434,24 +433,6 @@ public class DescriptorsDataTableView extends TableView<MoleculeDataModel> imple
      */
     private void setImageStructureHeight(double aTableHeight, int aRowsPerPage) {
         GuiUtil.setImageStructureHeight(this, aTableHeight, aRowsPerPage);
-    }
-    //</editor-fold>
-    //
-    //<editor-fold desc="private static methods" defaultstate="collapsed">
-    /**
-     * Returns the tooltip of the header of a value column: the display name of the descriptor the column belongs to,
-     * or the column name if the column does not belong to a known descriptor.
-     *
-     * @param aFeatureColumn column of the matrix
-     * @return tooltip text
-     */
-    private static String getHeaderTooltipText(FeatureColumn aFeatureColumn) {
-        try {
-            return Descriptor.valueOf(aFeatureColumn.groupName()).getName();
-        } catch (IllegalArgumentException anException) {
-            //not a descriptor, e.g. a feature of another source
-            return aFeatureColumn.name();
-        }
     }
     //</editor-fold>
 }

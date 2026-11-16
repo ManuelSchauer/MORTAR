@@ -25,8 +25,10 @@
 
 package de.unijena.cheminf.mortar.gui.util;
 
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -135,6 +137,24 @@ public final class FeatureTableUtil {
             return tmpText.substring(1);
         }
         return tmpText;
+    }
+    //
+    /**
+     * Returns the display name of the descriptor the given column belongs to, e.g. for the tooltip of a column header;
+     * the column name if the column does not belong to a known descriptor.
+     *
+     * @param aFeatureColumn column of a feature matrix
+     * @return display name
+     * @throws NullPointerException if the column is null
+     */
+    public static String getDescriptorDisplayName(FeatureColumn aFeatureColumn) throws NullPointerException {
+        Objects.requireNonNull(aFeatureColumn, "Given column is null.");
+        try {
+            return Descriptor.valueOf(aFeatureColumn.groupName()).getName();
+        } catch (IllegalArgumentException anException) {
+            //not a descriptor, e.g. a feature of another source
+            return aFeatureColumn.name();
+        }
     }
     //
     /**

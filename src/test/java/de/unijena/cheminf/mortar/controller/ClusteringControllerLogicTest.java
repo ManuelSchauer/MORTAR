@@ -28,23 +28,30 @@ package de.unijena.cheminf.mortar.controller;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
+import de.unijena.cheminf.mortar.model.clustering.DescriptorHistogram;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureTransformation;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * Tests of the parts of the clustering controllers that do not need the JavaFX toolkit: the file names of a CSV export
- * with several files, the hints and status text of a result, and the tooltip of a clustering tab.
+ * with several files and the existing files to confirm, the hints and status text of a result, the tooltip of a
+ * clustering tab, the input of the parameter scan, and the bars, tooltips and missing values of the descriptor
+ * histogram.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -111,5 +118,114 @@ public class ClusteringControllerLogicTest {
         Assertions.assertTrue(tmpTooltip.contains("Features: 4 columns used, 0 removed by the feature filter"), tmpTooltip);
         Assertions.assertFalse(tmpTooltip.contains("0.1"), tmpTooltip);
         Assertions.assertFalse(tmpTooltip.contains("fragment fingerprint"), tmpTooltip);
+    }
+    //
+    /**
+     * The existing files of the further tables of an export are found, the first file is ignored (the file chooser
+     * confirms it).
+     *
+     * @throws IOException if the temporary files cannot be created
+     */
+    @Test
+    public void existingFurtherFilesTest() throws IOException {
+        Path tmpDirectory = Files.createTempDirectory("mortar_csv_test");
+        File tmpFirst = tmpDirectory.resolve("Clustering.csv").toFile();
+        List<CsvExportRunner.Table> tmpTables = List.of(new CsvExportRunner.Table("", List.of("a"), List.of()),
+                new CsvExportRunner.Table("_molecules", List.of("b"), List.of()));
+        try {
+            Assertions.assertTrue(CsvExportRunner.getExistingFurtherFiles(tmpFirst, tmpTables).isEmpty());
+            Files.writeString(tmpFirst.toPath(), "x");
+            Assertions.assertTrue(CsvExportRunner.getExistingFurtherFiles(tmpFirst, tmpTables).isEmpty());
+            File tmpSecond = tmpDirectory.resolve("Clustering_molecules.csv").toFile();
+            Files.writeString(tmpSecond.toPath(), "y");
+            Assertions.assertEquals(List.of(tmpSecond.getAbsoluteFile()), CsvExportRunner.getExistingFurtherFiles(tmpFirst, tmpTables));
+            Assertions.assertTrue(CsvExportRunner.getExistingFurtherFiles(tmpFirst, tmpTables.subList(0, 1)).isEmpty());
+        } finally {
+            for (File tmpFile : tmpDirectory.toFile().listFiles()) {
+                Files.delete(tmpFile.toPath());
+            }
+            Files.delete(tmpDirectory);
+        }
+    }
+    //
+    /**
+     * The values of the range and the target of the parameter scan are parsed with a decimal point or comma; invalid
+     * input gives a message for the user.
+     */
+    @Test
+    public void parameterScanInputTest() {
+        Assertions.assertEquals(0.1, ParameterScanViewController.parseValue("0.1"));
+        Assertions.assertEquals(0.55, ParameterScanViewController.parseValue(" 0,55 "));
+        Assertions.assertEquals(1.0e-3, ParameterScanViewController.parseValue("1e-3"));
+        IllegalArgumentException tmpException = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ParameterScanViewController.parseValue("abc"));
+        Assertions.assertEquals("\"abc\" is not a number.", tmpException.getMessage());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScanViewController.parseValue(""));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScanViewController.parseValue("NaN"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScanViewController.parseValue(null));
+        Assertions.assertEquals(12, ParameterScanViewController.parseTarget(" 12"));
+        Assertions.assertEquals("The wanted number of clusters must be at least 1.", Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ParameterScanViewController.parseTarget("0")).getMessage());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScanViewController.parseTarget(""));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScanViewController.parseTarget("2.5"));
+    }
+    //
+    /**
+     * The number of bins is accepted within the bounds of the model only.
+     */
+    @Test
+    public void numberOfBinsInputTest() {
+        Assertions.assertEquals(10, DescriptorHistogramViewController.parseNumberOfBins("10"));
+        Assertions.assertEquals(DescriptorHistogram.MINIMUM_NUMBER_OF_BINS,
+                DescriptorHistogramViewController.parseNumberOfBins(Integer.toString(DescriptorHistogram.MINIMUM_NUMBER_OF_BINS)));
+        Assertions.assertEquals(DescriptorHistogram.MAXIMUM_NUMBER_OF_BINS,
+                DescriptorHistogramViewController.parseNumberOfBins(" " + DescriptorHistogram.MAXIMUM_NUMBER_OF_BINS + " "));
+        Assertions.assertNull(DescriptorHistogramViewController.parseNumberOfBins("1"));
+        Assertions.assertNull(DescriptorHistogramViewController.parseNumberOfBins("101"));
+        Assertions.assertNull(DescriptorHistogramViewController.parseNumberOfBins(""));
+        Assertions.assertNull(DescriptorHistogramViewController.parseNumberOfBins("x"));
+        Assertions.assertNull(DescriptorHistogramViewController.parseNumberOfBins(null));
+    }
+    //
+    /**
+     * The bars of a series are the relative frequencies in percent and sum to 100 for the molecules with a value; the
+     * tooltip names the bin, the absolute number and the percentage; the molecules without a value are stated.
+     */
+    @Test
+    public void histogramBarsTest() {
+        float[][] tmpRows = new float[10][];
+        for (int i = 0; i < tmpRows.length; i++) {
+            tmpRows[i] = new float[] {i < 2 ? Float.NaN : i * 0.1f};
+        }
+        FeatureMatrix tmpMatrix = ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS, tmpRows);
+        DescriptorHistogram tmpHistogram = DescriptorHistogram.create(tmpMatrix, 0, List.of(new DescriptorHistogram.Scope("Cluster 1",
+                new int[] {0, 5, 6, 7}), DescriptorHistogram.Scope.ofAllRows("All molecules", tmpMatrix)), 4);
+        for (DescriptorHistogram.ScopeFrequencies tmpScope : tmpHistogram.getScopeFrequencies()) {
+            double[] tmpHeights = DescriptorHistogramViewController.getBarHeights(tmpScope);
+            Assertions.assertEquals(4, tmpHeights.length);
+            double tmpSum = 0.0;
+            for (int k = 0; k < tmpHeights.length; k++) {
+                Assertions.assertEquals(100.0 * tmpScope.relativeFrequencies()[k], tmpHeights[k], 1.0e-9);
+                tmpSum += tmpHeights[k];
+            }
+            Assertions.assertEquals(100.0, tmpSum, 1.0e-9);
+        }
+        DescriptorHistogram.ScopeFrequencies tmpCluster = tmpHistogram.getScopeFrequencies().getFirst();
+        int tmpBinIndex = 0;
+        while (tmpCluster.absoluteFrequencies()[tmpBinIndex] == 0) {
+            tmpBinIndex++;
+        }
+        String tmpTooltip = DescriptorHistogramViewController.getBarTooltipText(tmpHistogram.getBins().get(tmpBinIndex), tmpCluster, tmpBinIndex);
+        Assertions.assertEquals(tmpHistogram.getBins().get(tmpBinIndex).label() + "\nCluster 1: " + tmpCluster.absoluteFrequencies()[tmpBinIndex]
+                + " of 3 molecules (" + String.format(Locale.ROOT, "%.2f", 100.0 * tmpCluster.absoluteFrequencies()[tmpBinIndex] / 3.0) + " %)",
+                tmpTooltip);
+        Assertions.assertEquals("Without a value (not counted): Cluster 1: 1 of 4 molecules; All molecules: 2 of 10 molecules",
+                DescriptorHistogramViewController.getMissingValuesText(tmpHistogram));
+        DescriptorHistogram tmpComplete = DescriptorHistogram.create(tmpMatrix, 0, List.of(new DescriptorHistogram.Scope("Cluster 2",
+                new int[] {5, 6})), 4);
+        Assertions.assertEquals("", DescriptorHistogramViewController.getMissingValuesText(tmpComplete));
+        FeatureMatrix tmpEmptyMatrix = ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS, new float[] {Float.NaN}, new float[] {Float.NaN});
+        Assertions.assertEquals("No molecule has a value for this descriptor.", DescriptorHistogramViewController.getMissingValuesText(
+                DescriptorHistogram.create(tmpEmptyMatrix, 0, List.of(DescriptorHistogram.Scope.ofAllRows("All molecules", tmpEmptyMatrix)), 4)));
     }
 }

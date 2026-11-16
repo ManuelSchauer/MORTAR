@@ -35,6 +35,7 @@ import de.unijena.cheminf.mortar.model.util.LogUtil;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.concurrent.Task;
+import javafx.scene.control.ButtonType;
 import javafx.stage.Stage;
 
 import java.io.File;
@@ -52,7 +53,7 @@ import java.util.logging.Logger;
  * the CSV separator setting and written by the {@link CsvTableWriter}, and the status bar shows "Exporting" while the
  * export runs and the outcome afterwards. A failure is reported in an alert.
  * <p>
- * Every table or evaluation with a "CSV" button (descriptor table, later the cluster table, the scan and the
+ * Every table or evaluation with a "CSV" button (descriptor table, cluster table, parameter scan and descriptor
  * histogram) uses an instance of this class; only the header and the rows differ. One instance runs one export at a
  * time, see {@link #isRunningProperty()}.
  *
@@ -161,9 +162,11 @@ public class CsvExportRunner {
      * Asks for the destination file of the first of the given tables and writes all tables in one background thread,
      * e.g. the cluster table and the molecule table of a clustering: the first table is written to the chosen file, every
      * further table to a file whose name is the chosen name with the suffix of the table inserted before the extension
-     * (e.g. "Clustering_molecules.csv" for "Clustering.csv" and the suffix "_molecules"); an existing file of a further
-     * table is replaced. The status bar names all written files at the end. Nothing happens if an export of this
-     * instance is still running or the file chooser is cancelled.
+     * (e.g. "Clustering_molecules.csv" for "Clustering.csv" and the suffix "_molecules"). The file chooser asks before
+     * the chosen file is replaced; if a file of a further table exists, one confirmation names it (or them) before
+     * anything is written, see {@link #confirmAndExportTables(File, List)}. The status bar names all written files at the
+     * end. Nothing happens if an export of this instance is still running, the file chooser is cancelled or the
+     * replacement is not confirmed.
      *
      * @param aFileNameProposal proposed file name of the first table without extension
      * @param aTableList tables; the suffix of the first one is ignored
@@ -181,7 +184,34 @@ public class CsvExportRunner {
         if (tmpFile == null) {
             return false;
         }
-        return this.exportTables(tmpFile, aTableList);
+        return this.confirmAndExportTables(tmpFile, aTableList);
+    }
+    //
+    /**
+     * Asks once before existing files of the further tables (see {@link #getExistingFurtherFiles(File, List)}) are
+     * replaced, naming them, and writes the tables if there are none or the replacement is confirmed; the chosen first
+     * file was already confirmed by the file chooser.
+     *
+     * @param aFirstFile chosen destination file of the first table
+     * @param aTableList tables
+     * @return true if the export was started
+     * @throws NullPointerException if a parameter or a table is null
+     * @throws IllegalArgumentException if no table is given
+     */
+    boolean confirmAndExportTables(File aFirstFile, List<Table> aTableList) throws NullPointerException, IllegalArgumentException {
+        List<File> tmpExistingFiles = CsvExportRunner.getExistingFurtherFiles(aFirstFile, aTableList);
+        if (!tmpExistingFiles.isEmpty()) {
+            ButtonType tmpAnswer = GuiUtil.guiConfirmationAlert(Message.get("CsvExportRunner.replaceFurtherFiles.title"),
+                    String.format(Message.get(tmpExistingFiles.size() == 1 ? "CsvExportRunner.replaceFurtherFile.header"
+                            : "CsvExportRunner.replaceFurtherFiles.header"),
+                            String.join(", ", tmpExistingFiles.stream().map(File::getName).toList())),
+                    String.format(Message.get("CsvExportRunner.replaceFurtherFiles.content"), aFirstFile.getName()));
+            if (tmpAnswer != ButtonType.OK) {
+                CsvExportRunner.LOGGER.log(Level.INFO, "CSV export not started, replacing {0} was not confirmed.", tmpExistingFiles);
+                return false;
+            }
+        }
+        return this.exportTables(aFirstFile, aTableList);
     }
     //
     /**
@@ -292,6 +322,29 @@ public class CsvExportRunner {
                 ? tmpName.substring(0, tmpDotIndex) + aSuffix + tmpName.substring(tmpDotIndex)
                 : tmpName + aSuffix;
         return new File(aFile.getAbsoluteFile().getParentFile(), tmpNewName);
+    }
+    //
+    /**
+     * Returns the files of the further tables (all but the first) of an export to the given first file that exist
+     * already, see {@link #getFileWithSuffix(File, String)}.
+     *
+     * @param aFirstFile destination file of the first table
+     * @param aTableList tables
+     * @return existing files in the order of the tables, empty if there is none
+     * @throws NullPointerException if a parameter or a table is null
+     * @throws IllegalArgumentException if no table is given
+     */
+    public static List<File> getExistingFurtherFiles(File aFirstFile, List<Table> aTableList) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aFirstFile, "Given file is null.");
+        CsvExportRunner.checkTables(aTableList);
+        List<File> tmpExistingFiles = new ArrayList<>(aTableList.size());
+        for (int i = 1; i < aTableList.size(); i++) {
+            File tmpFile = CsvExportRunner.getFileWithSuffix(aFirstFile, aTableList.get(i).fileNameSuffix());
+            if (tmpFile.exists()) {
+                tmpExistingFiles.add(tmpFile);
+            }
+        }
+        return tmpExistingFiles;
     }
     //</editor-fold>
     //
