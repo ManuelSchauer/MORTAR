@@ -1014,7 +1014,9 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
             throws NullPointerException, IllegalArgumentException, CloneNotSupportedException {
         //<editor-fold desc="Parameter tests">
         Objects.requireNonNull(aMolecule, "Given molecule is null.");
-        if (!this.canBeFragmented(aMolecule)) {
+        //the check for unresolvable bond orders of shouldBeFiltered() is not repeated here, because it prepares a
+        //clone of the molecule; such molecules fail in the preparation below, also with an IllegalArgumentException
+        if (aMolecule.isEmpty() || this.shouldBePreprocessed(aMolecule)) {
             throw new IllegalArgumentException("Given molecule cannot be fragmented but should be filtered or preprocessed first.");
         }
         //</editor-fold>
@@ -1297,7 +1299,9 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
         try {
             this.prepareMolecule(aMolecule.clone());
             return false;
-        } catch (CDKException | CloneNotSupportedException anException) {
+        } catch (CDKException | CloneNotSupportedException | RuntimeException anException) {
+            //unchecked exceptions are caught as well, so that the filter methods do not throw for any molecule
+            RECAPFragmenter.LOGGER.log(Level.FINE, "Unset bond orders cannot be resolved", anException);
             return true;
         }
     }
