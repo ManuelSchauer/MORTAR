@@ -30,7 +30,7 @@ AMIDE	CCCC(=O)N=CCCCCCC	1	no match	not cleaved	not cleaved	agrees; terminal grou
 AMIDE	c1ccccc1C(=O)N(c1ccccc1)c1ccccc1	1	match	cleaved	cleaved	agrees
 ESTER	CCCCC(=O)O*	2	no match	not cleaved	not cleaved	agrees
 ESTER	*C(=O)OCCCCCCCCCC	2	no match	cleaved	cleaved	pseudo atoms of the input are attachment points
-ESTER	*C(=O)O*	2	no match	not cleaved	not cleaved	agrees
+ESTER	*C(=O)O*	2	no match	cleaved	cleaved	pseudo atoms of the input are attachment points
 ESTER	CC(=O)OC	2	match	not cleaved	not cleaved	rule matches, not cleaved because of the small-group rule
 ESTER	CCCCC(=O)OCCCCCCCCCC	2	match	not cleaved	not cleaved	rule matches, not cleaved because of the small-group rule
 ESTER	C(=O)OCCCCCCCCCC	2	no match	not cleaved	not cleaved	agrees; terminal group kept by the small-group rule
@@ -146,7 +146,7 @@ ETHER	O	5	no match	not cleaved	not cleaved	agrees
 ETHER	CCCCCCCCO	5	no match	not cleaved	not cleaved	agrees
 ETHER	COC	5	match	not cleaved	not cleaved	rule matches, not cleaved because of the small-group rule
 ETHER	*O*	5	no match	not cleaved	not cleaved	agrees
-ETHER	CCCCCCCCO*	5	no match	not cleaved	not cleaved	agrees
+ETHER	CCCCCCCCO*	5	no match	cleaved	cleaved	pseudo atoms of the input are attachment points
 ETHER	CCCOC*	5	match	not cleaved	not cleaved	rule matches, not cleaved because of the small-group rule
 ETHER	C1CCCCOCCCC1	5	no match	not cleaved	not cleaved	agrees
 ETHER	c1cocc1	5	no match	not cleaved	not cleaved	agrees
@@ -184,7 +184,7 @@ OLEFIN	CCCCC=C=CCCCCCC	6	no match	not cleaved	not cleaved	agrees
 OLEFIN	c1cccc1=c1cccc1	6	no match	cleaved	not cleaved	extended functional group, not cleaved with the strict setting
 QUATERNARY_NITROGEN	[NH4+]	7	no match	not cleaved	not cleaved	agrees
 QUATERNARY_NITROGEN	*[N+](*)(*)*	7	no match	not cleaved	not cleaved	agrees
-QUATERNARY_NITROGEN	CCCCCCCCCC[N+](CCCCCCCCC)(CCCCCCCC)*	7	no match	not cleaved	not cleaved	agrees
+QUATERNARY_NITROGEN	CCCCCCCCCC[N+](CCCCCCCCC)(CCCCCCCC)*	7	no match	cleaved	cleaved	pseudo atoms of the input are attachment points
 QUATERNARY_NITROGEN	CCCCCCCCCC[NH+](CCCCCCCCC)CCCCCCCC	7	no match	not cleaved	not cleaved	agrees
 QUATERNARY_NITROGEN	CCCCCCCCCC[NH3+]	7	no match	not cleaved	not cleaved	agrees
 QUATERNARY_NITROGEN	C[N+](C)(C)C	7	match	not cleaved	not cleaved	rule matches, not cleaved because of the small-group rule

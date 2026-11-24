@@ -484,6 +484,17 @@ public class RECAPFragmenterTest {
                 RECAPFragmenterTest.toCanonicalSmiles(new RECAPFragmenter().fragmentMolecule(tmpMolecule), false));
         //pseudo atoms of a preceding fragmentation count as attachment points, so *CCC is a linking fragment
         this.assertFragments("*CCCOCCCCC", "[5*]O[5*]", "[5*]CCC*", "[5*]CCCCC");
+        //in the rules, a pseudo atom is treated like a carbon substituent at every atom: the bonds of an ether or ester
+        //oxygen atom and of a quaternary nitrogen atom next to an attachment point are cleaved like the ones of an
+        //amine or amide nitrogen atom
+        this.assertFragments("*OCCCCC", "*O[5*]", "[5*]CCCCC");
+        this.assertFragments("*OC(=O)CCCCCC", "*O[2*]", "[2*]C(=O)CCCCCC");
+        this.assertFragments("*[N+](C)(CCCCC)CCCCC", "*[N+]([7*])([7*])C", "[7*]CCCCC", "[7*]CCCCC");
+        this.assertFragments("*N(CCCCC)CCCCC", "*N([3*])[3*]", "[3*]CCCCC", "[3*]CCCCC");
+        this.assertFragments("*C(=O)NCCCCC", "*C([1*])=O", "[1*]NCCCCC");
+        //a bond to a pseudo atom itself is never cleaved, and a pseudo atom is no heteroatom
+        this.assertFragments("*OC", "*OC");
+        this.assertFragments("*N1CCCC1=O", "*N1CCCC1=O");
         //the input molecule is not altered
         IAtomContainer tmpInput = RECAPFragmenterTest.parse("CCCCCOCCCCC");
         new RECAPFragmenter().fragmentMolecule(tmpInput);
@@ -606,6 +617,9 @@ public class RECAPFragmenterTest {
                 {"CC(=O)c1ccc(cc1)S(=O)(=O)NC(=O)NC1CCCCC1",
                         "[11*]S(=O)(=O)c1ccc(C(C)=O)cc1.[4*]C([4*])=O.[4*]NC1CCCCC1.[4*]N[11*]"},
                 {"CCCCNC(=O)NS(=O)(=O)c1ccc(C)cc1", "[11*]S(=O)(=O)c1ccc(C)cc1.[4*]C(=O)NCCCC.[4*]N[11*]"},
+                //semicarbazide and N-hydroxy urea (1, 4): the urea bond of the other nitrogen atom is not cleaved either
+                {"CCCCCNC(=O)NNC(=O)c1ccccc1", "[1*]C(=O)c1ccccc1.[1*]NN[4*].[4*]C([4*])=O.[4*]NCCCCC"},
+                {"CCCCCNC(=O)N(O)Cc1ccccc1", "[4*]C([4*])=O.[4*]N(O)Cc1ccccc1.[4*]NCCCCC"},
         };
         for (String[] tmpCase : tmpCases) {
             this.assertFragments(tmpCase[0], tmpCase[1].split("\\."));

@@ -141,12 +141,12 @@ import java.util.logging.Logger;
  * described below):
  * <pre>{@code
  *  1  [C;$(C=O);!$(C(~[#7])~[#7]):1]-!@[#7;+0:2]>>[*:1]-[1*].[*:2]-[1*]
- *  2  [C;$(C=O):1]-!@[O;D2;$(O([#6])[#6]):2]>>[*:1]-[2*].[*:2]-[2*]
+ *  2  [C;$(C=O):1]-!@[O;D2;$(O([#6,#0])[#6,#0]):2]>>[*:1]-[2*].[*:2]-[2*]
  *  3  [C;X4:1]-!@[N;+0;X3;!$(N[#6]=,#[#7,#8,#16]);!$(N[#7,#8,#15,#16]):2]>>[*:1]-[3*].[*:2]-[3*]
  *  4  [#7;+0:1]-!@[C;$(C(=O)(~[#7])~[#7]):2]>>[*:1]-[4*].[*:2]-[4*]
- *  5  [C;X4:1]-!@[O;D2;+0;$(O([#6])[#6]);!$(O[#6]=,#[#7,#8,#16]):2]>>[*:1]-[5*].[*:2]-[5*]
+ *  5  [C;X4:1]-!@[O;D2;+0;$(O([#6,#0])[#6,#0]);!$(O[#6]=,#[#7,#8,#16]):2]>>[*:1]-[5*].[*:2]-[5*]
  *  6  [C;!$(C(=*)=*):1]=!@[C;!$(C(=*)=*):2]>>[*:1]=[6*].[*:2]=[6*]
- *  7  [N+;D4;!$([N+]~[!#6]):1]-!@[#6:2]>>[*:1]-[7*].[*:2]-[7*]
+ *  7  [N+;D4;!$([N+]~[!#6;!#0]):1]-!@[#6:2]>>[*:1]-[7*].[*:2]-[7*]
  *  8  [n:1]-!@[C:2]>>[*:1]-[8*].[*:2]-[8*]
  *  9  [N;R;$(N@C=O):1]-!@[C:2]>>[*:1]-[9*].[*:2]-[9*]
  * 10  [c:1]-!@[c:2]>>[*:1]-[10*].[*:2]-[10*]
@@ -179,12 +179,19 @@ import java.util.logging.Logger;
  *     (or hydrogen atom) at their position, and stereo elements that lost their stereogenicity are removed.</li>
  * </ol>
  * Pseudo atoms of the input, e.g. attachment points of a preceding fragmentation in a pipeline, count as attachment
- * points in the check for small terminal groups.
+ * points in the check for small terminal groups. In the rules, a pseudo atom is a substituent of unknown kind that is
+ * treated like a carbon atom: it is not a heteroatom, and the oxygen atom of an ether or ester and a quaternary
+ * nitrogen atom can carry it instead of a carbon atom. So the bonds next to an attachment point are cleaved like the
+ * ones of the intact molecule would be if a carbon atom had been cleaved off there, e.g. *OCCCCC is cleaved as an
+ * ether and *N(CCCCC)CCCCC as an amine. Since the kind of the removed part is not known, fragments of a preceding
+ * RECAP fragmentation can be cleaved further this way, e.g. the nitrogen atom of a cleaved amide or the oxygen atom of
+ * a cleaved ester at their sp3 carbon atoms, which the single pass on the intact molecule does not do.
  *
  * <p><b>Strict functional groups (setting, default off).</b> The rules of the publication also cleave bonds that are
  * part of larger functional groups. With the strict setting, the following bonds are not cleaved in addition: amides
  * and esters of carbamates, carbonates, haloformates and 1,2-dicarbonyl compounds, anhydrides, imides, acyl ureas,
- * sulphonyl ureas and ureas at imide nitrogen atoms, hydrazides, hydroxamic acids, N-acyl sulphonamides, sulphamides
+ * sulphonyl ureas, semicarbazides, N-hydroxy ureas and ureas at imide nitrogen atoms (both urea bonds), hydrazides,
+ * hydroxamic acids, N-acyl sulphonamides, sulphamides
  * and sulphamates, acyl ammonium ions, bonds of lactam nitrogen atoms in cyclic ureas, carbamates, imides, amidines and
  * hydrazides, bonds of aromatic and lactam nitrogen atoms to carbonyl, imidoyl and thiocarbonyl carbon atoms, olefins
  * with a nitrogen, oxygen or sulfur substituent (e.g. enol ethers, enamines), and carbon-carbon double bonds that are
@@ -2087,8 +2094,9 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
         String tmpSulphonamideNitrogen = tmpAmideNitrogen;
         //carbonyl carbon atom of esters (also carbonates and carbamates)
         String tmpEsterCarbon = "[C;$(C=O)]";
-        //ester oxygen atom, bonded to two carbon atoms (no carboxylic acids)
-        String tmpEsterOxygen = "[O;D2;$(O([#6])[#6])]";
+        //ester oxygen atom, bonded to two carbon atoms (no carboxylic acids); a pseudo atom of the input, i.e. an
+        //attachment point of a preceding fragmentation, counts as a carbon atom
+        String tmpEsterOxygen = "[O;D2;$(O([#6,#0])[#6,#0])]";
         //sp3 carbon atom of amines and ethers
         String tmpSp3Carbon = "[C;X4]";
         //amine nitrogen atom: neutral, three-connected, not acylated or bonded to an imine, thiocarbonyl or nitrile carbon
@@ -2096,12 +2104,13 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
         String tmpAmineNitrogen = "[N;+0;X3;!$(N[#6]=,#[#7,#8,#16]);!$(N[#7,#8,#15,#16])]";
         //carbonyl carbon atom of ureas
         String tmpUreaCarbon = "[C;$(C(=O)(~[#7])~[#7])]";
-        //ether oxygen atom, bonded to two carbon atoms, not part of an ester, carbamate or cyanate
-        String tmpEtherOxygen = "[O;D2;+0;$(O([#6])[#6]);!$(O[#6]=,#[#7,#8,#16])]";
+        //ether oxygen atom, bonded to two carbon atoms (or pseudo atoms of the input), not part of an ester, carbamate
+        //or cyanate
+        String tmpEtherOxygen = "[O;D2;+0;$(O([#6,#0])[#6,#0]);!$(O[#6]=,#[#7,#8,#16])]";
         //olefinic carbon atom, not part of a cumulene
         String tmpOlefinCarbon = "[C;!$(C(=*)=*)]";
-        //quaternary ammonium nitrogen atom with four carbon substituents
-        String tmpQuaternaryNitrogen = "[N+;D4;!$([N+]~[!#6])]";
+        //quaternary ammonium nitrogen atom with four carbon substituents (or pseudo atoms of the input)
+        String tmpQuaternaryNitrogen = "[N+;D4;!$([N+]~[!#6;!#0])]";
         //carbon atom bonded to a quaternary ammonium nitrogen atom
         String tmpQuaternaryNitrogenCarbon = "[#6]";
         //aliphatic (non-aromatic) carbon atom
@@ -2119,21 +2128,22 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
             tmpAmideNitrogen = "[#7;+0;!$([#7]-[!#6;!#1;!#0]);!$([#7]=,#*);!$([#7](C=[#7,#8,#16])C=[#7,#8,#16])]";
             tmpUreaNitrogen = tmpAmideNitrogen;
             //no acyl ureas, biurets or ureas at imide nitrogen atoms (nitrogen atom with a second acyl, imidoyl or
-            //thioacyl group) and no sulphonyl ureas (nitrogen atom with a sulfonyl group), so that neither of their
-            //urea bonds is cleaved
-            tmpUreaCarbon = "[C;$(C(=O)(~[#7])~[#7]);!$(C(=O)~[#7]C=[#7,#8,#16]);!$(C(=O)~[#7][#16](=O)=O)]";
+            //thioacyl group) and no sulphonyl ureas, semicarbazides or N-hydroxy ureas (nitrogen atom with a
+            //non-aromatic single bond to a heteroatom, as excluded for the nitrogen atom itself), so that neither of
+            //their urea bonds is cleaved
+            tmpUreaCarbon = "[C;$(C(=O)(~[#7])~[#7]);!$(C(=O)~[#7]C=[#7,#8,#16]);!$(C(=O)~[#7]-[!#6;!#1;!#0])]";
             //no N-acyl sulphonamides, sulphonyl hydrazides or disulphonimides
             tmpSulphonamideNitrogen = "[#7;+0;!$([#7]C=[#7,#8,#16]);!$([#7](S)[!#6;!#1;!#0]);!$([#7]=,#*)]";
             //no carbonates, carbamates, haloformates, or 1,2-dicarbonyl compounds
             tmpEsterCarbon = "[C;$(C=O);!$(C(=O)([#8])[!#6;!#1;!#0]);!$(C(=O)C=[#7,#8,#16])]";
             //no anhydrides
-            tmpEsterOxygen = "[O;D2;$(O([#6])[#6]);!$(O(C=[#7,#8,#16])C=[#7,#8,#16])]";
+            tmpEsterOxygen = "[O;D2;$(O([#6,#0])[#6,#0]);!$(O(C=[#7,#8,#16])C=[#7,#8,#16])]";
             //no enols, enol ethers, enamines or other olefins with a nitrogen, oxygen or sulfur substituent, and no
             //double bonds conjugated with another carbon-carbon double or triple bond (polyenes)
             tmpOlefinCarbon = "[C;!$(C(=*)=*);!$(C-[#7,#8,#16]);!$(C-[#6]=,#[#6])]";
             //no acyl ammonium ions, i.e. no bond of a quaternary nitrogen atom that carries an acyl, imidoyl or cyano
             //group is cleaved
-            tmpQuaternaryNitrogen = "[N+;D4;!$([N+]~[!#6]);!$([N+][#6]=,#[!#6])]";
+            tmpQuaternaryNitrogen = "[N+;D4;!$([N+]~[!#6;!#0]);!$([N+][#6]=,#[!#6])]";
             //no carbonyl, imidoyl or thiocarbonyl carbon atoms, e.g. of carbamates or amidines at the nitrogen atom
             tmpAliphaticCarbon = "[C;!$(C=[#7,#8,#16])]";
             //only lactams in the strict sense: the carbonyl carbon atom is bonded to a ring carbon atom (no cyclic ureas
