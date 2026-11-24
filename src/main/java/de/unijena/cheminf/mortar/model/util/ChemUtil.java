@@ -31,12 +31,16 @@ import de.unijena.cheminf.mortar.model.io.Importer;
 import org.openscience.cdk.CDKConstants;
 import org.openscience.cdk.aromaticity.Kekulization;
 import org.openscience.cdk.exception.CDKException;
+import org.openscience.cdk.graph.GraphUtil;
+import org.openscience.cdk.graph.invariant.Canon;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
+import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.interfaces.IElement;
 import org.openscience.cdk.interfaces.IMolecularFormula;
 import org.openscience.cdk.interfaces.ISingleElectron;
 import org.openscience.cdk.layout.StructureDiagramGenerator;
+import org.openscience.cdk.ringsearch.RingSearch;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
 import org.openscience.cdk.smiles.SmiFlavor;
 import org.openscience.cdk.smiles.SmilesGenerator;
@@ -50,7 +54,9 @@ import javax.vecmath.Point2d;
 import javax.vecmath.Point3d;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -99,7 +105,9 @@ public final class ChemUtil {
      * Creates a unique SMILES string out of the given atom container or returns null, if the creation was not possible.
      * If the SMILES could not be created in the first place, it is retried with a kekulized clone of the given atom
      * container. Aromaticity information is encoded in the returned SMILES string, if there is any given. Unique SMILES
-     * codes do NOT encode stereochemistry by default! This can be turned on with the second parameter.
+     * codes do NOT encode stereochemistry by default! This can be turned on with the second parameter. Atoms that
+     * differ only in the orders of their bonds do not make the returned SMILES code depend on the order of the atoms
+     * and bonds in the given atom container, see {@link #createUniqueSmiles(IAtomContainer, boolean, boolean)}.
      *
      * @param anAtomContainer atom container the unique SMILES should be created of
      * @param isStereoChemEncoded whether stereochemistry should be encoded
@@ -114,6 +122,13 @@ public final class ChemUtil {
      * If the SMILES could not be created in the first place, it is retried with a kekulized clone of the given atom
      * container. Unique SMILES codes do NOT encode stereochemistry or aromaticity by default! This can be turned on
      * with the parameters.
+     * <br>The returned SMILES code does not depend on the order of the atoms and bonds in the given atom container,
+     * also if atoms differ only in the orders or aromaticity flags of their bonds, e.g. the two pseudo atoms of the
+     * fragment "*C(=*)C(F)(F)F", which would otherwise be written as "*C(=*)C(F)(F)F" or "*=C(*)C(F)(F)F" depending
+     * on the atom order (see {@link #createSmilesIndependentOfAtomOrder(IAtomContainer, int)}). The placement of double
+     * bonds in rings without aromaticity flags (Kekulé structures) is not normalised by this if aromaticity is
+     * encoded. The given atom container is not altered by this; if needed, the SMILES code is created for a clone of
+     * it with sorted atoms.
      *
      * @param anAtomContainer atom container the unique SMILES should be created of
      * @param isStereoChemEncoded whether stereochemistry should be encoded
@@ -131,17 +146,17 @@ public final class ChemUtil {
         String tmpSmiles = null;
         try {
             try {
-                tmpSmiles = SmilesGenerator.create(anAtomContainer, tmpFlavor, new int[anAtomContainer.getAtomCount()]);
+                tmpSmiles = ChemUtil.createSmilesIndependentOfAtomOrder(anAtomContainer, tmpFlavor);
             } catch (CDKException anException) {
                 String tmpFixedSmiles = ChemUtil.fixAromaticNitrogenAndCreateSMILES(anAtomContainer);
                 if (tmpFixedSmiles != null) {
                     IAtomContainer tmpFixedMol = ChemUtil.parseSmilesToAtomContainer(tmpFixedSmiles, true, false);
-                    tmpSmiles = SmilesGenerator.create(tmpFixedMol, tmpFlavor, new int[tmpFixedMol.getAtomCount()]);
+                    tmpSmiles = ChemUtil.createSmilesIndependentOfAtomOrder(tmpFixedMol, tmpFlavor);
                     ChemUtil.LOGGER.log(Level.INFO, String.format("Added hydrogen atom to aromatic nitrogen atom to produce valid Kekule structure of molecule %s", (String) anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
                 } else {
                     IAtomContainer tmpAtomContainer = anAtomContainer.clone();
                     Kekulization.kekulize(tmpAtomContainer);
-                    tmpSmiles = SmilesGenerator.create(tmpAtomContainer, tmpFlavor, new int[anAtomContainer.getAtomCount()]);
+                    tmpSmiles = ChemUtil.createSmilesIndependentOfAtomOrder(tmpAtomContainer, tmpFlavor);
                     ChemUtil.LOGGER.log(Level.INFO, String.format("Kekulized molecule %s", anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
                 }
             }
@@ -537,6 +552,349 @@ public final class ChemUtil {
         }
         //no tautomer was valid, return null
         return null;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold defaultstate="collapsed" desc="Private static methods">
+    /**
+     * Creates a canonical SMILES code of the given atom container with the given SMILES flavor, see
+     * {@link SmilesGenerator#create(IAtomContainer, int, int[])}, that does not depend on the order of the atoms and
+     * bonds in the atom container.
+     * <br>Background: The SmilesGenerator determines the canonical atom order with the CDK class {@link Canon} and the
+     * atom invariants of {@link SmilesGenerator#createComparator(IAtomContainer, int)} (number of connections, degree,
+     * element, formal charge, and hydrogen count) or, if stereochemistry is encoded, with the InChI numbering. Bond
+     * orders and aromaticity flags are not among the invariants of Canon, and ties between atoms that are equivalent
+     * with respect to them are broken by the order of the atoms in the atom container. This does not matter if the
+     * tied atoms are really equivalent, but it does if they differ in the bond orders or aromaticity flags that are
+     * written to the SMILES code. Examples are the two pseudo atoms of the fragment "*C(=*)C(F)(F)F" (written as
+     * "*C(=*)C(F)(F)F" or as "*=C(*)C(F)(F)F"), the two end atoms of the allyl radical, and two equivalent rings of
+     * which only one has aromaticity flags.
+     * <br>Therefore, if the atom container has atoms of this kind (see
+     * {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}), the SMILES code is created for a clone of it
+     * whose atoms are sorted by canonical labels that regard the written bond types and aromaticity flags (see
+     * {@link #cloneInCanonicalAtomOrder(IAtomContainer, int)}), so that the ties are broken in the same way for every
+     * order of the input. Otherwise, the SMILES code is created for the given atom container as it is, since the order
+     * of its atoms does not change the SMILES code in this respect. Ties that only concern the placement of double
+     * bonds in rings without aromatic symbols (Kekulé structures) are not regarded here, see
+     * {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}. The given atom container is also used if the
+     * check or the clone fails, e.g. because an atom has no implicit hydrogen count.
+     *
+     * @param aMolecule the atom container to create the SMILES code of, it is not altered
+     * @param aFlavor SMILES flavor, a combination of {@link SmiFlavor} constants
+     * @return the SMILES code
+     * @throws CDKException if the SMILES code cannot be created
+     */
+    private static String createSmilesIndependentOfAtomOrder(IAtomContainer aMolecule, int aFlavor) throws CDKException {
+        IAtomContainer tmpMoleculeToWrite = aMolecule;
+        try {
+            if (ChemUtil.hasEquivalentAtomsWithDifferentBonds(aMolecule, aFlavor)) {
+                tmpMoleculeToWrite = ChemUtil.cloneInCanonicalAtomOrder(aMolecule, aFlavor);
+            }
+        } catch (CloneNotSupportedException | RuntimeException anException) {
+            ChemUtil.LOGGER.log(Level.FINE, String.format("Atoms could not be sorted canonically for molecule %s: %s",
+                    aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY), anException));
+            tmpMoleculeToWrite = aMolecule;
+        }
+        return SmilesGenerator.create(tmpMoleculeToWrite, aFlavor, new int[tmpMoleculeToWrite.getAtomCount()]);
+    }
+
+    /**
+     * Checks whether the canonical atom order of the SmilesGenerator could break a tie between atoms that differ in the
+     * bonds or aromaticity flags written to a SMILES code with the given flavor, i.e. whether two atoms of the same
+     * class of equivalent atoms differ in the numbers of their bonds of each written type (see
+     * {@link #getWrittenBondType(IBond, boolean)}) or, if aromatic symbols are used, in their aromaticity flags, or
+     * whether two bonds with different written types connect atoms of the same two classes. If false is returned, the
+     * regarded bond types and the aromaticity flags are determined by the classes of the atoms, and every way of
+     * breaking the ties leads to the same SMILES code in this respect.
+     * <br>In the comparison of the bonds between two classes, single and double bonds in rings that are not written
+     * with an aromatic symbol are not regarded, i.e. ties that only concern the placement of the double bonds in rings,
+     * as in Kekulé structures (e.g. the two ortho carbon atoms of toluene with double bonds but without aromaticity
+     * flags, which both have one single and one double bond in the ring). Without aromatic symbols, the SmilesGenerator
+     * places the double bonds of conjugated rings itself after the canonical permutation. With aromatic symbols, the
+     * placement depends on the Kekulé structure of the given atom container anyway, so that it is a matter of a
+     * normalisation of the double bond placement and not of the atom order. Atoms that differ in the numbers of their
+     * bond types, e.g. the radical and the double-bonded carbon atoms of a ring, are always regarded.
+     * <br>The check is made first for the classes of atoms with the same invariants of
+     * {@link SmilesGenerator#createComparator(IAtomContainer, int)} (see
+     * {@link #createAtomInvariant(IAtom, int, int, boolean)}), which are the initial classes of the canonical atom
+     * order of the SmilesGenerator and need no refinement, and for all bonds. Only if it finds such atoms or bonds,
+     * it is repeated without the ring bonds described above (ring search) and then for the intersection of these
+     * classes with the constitutional symmetry classes of the CDK class {@link Canon} (with its basic invariants, which
+     * do not regard bond orders and aromaticity flags either). Neither of the classes is finer than the classes within
+     * which the SmilesGenerator breaks ties, so the result is true for every atom container whose SMILES code could
+     * depend on the order of its atoms for this reason.
+     *
+     * @param aMolecule the atom container to check
+     * @param aFlavor SMILES flavor that the SMILES code will be created with
+     * @return true if such atoms or bonds are present
+     * @throws NullPointerException if an atom that is not a pseudo atom has no implicit hydrogen count or atomic number
+     *                              and the symmetry classes are needed
+     * @throws IllegalArgumentException if a bond does not connect exactly two atoms
+     */
+    private static boolean hasEquivalentAtomsWithDifferentBonds(IAtomContainer aMolecule, int aFlavor)
+            throws NullPointerException, IllegalArgumentException {
+        boolean tmpAreAromaticSymbolsUsed = (aFlavor & SmiFlavor.UseAromaticSymbols) == SmiFlavor.UseAromaticSymbols;
+        int tmpAtomCount = aMolecule.getAtomCount();
+        int[] tmpDegrees = new int[tmpAtomCount];
+        int[] tmpHydrogenNeighbourCounts = new int[tmpAtomCount];
+        ChemUtil.countNeighbours(aMolecule, tmpDegrees, tmpHydrogenNeighbourCounts);
+        long[] tmpInvariants = new long[tmpAtomCount];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            tmpInvariants[i] = ChemUtil.createAtomInvariant(aMolecule.getAtom(i), tmpDegrees[i], tmpHydrogenNeighbourCounts[i], false);
+        }
+        int[] tmpBondTypes = new int[aMolecule.getBondCount()];
+        //numbers of bonds of each written type (4 bits each) and aromaticity flag (lowest bit) of every atom
+        long[] tmpAtomSignatures = new long[tmpAtomCount];
+        for (int i = 0; i < tmpBondTypes.length; i++) {
+            IBond tmpBond = aMolecule.getBond(i);
+            tmpBondTypes[i] = ChemUtil.getWrittenBondType(tmpBond, tmpAreAromaticSymbolsUsed);
+            int tmpShift = 4 * tmpBondTypes[i] - 3;
+            int[] tmpAtomIndices = {aMolecule.indexOf(tmpBond.getBegin()), aMolecule.indexOf(tmpBond.getEnd())};
+            for (int tmpAtomIndex : tmpAtomIndices) {
+                //the count is capped at 15
+                if (((tmpAtomSignatures[tmpAtomIndex] >>> tmpShift) & 0xFL) < 0xFL) {
+                    tmpAtomSignatures[tmpAtomIndex] += 1L << tmpShift;
+                }
+            }
+        }
+        for (int i = 0; i < tmpAtomCount; i++) {
+            if (tmpAreAromaticSymbolsUsed && aMolecule.getAtom(i).isAromatic()) {
+                tmpAtomSignatures[i] |= 1L;
+            }
+        }
+        if (!ChemUtil.hasClassesWithDifferentBonds(aMolecule, tmpInvariants, tmpAtomSignatures, tmpBondTypes)) {
+            return false;
+        }
+        //single and double bonds in rings without aromatic symbol are not regarded in the comparison of bonds (type 0)
+        int[][] tmpAdjacencyList = GraphUtil.toAdjList(aMolecule);
+        RingSearch tmpRingSearch = new RingSearch(aMolecule, tmpAdjacencyList);
+        for (int i = 0; i < tmpBondTypes.length; i++) {
+            IBond tmpBond = aMolecule.getBond(i);
+            if ((tmpBondTypes[i] == 1 || tmpBondTypes[i] == 2)
+                    && tmpRingSearch.cyclic(aMolecule.indexOf(tmpBond.getBegin()), aMolecule.indexOf(tmpBond.getEnd()))) {
+                tmpBondTypes[i] = 0;
+            }
+        }
+        if (!ChemUtil.hasClassesWithDifferentBonds(aMolecule, tmpInvariants, tmpAtomSignatures, tmpBondTypes)) {
+            return false;
+        }
+        //symmetry classes are numbers from 1 to the number of atoms
+        long[] tmpSymmetryClasses = Canon.symmetry(aMolecule, tmpAdjacencyList);
+        Map<Long, Integer> tmpInvariantNumberMap = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(tmpAtomCount));
+        long[] tmpIntersectionClasses = new long[tmpAtomCount];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            tmpInvariantNumberMap.putIfAbsent(tmpInvariants[i], tmpInvariantNumberMap.size());
+            tmpIntersectionClasses[i] = (long) tmpInvariantNumberMap.get(tmpInvariants[i]) * (tmpAtomCount + 1) + tmpSymmetryClasses[i];
+        }
+        return ChemUtil.hasClassesWithDifferentBonds(aMolecule, tmpIntersectionClasses, tmpAtomSignatures, tmpBondTypes);
+    }
+
+    /**
+     * Checks whether two atoms of the same class have different signatures or whether two regarded bonds with
+     * different written types connect atoms of the same two classes. See
+     * {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}.
+     *
+     * @param aMolecule the atom container to check
+     * @param aClassArray class of each atom, by atom index; atoms with the same value belong to the same class
+     * @param anAtomSignatureArray signature of each atom (numbers of its bonds of each written type and aromaticity
+     *                             flag), by atom index
+     * @param aBondTypeArray written type of each bond (see {@link #getWrittenBondType(IBond, boolean)}), by bond
+     *                       index, or 0 for bonds that are not regarded
+     * @return true if such atoms or bonds are present
+     */
+    private static boolean hasClassesWithDifferentBonds(IAtomContainer aMolecule, long[] aClassArray, long[] anAtomSignatureArray,
+                                                        int[] aBondTypeArray) {
+        int tmpAtomCount = aMolecule.getAtomCount();
+        //consecutive numbers of the classes, in the order of their first atom
+        Map<Long, Integer> tmpClassNumberMap = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(tmpAtomCount));
+        int[] tmpClassNumbers = new int[tmpAtomCount];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            Integer tmpClassNumber = tmpClassNumberMap.putIfAbsent(aClassArray[i], tmpClassNumberMap.size());
+            tmpClassNumbers[i] = tmpClassNumber == null ? tmpClassNumberMap.size() - 1 : tmpClassNumber;
+        }
+        Long[] tmpSignatureOfClassArray = new Long[tmpClassNumberMap.size()];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            Long tmpSignatureOfClass = tmpSignatureOfClassArray[tmpClassNumbers[i]];
+            if (tmpSignatureOfClass == null) {
+                tmpSignatureOfClassArray[tmpClassNumbers[i]] = anAtomSignatureArray[i];
+            } else if (tmpSignatureOfClass != anAtomSignatureArray[i]) {
+                return true;
+            }
+        }
+        Map<Long, Integer> tmpBondTypeOfClassPairMap = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(aMolecule.getBondCount()));
+        for (int i = 0; i < aBondTypeArray.length; i++) {
+            int tmpBondType = aBondTypeArray[i];
+            if (tmpBondType == 0) {
+                continue;
+            }
+            IBond tmpBond = aMolecule.getBond(i);
+            int tmpBeginClassNumber = tmpClassNumbers[aMolecule.indexOf(tmpBond.getBegin())];
+            int tmpEndClassNumber = tmpClassNumbers[aMolecule.indexOf(tmpBond.getEnd())];
+            long tmpClassPair = (long) Math.min(tmpBeginClassNumber, tmpEndClassNumber) * tmpAtomCount
+                    + Math.max(tmpBeginClassNumber, tmpEndClassNumber);
+            Integer tmpBondTypeOfClassPair = tmpBondTypeOfClassPairMap.putIfAbsent(tmpClassPair, tmpBondType);
+            if (tmpBondTypeOfClassPair != null && tmpBondTypeOfClassPair != tmpBondType) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns a clone of the given atom container whose atoms are sorted by the canonical labels of
+     * {@link #createBondAwareCanonicalLabels(IAtomContainer, int)}. Apart from the order of the atoms, the clone is
+     * the one of {@link IAtomContainer#clone()}, including the bonds in their order and the stereo elements. The order
+     * of the bonds does not need to be changed, since the SmilesGenerator sorts the bonds by the canonical atom order.
+     *
+     * @param aMolecule the atom container to clone, it is not altered
+     * @param aFlavor SMILES flavor that the SMILES code will be created with
+     * @return clone with sorted atoms
+     * @throws CloneNotSupportedException if the atom container cannot be cloned
+     * @throws NullPointerException if an atom has no atomic number
+     * @throws IllegalArgumentException if a bond does not connect exactly two atoms
+     */
+    private static IAtomContainer cloneInCanonicalAtomOrder(IAtomContainer aMolecule, int aFlavor)
+            throws CloneNotSupportedException, NullPointerException, IllegalArgumentException {
+        long[] tmpLabels = ChemUtil.createBondAwareCanonicalLabels(aMolecule, aFlavor);
+        IAtomContainer tmpClone = aMolecule.clone();
+        IAtom[] tmpSortedAtoms = new IAtom[tmpClone.getAtomCount()];
+        for (int i = 0; i < tmpLabels.length; i++) {
+            tmpSortedAtoms[(int) tmpLabels[i] - 1] = tmpClone.getAtom(i);
+        }
+        tmpClone.setAtoms(tmpSortedAtoms);
+        return tmpClone;
+    }
+
+    /**
+     * Returns canonical labels of the atoms of the given atom container (CDK class {@link Canon}) that regard the
+     * bond types and aromaticity flags written to a SMILES code with the given flavor. The initial invariants are those
+     * of {@link #createAtomInvariant(IAtom, int, int, boolean)}, with the aromaticity flag if aromatic symbols are
+     * used. The bonds are given to Canon as multiple edges: in the adjacency list of an atom, each
+     * neighbour appears as many times as the number of the written type of the bond between them (see
+     * {@link #getWrittenBondType(IBond, boolean)}), so that the products of primes that Canon uses to refine the
+     * classes distinguish, e.g., a double bond from a single bond to atoms of the same class. In rare cases, different
+     * combinations of bond types to atoms of the same class can give the same product, which leaves such atoms tied.
+     * Pseudo atom labels, mass numbers, and stereo elements are not regarded, since the unique SMILES code does not
+     * contain them (stereo elements are regarded by the InChI numbering of the SmilesGenerator).
+     *
+     * @param aMolecule the atom container
+     * @param aFlavor SMILES flavor that the SMILES code will be created with
+     * @return canonical labels from 1 to the number of atoms, by atom index
+     * @throws NullPointerException if an atom has no atomic number
+     * @throws IllegalArgumentException if a bond does not connect exactly two atoms
+     */
+    private static long[] createBondAwareCanonicalLabels(IAtomContainer aMolecule, int aFlavor)
+            throws NullPointerException, IllegalArgumentException {
+        boolean tmpAreAromaticSymbolsUsed = (aFlavor & SmiFlavor.UseAromaticSymbols) == SmiFlavor.UseAromaticSymbols;
+        int tmpAtomCount = aMolecule.getAtomCount();
+        int[] tmpDegrees = new int[tmpAtomCount];
+        int[] tmpHydrogenNeighbourCounts = new int[tmpAtomCount];
+        ChemUtil.countNeighbours(aMolecule, tmpDegrees, tmpHydrogenNeighbourCounts);
+        int[] tmpBondTypeSums = new int[tmpAtomCount];
+        for (IBond tmpBond : aMolecule.bonds()) {
+            int tmpBondType = ChemUtil.getWrittenBondType(tmpBond, tmpAreAromaticSymbolsUsed);
+            tmpBondTypeSums[aMolecule.indexOf(tmpBond.getBegin())] += tmpBondType;
+            tmpBondTypeSums[aMolecule.indexOf(tmpBond.getEnd())] += tmpBondType;
+        }
+        int[][] tmpMultiEdgeAdjacencyList = new int[tmpAtomCount][];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            tmpMultiEdgeAdjacencyList[i] = new int[tmpBondTypeSums[i]];
+        }
+        int[] tmpFillLevels = new int[tmpAtomCount];
+        for (IBond tmpBond : aMolecule.bonds()) {
+            int tmpBeginIndex = aMolecule.indexOf(tmpBond.getBegin());
+            int tmpEndIndex = aMolecule.indexOf(tmpBond.getEnd());
+            int tmpBondType = ChemUtil.getWrittenBondType(tmpBond, tmpAreAromaticSymbolsUsed);
+            for (int i = 0; i < tmpBondType; i++) {
+                tmpMultiEdgeAdjacencyList[tmpBeginIndex][tmpFillLevels[tmpBeginIndex]++] = tmpEndIndex;
+                tmpMultiEdgeAdjacencyList[tmpEndIndex][tmpFillLevels[tmpEndIndex]++] = tmpBeginIndex;
+            }
+        }
+        long[] tmpInvariants = new long[tmpAtomCount];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            tmpInvariants[i] = ChemUtil.createAtomInvariant(aMolecule.getAtom(i), tmpDegrees[i], tmpHydrogenNeighbourCounts[i],
+                    tmpAreAromaticSymbolsUsed);
+        }
+        return Canon.label(aMolecule, tmpMultiEdgeAdjacencyList, tmpInvariants);
+    }
+
+    /**
+     * Counts the neighbours and the hydrogen neighbours (explicit hydrogen atoms) of all atoms of the given atom
+     * container.
+     *
+     * @param aMolecule the atom container
+     * @param aDegreeArray array to add the number of neighbours of each atom to, by atom index
+     * @param aHydrogenNeighbourCountArray array to add the number of hydrogen neighbours of each atom to, by atom index
+     * @throws IllegalArgumentException if a bond does not connect exactly two atoms
+     */
+    private static void countNeighbours(IAtomContainer aMolecule, int[] aDegreeArray, int[] aHydrogenNeighbourCountArray)
+            throws IllegalArgumentException {
+        for (IBond tmpBond : aMolecule.bonds()) {
+            if (tmpBond.getAtomCount() != 2) {
+                throw new IllegalArgumentException("Bond does not connect exactly two atoms.");
+            }
+            int tmpBeginIndex = aMolecule.indexOf(tmpBond.getBegin());
+            int tmpEndIndex = aMolecule.indexOf(tmpBond.getEnd());
+            aDegreeArray[tmpBeginIndex]++;
+            aDegreeArray[tmpEndIndex]++;
+            if (Objects.requireNonNullElse(tmpBond.getEnd().getAtomicNumber(), 0) == IElement.H) {
+                aHydrogenNeighbourCountArray[tmpBeginIndex]++;
+            }
+            if (Objects.requireNonNullElse(tmpBond.getBegin().getAtomicNumber(), 0) == IElement.H) {
+                aHydrogenNeighbourCountArray[tmpEndIndex]++;
+            }
+        }
+    }
+
+    /**
+     * Returns an invariant of the given atom that comprises the information of the atom invariants of
+     * {@link SmilesGenerator#createComparator(IAtomContainer, int)}, i.e. the element, formal charge, implicit hydrogen
+     * count, number of hydrogen neighbours, and degree, and optionally the aromaticity flag. Atoms with the same
+     * invariant are equal in this respect (values beyond the bit ranges are capped). An unset atomic number, formal
+     * charge, or implicit hydrogen count is taken as zero, as by the comparator.
+     *
+     * @param anAtom the atom
+     * @param aDegree number of neighbours of the atom
+     * @param aHydrogenNeighbourCount number of hydrogen neighbours (explicit hydrogen atoms) of the atom
+     * @param isAromaticityRegarded whether the aromaticity flag is part of the invariant
+     * @return the invariant
+     */
+    private static long createAtomInvariant(IAtom anAtom, int aDegree, int aHydrogenNeighbourCount, boolean isAromaticityRegarded) {
+        int tmpCharge = Objects.requireNonNullElse(anAtom.getFormalCharge(), 0);
+        long tmpInvariant = Math.clamp(Objects.requireNonNullElse(anAtom.getAtomicNumber(), 0), 0, 255);
+        tmpInvariant = (tmpInvariant << 8) | (Math.clamp(tmpCharge, -128, 127) + 128);
+        tmpInvariant = (tmpInvariant << 8) | Math.clamp(Objects.requireNonNullElse(anAtom.getImplicitHydrogenCount(), 0), 0, 255);
+        tmpInvariant = (tmpInvariant << 8) | Math.min(aHydrogenNeighbourCount, 255);
+        tmpInvariant = (tmpInvariant << 16) | Math.min(aDegree, 65_535);
+        tmpInvariant = (tmpInvariant << 1) | (isAromaticityRegarded && anAtom.isAromatic() ? 1 : 0);
+        return tmpInvariant;
+    }
+
+    /**
+     * Returns a number for the way the given bond is written to a SMILES code: 1, 2, 3, and 4 for single, double,
+     * triple, and quadruple bonds, 5 for bonds with aromaticity flag if aromatic symbols are used (their bond order is
+     * not written then), and 6 for bonds with another or no bond order. The numbers are positive, since they serve as
+     * edge multiplicities in {@link #createBondAwareCanonicalLabels(IAtomContainer, int)}.
+     *
+     * @param aBond the bond
+     * @param areAromaticSymbolsUsed whether the SMILES code will be written with aromatic symbols
+     * @return number of the written bond type
+     */
+    private static int getWrittenBondType(IBond aBond, boolean areAromaticSymbolsUsed) {
+        if (areAromaticSymbolsUsed && aBond.isAromatic()) {
+            return 5;
+        }
+        IBond.Order tmpOrder = aBond.getOrder();
+        if (tmpOrder == null) {
+            return 6;
+        }
+        return switch (tmpOrder) {
+            case SINGLE -> 1;
+            case DOUBLE -> 2;
+            case TRIPLE -> 3;
+            case QUADRUPLE -> 4;
+            default -> 6;
+        };
     }
     //</editor-fold>
 }
