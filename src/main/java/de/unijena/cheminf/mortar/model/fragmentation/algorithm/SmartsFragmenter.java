@@ -40,6 +40,7 @@ import javafx.beans.property.SimpleBooleanProperty;
 import org.openscience.cdk.aromaticity.Kekulization;
 import org.openscience.cdk.exception.CDKException;
 import org.openscience.cdk.graph.GraphUtil;
+import org.openscience.cdk.graph.Matching;
 import org.openscience.cdk.graph.invariant.Canon;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
@@ -58,6 +59,7 @@ import org.openscience.cdk.stereo.Stereocenters;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -90,19 +92,24 @@ import java.util.logging.Logger;
  * match is only accepted if none of its atoms is part of an accepted match of the same or an earlier pattern. The
  * matches of one pattern are processed in the lexicographic order of the sorted canonical ranks of their atoms, so
  * that the result does not depend on the input atom order. If the filter is turned off, all unique matches (unique
- * sets of matched atoms) are returned, and they may overlap.
+ * sets of matched atoms) are returned, and they may overlap. A pattern may have at most
+ * {@link #MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN} mappings onto one molecule, otherwise the fragmentation of this
+ * molecule fails with an exception; this protects against unspecific patterns whose number of mappings grows
+ * combinatorially with the size of the molecule.
  * <br>
  * <br><b>Fragment construction</b>: Every fragment is built by copying the respective atoms and the bonds between
  * them into a new atom container, without removing bonds from a molecule, so the input molecule is not altered. Free
  * valences resulting from bonds to atoms outside the fragment are saturated with implicit hydrogen atoms; a cut bond
- * of an aromatic system counts as a single bond. A Kekulé structure is assigned to the aromatic part of this saturated
- * fragment, and aromaticity is detected again (Daylight model), so that completely contained aromatic rings stay
- * aromatic, e.g. the pyrrole ring of indole, while the rest of a partially contained aromatic system gets a Kekulé
- * structure. If the aromatic part of a fragment has no Kekulé structure on its own, e.g. three atoms of a benzene
- * ring, the bond orders of the (Kekulé form of the) input molecule are used instead; since the Kekulé structure of the
- * input may depend on its atom order, such rare fragments of fused aromatic systems may then depend on it as well. If
- * no saturation is set, the added hydrogen atoms are removed again afterwards, so that both saturation options agree
- * in bond orders and aromaticity.
+ * of an aromatic system counts as a single bond, whatever its order in the Kekulé structure of the input is. Bond
+ * orders are assigned to the aromatic part of this saturated fragment, and aromaticity is detected again (Daylight
+ * model), so that completely contained aromatic rings stay aromatic, e.g. the pyrrole ring of indole, while the rest
+ * of a partially contained aromatic system gets a Kekulé structure. If the aromatic part of a fragment has no Kekulé
+ * structure on its own, e.g. three atoms of a benzene ring, as many double bonds as possible are assigned and every
+ * atom left without one gets one more hydrogen atom instead (propene in the example); which atoms these are is
+ * decided by fixed rules, preferably carbon atoms at a cut aromatic bond. The bond orders of a fragment therefore
+ * depend neither on the Kekulé structure nor on the atom order of the input, and matches that are equivalent by
+ * symmetry yield the same fragment. If no saturation is set, the added hydrogen atoms are removed again afterwards,
+ * so that both saturation options agree in bond orders and aromaticity.
  * <br>
  * <br><b>Stereochemistry</b>: Stereo elements of the input molecule whose atoms and bonds are all part of a fragment
  * are transferred to it. With hydrogen saturation, the configuration at the border of a fragment is kept as well,
@@ -213,6 +220,14 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
      * the property with key {@link IMoleculeFragmenter#FRAGMENT_CATEGORY_PROPERTY_KEY}.
      */
     public static final String FRAGMENT_CATEGORY_REMAINDER_VALUE = "SmartsFragmenter.Remainder";
+
+    /**
+     * Maximum number of mappings of one pattern onto one molecule, counted before mappings onto the same atoms are
+     * merged to one match. Unspecific patterns, e.g. long chains of wildcard atoms, can have a number of mappings that
+     * grows combinatorially with the size of the molecule; if this limit is exceeded, the fragmentation of the molecule
+     * fails with an exception instead of running out of time or memory.
+     */
+    public static final int MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN = 100_000;
     //</editor-fold>
     //
     //<editor-fold desc="Private static final constants">
@@ -520,7 +535,7 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
             //atoms that are part of a returned match
             boolean[] tmpIsAtomMatched = new boolean[tmpPreparedMolecule.getAtomCount()];
             for (CompiledPattern tmpPattern : tmpPatterns) {
-                int[][] tmpMatches = tmpPattern.pattern().matchAll(tmpPreparedMolecule).uniqueAtoms().toArray();
+                int[][] tmpMatches = SmartsFragmenter.getUniqueMatches(tmpPattern, tmpPreparedMolecule);
                 for (int[] tmpMatch : SmartsFragmenter.sortByCanonicalRanks(tmpMatches, tmpCanonicalRanks)) {
                     if (tmpIsOverlapFiltered && SmartsFragmenter.isAnyAtomFlagged(tmpMatch, tmpIsAtomMatched)) {
                         continue;
@@ -651,6 +666,33 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
     //
     //<editor-fold desc="Private static methods">
     /**
+     * Returns the unique matches of the given pattern in the given molecule, i.e. one mapping for every set of matched
+     * atoms. The mappings are counted while they are enumerated, before mappings onto the same atoms are merged.
+     *
+     * @param aPattern the compiled pattern
+     * @param aMolecule the prepared molecule
+     * @return atom indices of every unique match
+     * @throws IllegalArgumentException if the pattern has more than {@link #MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN}
+     * mappings onto the molecule
+     */
+    private static int[][] getUniqueMatches(CompiledPattern aPattern, IAtomContainer aMolecule) throws IllegalArgumentException {
+        int[] tmpMappingCount = new int[1];
+        //the mappings are enumerated lazily, so the enumeration stops as soon as the limit is exceeded
+        return aPattern.pattern().matchAll(aMolecule)
+                .filter(aMapping -> {
+                    if (++tmpMappingCount[0] > SmartsFragmenter.MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN) {
+                        throw new IllegalArgumentException(String.format(
+                                "The SMARTS pattern \"%s\" has more than %d mappings onto the molecule; it is too unspecific"
+                                        + " for this molecule.",
+                                aPattern.category(), SmartsFragmenter.MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN));
+                    }
+                    return true;
+                })
+                .uniqueAtoms()
+                .toArray();
+    }
+
+    /**
      * Creates a fragment that consists of the given atoms and all bonds between them, see the class documentation.
      *
      * @param aMolecule the prepared molecule, see {@link #prepareMolecule(IAtomContainer)}
@@ -662,13 +704,11 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
     private static IAtomContainer createFragment(IAtomContainer aMolecule, int[] anAtomIndices, boolean isSaturated)
             throws CloneNotSupportedException {
         int[] tmpAddedHydrogenCounts = new int[anAtomIndices.length];
-        IAtomContainer tmpFragment = SmartsFragmenter.copyAtomsAndBonds(aMolecule, anAtomIndices, true, tmpAddedHydrogenCounts);
-        try {
-            Kekulization.kekulize(tmpFragment);
-        } catch (CDKException anException) {
-            //the aromatic part of the fragment has no Kekulé structure on its own, the bond orders of the molecule are used
-            tmpFragment = SmartsFragmenter.copyAtomsAndBonds(aMolecule, anAtomIndices, false, tmpAddedHydrogenCounts);
-        }
+        boolean[] tmpHasCutAromaticBond = new boolean[anAtomIndices.length];
+        IAtomContainer tmpFragment = SmartsFragmenter.copyAtomsAndBonds(aMolecule, anAtomIndices, tmpAddedHydrogenCounts,
+                tmpHasCutAromaticBond);
+        SmartsFragmenter.assignAromaticBondOrders(aMolecule, anAtomIndices, tmpFragment, tmpAddedHydrogenCounts,
+                tmpHasCutAromaticBond);
         //ring perception and Daylight aromaticity detection, as for the molecule prior to SMARTS matching
         SmartsPattern.prepare(tmpFragment);
         if (!isSaturated) {
@@ -747,12 +787,21 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
         } catch (CDKException anException) {
             SmartsFragmenter.LOGGER.log(Level.FINE, "Unique SMILES order not available, canonical labels are used instead.", anException);
         }
-        long[] tmpLabels = Canon.label(aMolecule, GraphUtil.toAdjList(aMolecule));
-        Integer[] tmpIndices = new Integer[tmpLabels.length];
-        for (int i = 0; i < tmpLabels.length; i++) {
+        return SmartsFragmenter.getRanksOfLabels(Canon.label(aMolecule, GraphUtil.toAdjList(aMolecule)));
+    }
+
+    /**
+     * Turns canonical labels into ranks from zero to the number of atoms minus one, in the order of the labels.
+     *
+     * @param aLabels canonical label of every atom, indexed by atom index
+     * @return rank of every atom, indexed by atom index
+     */
+    private static int[] getRanksOfLabels(long[] aLabels) {
+        Integer[] tmpIndices = new Integer[aLabels.length];
+        for (int i = 0; i < aLabels.length; i++) {
             tmpIndices[i] = i;
         }
-        Arrays.sort(tmpIndices, Comparator.comparingLong((Integer i) -> tmpLabels[i]).thenComparingInt(i -> i));
+        Arrays.sort(tmpIndices, Comparator.comparingLong((Integer i) -> aLabels[i]).thenComparingInt(i -> i));
         int[] tmpRanks = new int[tmpIndices.length];
         for (int tmpRank = 0; tmpRank < tmpIndices.length; tmpRank++) {
             tmpRanks[tmpIndices[tmpRank]] = tmpRank;
@@ -850,22 +899,24 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
     /**
      * Copies the given atoms and all bonds between them into a new atom container and saturates the free valences
      * resulting from bonds to other atoms with implicit hydrogen atoms. The number of hydrogen atoms added to every
-     * atom is stored in the given array, so that they can be removed again. If the aromaticity is kept, the aromatic
-     * flags of the atoms and bonds are copied, the orders of the aromatic bonds are left unset so that a Kekulé
-     * structure can be assigned to them afterwards, and every cut aromatic bond counts as a single bond. Otherwise, the
-     * bond orders of the given molecule are used and no aromatic flags are set.
+     * atom is stored in the given array, so that they can be removed again. The aromatic flags of the atoms and bonds
+     * are copied, the orders of the aromatic bonds are left unset so that they can be assigned afterwards (see
+     * {@link #assignAromaticBondOrders(IAtomContainer, int[], IAtomContainer, int[], boolean[])}), and every cut aromatic
+     * bond counts as a single bond, whatever its order in the Kekulé structure of the given molecule is.
      *
      * @param aMolecule the prepared molecule
      * @param anAtomIndices indices of the atoms to copy; the i-th atom of the new container is a copy of the atom with
      *                      the i-th index
-     * @param isAromaticityKept whether the aromatic flags are copied and cut aromatic bonds count as single bonds
      * @param anAddedHydrogenCountArray array of the same length as the atom indices that is filled with the number of
      *                                  implicit hydrogen atoms added to each atom
+     * @param aHasCutAromaticBondArray array of the same length as the atom indices that is filled with whether an
+     *                                 aromatic bond of the respective atom was cut
      * @return new atom container of the given atoms and the bonds between them
      * @throws CloneNotSupportedException if an atom cannot be cloned
      */
-    private static IAtomContainer copyAtomsAndBonds(IAtomContainer aMolecule, int[] anAtomIndices, boolean isAromaticityKept,
-                                                    int[] anAddedHydrogenCountArray) throws CloneNotSupportedException {
+    private static IAtomContainer copyAtomsAndBonds(IAtomContainer aMolecule, int[] anAtomIndices,
+                                                    int[] anAddedHydrogenCountArray, boolean[] aHasCutAromaticBondArray)
+            throws CloneNotSupportedException {
         IChemObjectBuilder tmpBuilder = aMolecule.getBuilder();
         IAtomContainer tmpFragment = tmpBuilder.newAtomContainer();
         int[] tmpFragmentIndexOfAtom = new int[aMolecule.getAtomCount()];
@@ -874,31 +925,200 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
             IAtom tmpOriginalAtom = aMolecule.getAtom(anAtomIndices[i]);
             IAtom tmpFragmentAtom = tmpOriginalAtom.clone();
             tmpFragmentAtom.setImplicitHydrogenCount(tmpOriginalAtom.getImplicitHydrogenCount());
-            tmpFragmentAtom.setIsAromatic(isAromaticityKept && tmpOriginalAtom.isAromatic());
+            tmpFragmentAtom.setIsAromatic(tmpOriginalAtom.isAromatic());
             tmpFragmentAtom.setIsInRing(false);
             tmpFragment.addAtom(tmpFragmentAtom);
             tmpFragmentIndexOfAtom[anAtomIndices[i]] = i;
             anAddedHydrogenCountArray[i] = 0;
+            aHasCutAromaticBondArray[i] = false;
         }
         for (IBond tmpBond : aMolecule.bonds()) {
             int tmpBegin = tmpFragmentIndexOfAtom[aMolecule.indexOf(tmpBond.getBegin())];
             int tmpEnd = tmpFragmentIndexOfAtom[aMolecule.indexOf(tmpBond.getEnd())];
-            boolean tmpIsAromaticBondKept = isAromaticityKept && tmpBond.isAromatic();
+            boolean tmpIsAromaticBond = tmpBond.isAromatic();
             if (tmpBegin >= 0 && tmpEnd >= 0) {
                 IBond tmpFragmentBond = tmpBuilder.newInstance(IBond.class, tmpFragment.getAtom(tmpBegin),
-                        tmpFragment.getAtom(tmpEnd), tmpIsAromaticBondKept ? IBond.Order.UNSET : tmpBond.getOrder());
-                tmpFragmentBond.setIsAromatic(tmpIsAromaticBondKept);
+                        tmpFragment.getAtom(tmpEnd), tmpIsAromaticBond ? IBond.Order.UNSET : tmpBond.getOrder());
+                tmpFragmentBond.setIsAromatic(tmpIsAromaticBond);
                 tmpFragment.addBond(tmpFragmentBond);
             } else if (tmpBegin >= 0 || tmpEnd >= 0) {
                 //bond to an atom outside the fragment is cut, saturate the free valence with hydrogen atoms
                 int tmpFragmentAtomIndex = tmpBegin >= 0 ? tmpBegin : tmpEnd;
-                int tmpHydrogenCount = tmpIsAromaticBondKept ? 1 : tmpBond.getOrder().numeric();
+                int tmpHydrogenCount = tmpIsAromaticBond ? 1 : tmpBond.getOrder().numeric();
                 IAtom tmpAtom = tmpFragment.getAtom(tmpFragmentAtomIndex);
                 tmpAtom.setImplicitHydrogenCount(tmpAtom.getImplicitHydrogenCount() + tmpHydrogenCount);
                 anAddedHydrogenCountArray[tmpFragmentAtomIndex] += tmpHydrogenCount;
+                aHasCutAromaticBondArray[tmpFragmentAtomIndex] = aHasCutAromaticBondArray[tmpFragmentAtomIndex] || tmpIsAromaticBond;
             }
         }
         return tmpFragment;
+    }
+
+    /**
+     * Assigns orders to the aromatic bonds of the given fragment, which were left unset by
+     * {@link #copyAtomsAndBonds(IAtomContainer, int[], int[], boolean[])}, in a way that depends neither on the Kekulé
+     * structure of the molecule nor on its atom order. The atoms that carry a double bond of an aromatic system in the
+     * molecule are the same in all of its Kekulé structures; in the fragment, as many of them as possible get a double
+     * bond to one another along the aromatic bonds of the fragment (maximum matching). If this is possible for all of
+     * them, the aromatic part of the fragment gets a Kekulé structure. Otherwise, e.g. for three atoms of a benzene
+     * ring, every atom that is left without a double bond gets one more hydrogen atom instead, which is counted in the
+     * given array like the hydrogen atoms that saturate cut bonds. Since several assignments with the same number of
+     * double bonds can exist, which are different compounds (tautomers), the atoms left without a double bond are
+     * chosen by fixed rules: preferably atoms at a cut aromatic bond, because their double bond partner can be
+     * outside the fragment, among these preferably carbon atoms, so that double bonds stay at heteroatoms, and then by
+     * the canonical numbering of the fragment. All other aromatic bonds become single bonds.
+     *
+     * @param aMolecule the prepared molecule, with a Kekulé structure and aromatic flags
+     * @param anAtomIndices indices of the atoms of the fragment; the i-th atom of the fragment is a copy of the atom
+     *                      with the i-th index
+     * @param aFragment the fragment whose aromatic bonds have unset orders
+     * @param anAddedHydrogenCountArray number of implicit hydrogen atoms added to each atom of the fragment, updated
+     *                                  for the atoms left without a double bond
+     * @param aHasCutAromaticBondArray whether an aromatic bond of the respective atom of the fragment was cut
+     */
+    private static void assignAromaticBondOrders(IAtomContainer aMolecule, int[] anAtomIndices, IAtomContainer aFragment,
+                                                 int[] anAddedHydrogenCountArray, boolean[] aHasCutAromaticBondArray) {
+        int tmpAtomCount = anAtomIndices.length;
+        boolean[] tmpNeedsDoubleBond = new boolean[tmpAtomCount];
+        boolean tmpIsAnyDoubleBondNeeded = false;
+        for (int i = 0; i < tmpAtomCount; i++) {
+            for (IBond tmpBond : aMolecule.getConnectedBondsList(aMolecule.getAtom(anAtomIndices[i]))) {
+                if (tmpBond.isAromatic() && tmpBond.getOrder() == IBond.Order.DOUBLE) {
+                    tmpNeedsDoubleBond[i] = true;
+                    tmpIsAnyDoubleBondNeeded = true;
+                    break;
+                }
+            }
+        }
+        if (tmpIsAnyDoubleBondNeeded) {
+            //canonical numbering of the fragment that distinguishes the roles of the atoms in the assignment
+            int[][] tmpAdjacencyList = GraphUtil.toAdjList(aFragment);
+            long[] tmpInvariants = Canon.basicInvariants(aFragment, tmpAdjacencyList);
+            for (int i = 0; i < tmpAtomCount; i++) {
+                IAtom tmpAtom = aFragment.getAtom(i);
+                int tmpBondOrderSum = 0;
+                for (IBond tmpBond : aFragment.getConnectedBondsList(tmpAtom)) {
+                    //aromatic bonds have no order yet
+                    tmpBondOrderSum += tmpBond.isAromatic() ? 0 : tmpBond.getOrder().numeric();
+                }
+                //the number of added hydrogen atoms distinguishes atoms that differ only if no saturation is set
+                tmpInvariants[i] = (tmpInvariants[i] << 11)
+                        | ((anAddedHydrogenCountArray[i] & 0xf) << 7)
+                        | ((tmpBondOrderSum & 0xf) << 3)
+                        | (tmpAtom.isAromatic() ? 4 : 0)
+                        | (tmpNeedsDoubleBond[i] ? 2 : 0)
+                        | (aHasCutAromaticBondArray[i] ? 1 : 0);
+            }
+            int[] tmpRanks = SmartsFragmenter.getRanksOfLabels(Canon.label(aFragment, tmpAdjacencyList, tmpInvariants));
+            int[] tmpAtomOfRank = new int[tmpAtomCount];
+            for (int i = 0; i < tmpAtomCount; i++) {
+                tmpAtomOfRank[tmpRanks[i]] = i;
+            }
+            //graph of the aromatic bonds between the atoms that need a double bond, in canonical numbering; the
+            // additional last vertex has no edges, see getMaximumMatching()
+            List<List<Integer>> tmpNeighbourLists = new ArrayList<>(tmpAtomCount + 1);
+            for (int i = 0; i <= tmpAtomCount; i++) {
+                tmpNeighbourLists.add(new ArrayList<>(3));
+            }
+            for (IBond tmpBond : aFragment.bonds()) {
+                int tmpBegin = aFragment.indexOf(tmpBond.getBegin());
+                int tmpEnd = aFragment.indexOf(tmpBond.getEnd());
+                if (tmpBond.isAromatic() && tmpNeedsDoubleBond[tmpBegin] && tmpNeedsDoubleBond[tmpEnd]) {
+                    tmpNeighbourLists.get(tmpRanks[tmpBegin]).add(tmpRanks[tmpEnd]);
+                    tmpNeighbourLists.get(tmpRanks[tmpEnd]).add(tmpRanks[tmpBegin]);
+                }
+            }
+            int[][] tmpGraph = new int[tmpAtomCount + 1][];
+            for (int i = 0; i <= tmpAtomCount; i++) {
+                tmpGraph[i] = tmpNeighbourLists.get(i).stream().mapToInt(Integer::intValue).sorted().toArray();
+            }
+            BitSet tmpVertices = new BitSet(tmpAtomCount + 1);
+            for (int i = 0; i < tmpAtomCount; i++) {
+                if (tmpNeedsDoubleBond[i]) {
+                    tmpVertices.set(tmpRanks[i]);
+                }
+            }
+            Matching tmpMatching = SmartsFragmenter.getMaximumMatching(tmpGraph, tmpVertices);
+            int tmpMatchedCount = SmartsFragmenter.countMatchedVertices(tmpMatching, tmpVertices);
+            if (tmpMatchedCount < tmpVertices.cardinality()) {
+                //not all atoms can get a double bond; choose the atoms that are left without one by priority: removing
+                // an atom is accepted if as many double bonds as before can still be assigned
+                Integer[] tmpCandidates = tmpVertices.stream().boxed().toArray(Integer[]::new);
+                Arrays.sort(tmpCandidates, Comparator
+                        .comparing((Integer aRank) -> !aHasCutAromaticBondArray[tmpAtomOfRank[aRank]])
+                        .thenComparing(aRank -> !Objects.equals(aFragment.getAtom(tmpAtomOfRank[aRank]).getAtomicNumber(), IElement.C))
+                        .thenComparingInt(aRank -> aRank));
+                for (int tmpCandidate : tmpCandidates) {
+                    if (tmpMatchedCount == tmpVertices.cardinality()) {
+                        break;
+                    }
+                    tmpVertices.clear(tmpCandidate);
+                    Matching tmpMatchingWithoutCandidate = SmartsFragmenter.getMaximumMatching(tmpGraph, tmpVertices);
+                    if (SmartsFragmenter.countMatchedVertices(tmpMatchingWithoutCandidate, tmpVertices) == tmpMatchedCount) {
+                        tmpMatching = tmpMatchingWithoutCandidate;
+                    } else {
+                        tmpVertices.set(tmpCandidate);
+                    }
+                }
+            }
+            for (int i = 0; i < tmpAtomCount; i++) {
+                if (!tmpNeedsDoubleBond[i]) {
+                    continue;
+                }
+                int tmpRank = tmpRanks[i];
+                if (tmpVertices.get(tmpRank) && tmpMatching.matched(tmpRank)) {
+                    int tmpPartner = tmpAtomOfRank[tmpMatching.other(tmpRank)];
+                    aFragment.getBond(aFragment.getAtom(i), aFragment.getAtom(tmpPartner)).setOrder(IBond.Order.DOUBLE);
+                } else {
+                    IAtom tmpAtom = aFragment.getAtom(i);
+                    tmpAtom.setImplicitHydrogenCount(tmpAtom.getImplicitHydrogenCount() + 1);
+                    anAddedHydrogenCountArray[i]++;
+                }
+            }
+        }
+        for (IBond tmpBond : aFragment.bonds()) {
+            if (tmpBond.getOrder() == IBond.Order.UNSET) {
+                tmpBond.setOrder(IBond.Order.SINGLE);
+            }
+        }
+    }
+
+    /**
+     * Computes a maximum matching of the given vertices in the given graph, i.e. a largest possible set of edges
+     * between these vertices that do not share a vertex.
+     *
+     * @param aGraph adjacency list of the graph; its last vertex must have no edges and must not be one of the given
+     *               vertices, it is used to make the number of vertices even because {@link Matching#perfect(int[][], BitSet)}
+     *               does not search for a matching of an odd number of vertices
+     * @param aVertexSet the vertices to match, it is not altered
+     * @return maximum matching of the given vertices
+     */
+    private static Matching getMaximumMatching(int[][] aGraph, BitSet aVertexSet) {
+        Matching tmpMatching = Matching.withCapacity(aGraph.length);
+        BitSet tmpVertices = (BitSet) aVertexSet.clone();
+        if (tmpVertices.cardinality() % 2 == 1) {
+            tmpVertices.set(aGraph.length - 1);
+        }
+        //if no perfect matching exists, the matching is maximised nevertheless
+        tmpMatching.perfect(aGraph, tmpVertices);
+        return tmpMatching;
+    }
+
+    /**
+     * Counts the vertices of the given set that are matched in the given matching.
+     *
+     * @param aMatching the matching
+     * @param aVertexSet the vertices to count
+     * @return number of matched vertices
+     */
+    private static int countMatchedVertices(Matching aMatching, BitSet aVertexSet) {
+        int tmpCount = 0;
+        for (int tmpVertex = aVertexSet.nextSetBit(0); tmpVertex >= 0; tmpVertex = aVertexSet.nextSetBit(tmpVertex + 1)) {
+            if (aMatching.matched(tmpVertex)) {
+                tmpCount++;
+            }
+        }
+        return tmpCount;
     }
 
     /**
@@ -966,6 +1186,10 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
             if (!Objects.isNull(tmpMappedElement)) {
                 tmpCandidates.add(tmpMappedElement);
             }
+        }
+        if (tmpCandidates.isEmpty()) {
+            //nothing to transfer, the stereocentre perception of the fragment is not needed
+            return;
         }
         for (IStereoElement tmpStereoElement : SmartsFragmenter.getStereogenicElements(aFragment, tmpCandidates)) {
             aFragment.addStereoElement(tmpStereoElement);
@@ -1081,9 +1305,9 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
      * double bond atoms is no stereocentre, e.g. because it carries two hydrogen atoms or two constitutionally
      * equivalent terminal ligands, or because it has an open valence. If an atom has constitutionally equivalent
      * ligands with further atoms (potential or para stereocentre), it is only stereogenic if these ligands differ in
-     * their configuration; the element is then kept only if another stereo element of the fragment lies in these
-     * ligands (e.g. the pseudo-asymmetric middle carbon atom of ribitol and xylitol), and dropped otherwise (e.g.
-     * 3-methylpentan-3-ol). Whether ligands with the same constitution and the same configuration make a unit
+     * their configuration; the element is then kept only if another stereo element of the fragment that is kept itself
+     * lies in these ligands (e.g. the pseudo-asymmetric middle carbon atom of ribitol and xylitol), and dropped otherwise
+     * (e.g. 3-methylpentan-3-ol). Whether ligands with the same constitution and the same configuration make a unit
      * non-stereogenic is not checked here. Elements of other types are returned unchanged.
      *
      * @param aFragment the fragment, without stereo elements
@@ -1107,31 +1331,51 @@ public class SmartsFragmenter implements IMoleculeFragmenter {
                 tmpStereoAtomsOfElements.add(null);
             }
         }
-        List<IStereoElement> tmpStereogenicElements = new ArrayList<>(anElementList.size());
+        //elements with an atom that is no stereocentre are dropped right away
+        boolean[] tmpIsKept = new boolean[anElementList.size()];
         for (int i = 0; i < anElementList.size(); i++) {
-            int[] tmpStereoAtoms = tmpStereoAtomsOfElements.get(i);
-            boolean tmpIsStereogenic = true;
-            if (!Objects.isNull(tmpStereoAtoms)) {
-                //atoms of the other elements, which can make a unit with equivalent ligands stereogenic
+            tmpIsKept[i] = true;
+            if (!Objects.isNull(tmpStereoAtomsOfElements.get(i))) {
+                for (int tmpAtomIndex : tmpStereoAtomsOfElements.get(i)) {
+                    if (tmpStereocenters.stereocenterType(tmpAtomIndex) == Stereocenters.Stereocenter.Non) {
+                        tmpIsKept[i] = false;
+                    }
+                }
+            }
+        }
+        //elements with equivalent ligands need another kept element in these ligands; dropping an element can take
+        // this support from another one, so this is repeated until nothing changes anymore
+        boolean tmpHasChanged;
+        do {
+            tmpHasChanged = false;
+            for (int i = 0; i < anElementList.size(); i++) {
+                int[] tmpStereoAtoms = tmpStereoAtomsOfElements.get(i);
+                if (!tmpIsKept[i] || Objects.isNull(tmpStereoAtoms)) {
+                    continue;
+                }
+                //atoms of the other kept elements, which can make a unit with equivalent ligands stereogenic
                 boolean[] tmpIsAtomOfOtherElement = new boolean[aFragment.getAtomCount()];
                 for (int j = 0; j < tmpStereoAtomsOfElements.size(); j++) {
-                    if (j != i && !Objects.isNull(tmpStereoAtomsOfElements.get(j))) {
+                    if (j != i && tmpIsKept[j] && !Objects.isNull(tmpStereoAtomsOfElements.get(j))) {
                         for (int tmpAtomIndex : tmpStereoAtomsOfElements.get(j)) {
                             tmpIsAtomOfOtherElement[tmpAtomIndex] = true;
                         }
                     }
                 }
                 for (int tmpAtomIndex : tmpStereoAtoms) {
-                    Stereocenters.Stereocenter tmpType = tmpStereocenters.stereocenterType(tmpAtomIndex);
-                    if (tmpType == Stereocenters.Stereocenter.Non) {
-                        tmpIsStereogenic = false;
-                    } else if (tmpType != Stereocenters.Stereocenter.True) {
-                        tmpIsStereogenic = tmpIsStereogenic && SmartsFragmenter.hasStereoInEquivalentLigands(tmpAtomIndex,
-                                tmpStereoAtoms, tmpAdjacencyList, tmpSymmetryClasses, tmpIsAtomOfOtherElement);
+                    if (tmpStereocenters.stereocenterType(tmpAtomIndex) != Stereocenters.Stereocenter.True
+                            && !SmartsFragmenter.hasStereoInEquivalentLigands(tmpAtomIndex, tmpStereoAtoms, tmpAdjacencyList,
+                                    tmpSymmetryClasses, tmpIsAtomOfOtherElement)) {
+                        tmpIsKept[i] = false;
+                        tmpHasChanged = true;
+                        break;
                     }
                 }
             }
-            if (tmpIsStereogenic) {
+        } while (tmpHasChanged);
+        List<IStereoElement> tmpStereogenicElements = new ArrayList<>(anElementList.size());
+        for (int i = 0; i < anElementList.size(); i++) {
+            if (tmpIsKept[i]) {
                 tmpStereogenicElements.add(anElementList.get(i));
             }
         }
