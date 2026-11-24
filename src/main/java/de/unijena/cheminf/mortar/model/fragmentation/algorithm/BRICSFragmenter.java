@@ -110,8 +110,11 @@ import java.util.logging.Logger;
  * <ul>
  *     <li>Recore worked on structures with explicit hydrogen atoms, but the degree primitive 'D' of the rules
  *     counts heavy atom neighbours only (otherwise, rules like [C;!D4;!D1] for alkyl carbons would never match).
- *     Explicit hydrogen atoms are therefore suppressed before matching, and '!H' (a non-hydrogen atom in the
- *     original rule C7) is written as '!#1', because 'H' denotes the hydrogen count in Daylight SMARTS.</li>
+ *     Explicit hydrogen atoms are therefore suppressed before matching, and 'D' is evaluated as heavy degree (CDK
+ *     SMARTS flavour {@link Smarts#FLAVOR_CDK_LEGACY}), because isotopic hydrogen atoms (e.g. deuterium) remain
+ *     explicit after the suppression and would otherwise count as heavy neighbours, so that e.g. the ether bond of a
+ *     CD2 group would not be cleaved. '!H' (a non-hydrogen atom in the original rule C7) is written as '!#1', because
+ *     'H' denotes the hydrogen count in Daylight SMARTS.</li>
  *     <li>The atom expression [C,O,S;!@] in rule C7 contains a misplaced bond primitive, '!@' is removed.</li>
  *     <li>The right atom of rule C7 is given in the dissertation as "repetition of the expression on the left side".</li>
  * </ul>
@@ -400,7 +403,9 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
         this.environmentPatterns = new DfPattern[tmpEnvironmentIndexMap.size()];
         for (Map.Entry<String, Integer> tmpEntry : tmpEnvironmentIndexMap.entrySet()) {
             QueryAtomContainer tmpQuery = new QueryAtomContainer(tmpBuilder);
-            if (!Smarts.parse(tmpQuery, tmpEntry.getKey())) {
+            //the legacy flavour evaluates 'D' as heavy degree, see class documentation; its other differences to the
+            //default flavour ('^' and 'G') do not occur in the rules
+            if (!Smarts.parse(tmpQuery, tmpEntry.getKey(), Smarts.FLAVOR_LOOSE | Smarts.FLAVOR_CDK_LEGACY)) {
                 throw new IllegalStateException(String.format("BRICS environment SMARTS %s cannot be parsed: %s",
                         tmpEntry.getKey(), Smarts.getLastErrorMesg()));
             }
@@ -578,7 +583,9 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
             throws NullPointerException, IllegalArgumentException, CloneNotSupportedException {
         //<editor-fold desc="Parameter tests">
         Objects.requireNonNull(aMolecule, "Given molecule is null.");
-        if (!this.canBeFragmented(aMolecule)) {
+        //the check for unresolvable bond orders of shouldBeFiltered() is not repeated here, because it prepares a
+        //clone of the molecule; such molecules fail in the preparation below, also with an IllegalArgumentException
+        if (aMolecule.isEmpty() || this.shouldBePreprocessed(aMolecule)) {
             throw new IllegalArgumentException("Given molecule cannot be fragmented but should be filtered or preprocessed first.");
         }
         //</editor-fold>
@@ -649,6 +656,23 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     //</editor-fold>
     //
     //<editor-fold desc="Package-private methods">
+    /**
+     * Returns the rules as tab-separated lines of name, left environment, bond order ("-" or "="), right environment,
+     * link type of the left atom, and link type of the right atom, in the order in which they are applied, so that
+     * tests can compare them with the published rule set.
+     *
+     * @return unmodifiable list of the rule descriptions
+     */
+    static List<String> getRuleTable() {
+        List<String> tmpTable = new ArrayList<>(BRICSFragmenter.RULES.size());
+        for (BondRule tmpRule : BRICSFragmenter.RULES) {
+            tmpTable.add(String.join("\t", tmpRule.name(), tmpRule.leftEnvironment(),
+                    tmpRule.order() == IBond.Order.DOUBLE ? "=" : "-", tmpRule.rightEnvironment(),
+                    String.valueOf(tmpRule.leftLinkType()), String.valueOf(tmpRule.rightLinkType())));
+        }
+        return Collections.unmodifiableList(tmpTable);
+    }
+    //
     /**
      * Prepares the given molecule (in place) for the matching of the BRICS rules: missing implicit hydrogen counts are
      * set, a Kekulé structure is assigned if the order of a bond is unset (e.g. the aromatic bonds of a molecule
@@ -766,7 +790,9 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
         try {
             this.prepareMolecule(aMolecule.clone());
             return false;
-        } catch (CDKException | CloneNotSupportedException anException) {
+        } catch (CDKException | CloneNotSupportedException | RuntimeException anException) {
+            //unchecked exceptions are caught as well, so that the filter methods do not throw for any molecule
+            BRICSFragmenter.LOGGER.log(Level.FINE, "Unset bond orders cannot be resolved", anException);
             return true;
         }
     }
@@ -933,7 +959,7 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     }
     //
     /**
-     * Transfers a tetrahedral stereo element, see {@link #transferStereoElements(IAtomContainer, Map, boolean)}.
+     * Transfers a tetrahedral stereo element, see {@link #transferStereoElements(IAtomContainer, List, Map, boolean)}.
      *
      * @param anElement tetrahedral stereo element
      * @param anAtomToCleavedBondsMap map of atoms to the cleaved bonds they were part of
@@ -974,7 +1000,7 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     }
     //
     /**
-     * Transfers a double bond stereo element, see {@link #transferStereoElements(IAtomContainer, Map, boolean)}.
+     * Transfers a double bond stereo element, see {@link #transferStereoElements(IAtomContainer, List, Map, boolean)}.
      *
      * @param anElement double bond stereo element
      * @param aCleavedBondMap map of the cleaved bonds to their cleavage results

@@ -45,12 +45,17 @@ import org.openscience.cdk.smiles.SmilesParser;
 import org.openscience.cdk.stereo.Stereocenters;
 import org.openscience.cdk.tools.manipulator.AtomContainerManipulator;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -101,6 +106,56 @@ public class BRICSFragmenterTest {
         Assertions.assertEquals(55, new HashSet<>(tmpRuleNames).size());
         Assertions.assertTrue(tmpFragmenter.shouldBeFiltered(null));
         Assertions.assertTrue(tmpFragmenter.shouldBeFiltered(SilentChemObjectBuilder.getInstance().newAtomContainer()));
+    }
+    //
+    /**
+     * Compares the rules of the fragmenter with the rule set as printed in the dissertation of J. Degen (test resource
+     * BRICS_Rules_Degen_2009.tsv, verbatim). After the adaptations documented in the class (the four rules for
+     * alkylated ring carbon atoms are named C1a to C1d, '!H' is written as '!#1', '!@' is removed from [C,O,S;!@], and
+     * the right side of rule C7 is its left side), the name, both atom environments, the bond order, and both link types
+     * of every rule must be identical, in the published order.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void ruleTableTest() throws Exception {
+        String[] tmpRingAlkylRuleNames = {"C1a", "C1b", "C1c", "C1d"};
+        List<String> tmpExpectedRules = new ArrayList<>(55);
+        try (InputStream tmpStream = BRICSFragmenterTest.class.getResourceAsStream("BRICS_Rules_Degen_2009.tsv")) {
+            Objects.requireNonNull(tmpStream, "Rule table not found.");
+            BufferedReader tmpReader = new BufferedReader(new InputStreamReader(tmpStream, StandardCharsets.UTF_8));
+            String tmpLine;
+            while ((tmpLine = tmpReader.readLine()) != null) {
+                if (tmpLine.isBlank() || tmpLine.startsWith("#")) {
+                    continue;
+                }
+                String[] tmpColumns = tmpLine.split("\t", -1);
+                String tmpName = tmpExpectedRules.size() < 4 ? tmpRingAlkylRuleNames[tmpExpectedRules.size()] : tmpColumns[0];
+                String tmpSmarts = tmpColumns[1].replace("!H", "!#1").replace("[C,O,S;!@]", "[C,O,S]");
+                //the bond follows the first atom expression, whose brackets can be nested (recursive SMARTS)
+                int tmpDepth = 0;
+                int tmpLeftEnd = -1;
+                for (int i = 0; i < tmpSmarts.length() && tmpLeftEnd < 0; i++) {
+                    if (tmpSmarts.charAt(i) == '[') {
+                        tmpDepth++;
+                    } else if (tmpSmarts.charAt(i) == ']' && --tmpDepth == 0) {
+                        tmpLeftEnd = i + 1;
+                    }
+                }
+                String tmpLeft = tmpSmarts.substring(0, tmpLeftEnd);
+                String tmpBond = tmpSmarts.substring(tmpLeftEnd, tmpLeftEnd + 4);
+                Assertions.assertTrue(tmpBond.equals("-;!@") || tmpBond.equals("=;!@"), tmpLine);
+                String tmpRight = tmpSmarts.substring(tmpLeftEnd + 4);
+                //rule C7: "repetition of the expression on the left side"
+                if (tmpRight.startsWith("[\"")) {
+                    tmpRight = tmpLeft;
+                }
+                tmpExpectedRules.add(String.join("\t", tmpName, tmpLeft, tmpBond.substring(0, 1), tmpRight,
+                        tmpColumns[2], tmpColumns[3]));
+            }
+        }
+        Assertions.assertEquals(55, tmpExpectedRules.size());
+        Assertions.assertEquals(tmpExpectedRules, BRICSFragmenter.getRuleTable());
     }
     //
     /**
@@ -308,6 +363,24 @@ public class BRICSFragmenterTest {
         new BRICSFragmenter().fragmentMolecule(tmpInput);
         Assertions.assertEquals(9, tmpInput.getAtomCount());
         Assertions.assertEquals(8, tmpInput.getBondCount());
+    }
+    //
+    /**
+     * Tests that isotopic hydrogen atoms (deuterium), which remain explicit after the suppression of the hydrogen atoms,
+     * do not count as heavy neighbours in the rules: deuterated molecules are cleaved like their hydrogen analogues.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void isotopicHydrogenTest() throws Exception {
+        //O1: the ether carbon atom of the CD2 group is cleaved like a CH2 group (it has two heavy neighbours, not four)
+        this.assertFragments("CCCCOCCCCc1ccccc1", "[16*]c1ccccc1", "[3*]O[3*]", "[4*]CCCC", "[4*]CCCC[8*]");
+        this.assertFragments("CCCCOC([2H])([2H])CCCc1ccccc1", "[16*]c1ccccc1", "[3*]O[3*]", "[4*]C([2H])([2H])CCC[8*]",
+                "[4*]CCCC");
+        //C1d: deuterated alkyl carbon atom at a ring (L8 - L16)
+        this.assertFragments("c1ccccc1C([2H])([2H])CCCC", "[16*]c1ccccc1", "[8*]C([2H])([2H])CCCC");
+        //a deuterated methyl group is still a small terminal group
+        this.assertFragments("[2H]C([2H])([2H])c1ccccc1", "[2H]C([2H])([2H])c1ccccc1");
     }
     //
     /**

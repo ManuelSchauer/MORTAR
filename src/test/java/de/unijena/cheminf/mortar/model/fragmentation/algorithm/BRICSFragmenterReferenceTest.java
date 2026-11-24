@@ -186,7 +186,9 @@ public class BRICSFragmenterReferenceTest {
                         String.format("%s: skipped, %s%n", tmpColumns[0], anException));
                 continue;
             }
-            this.checkAtomConservation(tmpColumns[1], tmpFragments, tmpColumns[3]);
+            //the number of link atoms can only be compared with the reference bonds if the fragments match, otherwise a
+            //tolerated mismatch with a different number of cleaved bonds would fail the test
+            this.checkAtomConservation(tmpColumns[1], tmpFragments, tmpExpected.equals(tmpActual) ? tmpColumns[3] : null);
             if (!tmpExpected.equals(tmpActual)) {
                 tmpMismatches++;
                 this.report(tmpReport, tmpSkipped + tmpMismatches + tmpStereoMismatches,
@@ -205,12 +207,12 @@ public class BRICSFragmenterReferenceTest {
     }
     //
     /**
-     * Checks that every heavy atom of the molecule is contained in exactly one fragment and that two link atoms are
-     * created per cleaved bond.
+     * Checks that every heavy atom of the molecule is contained in exactly one fragment and, if the reference bonds are
+     * given (i.e. the fragments match the reference), that two link atoms are created per cleaved bond.
      *
      * @param aSmiles SMILES of the molecule
      * @param aFragmentList fragments
-     * @param aReferenceBonds cleaved bonds of the reference, separated by spaces
+     * @param aReferenceBonds cleaved bonds of the reference, separated by spaces, or null if not checked
      */
     private void checkAtomConservation(String aSmiles, List<IAtomContainer> aFragmentList, String aReferenceBonds) {
         int tmpHeavyAtoms = 0;
@@ -236,8 +238,10 @@ public class BRICSFragmenterReferenceTest {
         } catch (CDKException anException) {
             Assertions.fail(anException);
         }
-        int tmpCleavedBonds = aReferenceBonds.isBlank() ? 0 : aReferenceBonds.trim().split(" ").length;
-        Assertions.assertEquals(2 * tmpCleavedBonds, tmpLinkAtoms, aSmiles);
+        if (aReferenceBonds != null) {
+            int tmpCleavedBonds = aReferenceBonds.isBlank() ? 0 : aReferenceBonds.trim().split(" ").length;
+            Assertions.assertEquals(2 * tmpCleavedBonds, tmpLinkAtoms, aSmiles);
+        }
     }
     //
     /**

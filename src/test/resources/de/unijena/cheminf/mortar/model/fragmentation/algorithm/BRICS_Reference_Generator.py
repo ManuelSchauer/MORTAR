@@ -9,6 +9,9 @@ BRICSFragmenterReferenceTest. The rules, their names, and their order are the sa
 
 Adaptations of the published SMARTS (identical in the Java implementation):
  - '!H' (meaning "not a hydrogen atom" with the explicit hydrogens of the original MOL2 input) is written as '!#1'.
+ - the degree primitive 'D' counts heavy atom neighbours only: the rules are matched on a copy of the molecule without
+   any hydrogen atoms (RemoveAllHs), also without isotopic ones (e.g. deuterium), and the matched bonds are mapped back
+   to the input molecule (the Java implementation parses 'D' as heavy degree).
  - the chirality-like primitive '!@' inside the atom brackets of rule C7 ('[C,O,S;!@]') is removed.
  - the right side of rule C7 ("repetition of the expression on the left side") is the left expression.
 All bonds are simultaneously cleaved (as in Recore). Each dummy atom carries the link type of the atom it is attached
@@ -117,12 +120,21 @@ for name, left, bond, right, ll, rl in RULES:
 
 
 def find_brics_bonds(mol):
-    """returns {bond index: (rule name, label of begin atom, label of end atom)} and a list of conflicts"""
+    """returns {bond index: (rule name, label of begin atom, label of end atom)} and a list of conflicts; the rules are
+    matched on a copy without hydrogen atoms, so that 'D' counts heavy atom neighbours only, also with deuterium"""
+    for atom in mol.GetAtoms():
+        atom.SetIntProp('brics_input_index', atom.GetIdx())
+    try:
+        heavy = Chem.RemoveAllHs(mol)
+    except Exception:
+        # molecules that cannot be sanitised without their hydrogen atoms are matched as they are
+        heavy = mol
     found = {}
     conflicts = []
     for name, patt, ll, rl in PATTERNS:
-        for match in mol.GetSubstructMatches(patt, uniquify=False, maxMatches=1000000):
-            a, b = match[0], match[1]
+        for match in heavy.GetSubstructMatches(patt, uniquify=False, maxMatches=1000000):
+            a = heavy.GetAtomWithIdx(match[0]).GetIntProp('brics_input_index')
+            b = heavy.GetAtomWithIdx(match[1]).GetIntProp('brics_input_index')
             bond = mol.GetBondBetweenAtoms(a, b)
             if bond.GetBeginAtomIdx() == a:
                 labels = (ll, rl)
