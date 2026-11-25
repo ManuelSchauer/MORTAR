@@ -102,13 +102,22 @@ import java.util.logging.Logger;
  *     a pseudo atom (written as * in SMILES) or saturated with implicit hydrogen atoms.</li>
  *     <li>Include core fragments (default false): whether the core of every cut is returned directly after its
  *     substituent. Core fragments are large and mostly unique, they are mainly useful for a (core, substituent)
- *     analysis, e.g. of matched molecular pairs.</li>
+ *     analysis, e.g. of matched molecular pairs. Note that MORTAR merges fragments with the same unique SMILES code,
+ *     whatever their category: a core that has the same structure as a substituent is counted together with it and
+ *     shown with the category of the first occurrence. This is the case for every ring-ring bond whose two sides are
+ *     both accepted as substituents, e.g. biphenyl then gives phenyl with a frequency of four (two substituents and
+ *     two cores) instead of two. So fragment frequencies are only substituent frequencies if the cores are not
+ *     included.</li>
  *     <li>Preserve stereochemistry (default true): whether stereo elements are transferred to the fragments; a
  *     stereocentre at the attachment point keeps its configuration with the pseudo atom in place of the cut-off
  *     part.</li>
  *     <li>Deduplicate per molecule (default false): whether only the first occurrence of every fragment (by unique,
  *     stereo-aware SMILES code and fragment category) is returned per molecule. This must stay off if fragment
- *     frequencies or count fingerprints are to reflect the multiplicities of substituents.</li>
+ *     frequencies or count fingerprints are to reflect the multiplicities of substituents. The comparison always
+ *     regards the stereochemistry that the fragments carry, the fragmenter does not know the global MORTAR setting
+ *     for regarding stereochemistry: if that setting is switched off while stereochemistry is preserved here,
+ *     fragments that differ only in their configuration are both returned and then counted as one fragment with a
+ *     frequency of two. Switch off the preservation of stereochemistry in that case.</li>
  * </ul>
  * The defaults of all settings that the {@link ErtlSubstituentExtractor} knows are taken from its
  * {@link ErtlSubstituentExtractor.Settings} constants.
@@ -452,11 +461,16 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
             @Override
             public void set(int newValue) throws IllegalArgumentException {
                 try {
-                    ErtlSubstituentFragmenter.this.checkMaximumSubstituentHeavyAtomCount(newValue);
+                    ErtlSubstituentFragmenter.checkSubstituentHeavyAtomCountIsPositive(newValue, "maximum");
                 } catch (IllegalArgumentException anException) {
                     ErtlSubstituentFragmenter.this.showIllegalSettingValueAlert(anException);
                     //re-throws the exception to properly reset the binding
                     throw anException;
+                }
+                //a maximum below the minimum is not rejected but lowers the minimum, so that the two properties can be
+                //set in any order, e.g. when the settings dialog resets them one after the other on cancel
+                if (newValue < ErtlSubstituentFragmenter.this.minimumSubstituentHeavyAtomCountSetting.get()) {
+                    ErtlSubstituentFragmenter.this.minimumSubstituentHeavyAtomCountSetting.set(newValue);
                 }
                 super.set(newValue);
             }
@@ -467,11 +481,15 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
             @Override
             public void set(int newValue) throws IllegalArgumentException {
                 try {
-                    ErtlSubstituentFragmenter.this.checkMinimumSubstituentHeavyAtomCount(newValue);
+                    ErtlSubstituentFragmenter.checkSubstituentHeavyAtomCountIsPositive(newValue, "minimum");
                 } catch (IllegalArgumentException anException) {
                     ErtlSubstituentFragmenter.this.showIllegalSettingValueAlert(anException);
                     //re-throws the exception to properly reset the binding
                     throw anException;
+                }
+                //a minimum above the maximum is not rejected but raises the maximum, see the maximum property
+                if (newValue > ErtlSubstituentFragmenter.this.maximumSubstituentHeavyAtomCountSetting.get()) {
+                    ErtlSubstituentFragmenter.this.maximumSubstituentHeavyAtomCountSetting.set(newValue);
                 }
                 super.set(newValue);
             }
@@ -523,8 +541,8 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
         this.deduplicateSetting = new SimpleBooleanProperty(this,
                 "Deduplicate fragments per molecule setting",
                 ErtlSubstituentFragmenter.DEDUPLICATE_SETTING_DEFAULT);
-        //the maximum is listed (and therefore restored from the persisted settings) before the minimum, so that a
-        //persisted range can always be restored onto the default range
+        //the properties of minimum and maximum keep the range consistent themselves, so the order of the two in this
+        //list does not matter for restoring persisted settings or resetting them in the settings dialog
         this.settings = new ArrayList<>(ErtlSubstituentFragmenter.NUMBER_OF_SETTINGS);
         this.addSetting(this.maximumSubstituentHeavyAtomCountSetting, "maxSubstituentHeavyAtomCountSetting");
         this.addSetting(this.minimumSubstituentHeavyAtomCountSetting, "minSubstituentHeavyAtomCountSetting");
@@ -551,7 +569,10 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
     //
     /**
      * Returns the property object of the maximum substituent heavy atom count setting that can be used to configure
-     * this setting. Values smaller than 1 or smaller than the current minimum are rejected.
+     * this setting. Values smaller than 1 are rejected. Unlike
+     * {@link #setMaximumSubstituentHeavyAtomCountSetting(int)}, the property does not reject a value smaller than the
+     * current minimum but lowers the minimum to the same value, so that the properties of minimum and maximum can be
+     * set in any order (as the settings dialog and the restoration of persisted settings do).
      *
      * @return property object of the maximum substituent heavy atom count setting
      */
@@ -571,7 +592,10 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
     //
     /**
      * Returns the property object of the minimum substituent heavy atom count setting that can be used to configure
-     * this setting. Values smaller than 1 or larger than the current maximum are rejected.
+     * this setting. Values smaller than 1 are rejected. Unlike
+     * {@link #setMinimumSubstituentHeavyAtomCountSetting(int)}, the property does not reject a value larger than the
+     * current maximum but raises the maximum to the same value, see
+     * {@link #maximumSubstituentHeavyAtomCountSettingProperty()}.
      *
      * @return property object of the minimum substituent heavy atom count setting
      */
@@ -1038,10 +1062,7 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
      * @throws IllegalArgumentException if the value is smaller than 1 or smaller than the current minimum
      */
     private void checkMaximumSubstituentHeavyAtomCount(int aCount) throws IllegalArgumentException {
-        if (aCount < 1) {
-            throw new IllegalArgumentException("The maximum substituent heavy atom count must be at least 1 but is "
-                    + aCount + ".");
-        }
+        ErtlSubstituentFragmenter.checkSubstituentHeavyAtomCountIsPositive(aCount, "maximum");
         int tmpMinimum = this.minimumSubstituentHeavyAtomCountSetting.get();
         if (aCount < tmpMinimum) {
             throw new IllegalArgumentException("The maximum substituent heavy atom count (" + aCount
@@ -1056,14 +1077,26 @@ public class ErtlSubstituentFragmenter implements IMoleculeFragmenter {
      * @throws IllegalArgumentException if the value is smaller than 1 or larger than the current maximum
      */
     private void checkMinimumSubstituentHeavyAtomCount(int aCount) throws IllegalArgumentException {
-        if (aCount < 1) {
-            throw new IllegalArgumentException("The minimum substituent heavy atom count must be at least 1 but is "
-                    + aCount + ".");
-        }
+        ErtlSubstituentFragmenter.checkSubstituentHeavyAtomCountIsPositive(aCount, "minimum");
         int tmpMaximum = this.maximumSubstituentHeavyAtomCountSetting.get();
         if (aCount > tmpMaximum) {
             throw new IllegalArgumentException("The minimum substituent heavy atom count (" + aCount
                     + ") must not be larger than the maximum (" + tmpMaximum + ").");
+        }
+    }
+    //
+    /**
+     * Checks that a new value of the minimum or maximum substituent heavy atom count is at least 1.
+     *
+     * @param aCount new value
+     * @param aLimitName "minimum" or "maximum", for the exception message
+     * @throws IllegalArgumentException if the value is smaller than 1
+     */
+    private static void checkSubstituentHeavyAtomCountIsPositive(int aCount, String aLimitName)
+            throws IllegalArgumentException {
+        if (aCount < 1) {
+            throw new IllegalArgumentException("The " + aLimitName + " substituent heavy atom count must be at least 1 but is "
+                    + aCount + ".");
         }
     }
     //

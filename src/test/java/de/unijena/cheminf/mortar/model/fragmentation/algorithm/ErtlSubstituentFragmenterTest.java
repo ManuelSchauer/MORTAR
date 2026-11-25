@@ -58,6 +58,7 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -725,6 +726,13 @@ public class ErtlSubstituentFragmenterTest {
         tmpFragmenter.setSubstituentHeavyAtomCountRange(2, 3);
         Assertions.assertEquals(2, tmpFragmenter.getMinimumSubstituentHeavyAtomCountSetting());
         Assertions.assertEquals(3, tmpFragmenter.getMaximumSubstituentHeavyAtomCountSetting());
+        //the properties do not reject a value beyond the other limit but adjust the other limit
+        tmpFragmenter.minimumSubstituentHeavyAtomCountSettingProperty().set(8);
+        Assertions.assertEquals(8, tmpFragmenter.getMinimumSubstituentHeavyAtomCountSetting());
+        Assertions.assertEquals(8, tmpFragmenter.getMaximumSubstituentHeavyAtomCountSetting());
+        tmpFragmenter.maximumSubstituentHeavyAtomCountSettingProperty().set(4);
+        Assertions.assertEquals(4, tmpFragmenter.getMinimumSubstituentHeavyAtomCountSetting());
+        Assertions.assertEquals(4, tmpFragmenter.getMaximumSubstituentHeavyAtomCountSetting());
         Assertions.assertThrows(NullPointerException.class, () -> tmpFragmenter.setSizeRelationSetting(null));
         Assertions.assertThrows(NullPointerException.class, () -> tmpFragmenter.setSaturationSetting(null));
         Assertions.assertThrows(NullPointerException.class,
@@ -738,6 +746,31 @@ public class ErtlSubstituentFragmenterTest {
         for (ErtlSubstituentExtractor.AttachmentMode tmpMode : ErtlSubstituentExtractor.AttachmentMode.values()) {
             Assertions.assertEquals(tmpMode,
                     ErtlSubstituentFragmenter.SaturationOption.fromAttachmentMode(tmpMode).getAttachmentMode());
+        }
+    }
+    //
+    /**
+     * Tests that all settings can be reset to earlier values one after the other in the order of the settings list,
+     * as the fragmentation settings dialog does on cancel, for every combination of an earlier and an edited heavy
+     * atom count range (in particular an edited minimum above the earlier maximum).
+     */
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public void resetInSettingsListOrderTest() {
+        int[][] tmpRanges = {{1, 12}, {15, 20}, {13, 13}, {1, 1}, {5, 8}, {2, 30}};
+        for (int[] tmpEarlierRange : tmpRanges) {
+            for (int[] tmpEditedRange : tmpRanges) {
+                ErtlSubstituentFragmenter tmpFragmenter = new ErtlSubstituentFragmenter();
+                tmpFragmenter.setSubstituentHeavyAtomCountRange(tmpEarlierRange[0], tmpEarlierRange[1]);
+                Map<String, Object> tmpEarlierValues = this.settingValues(tmpFragmenter);
+                this.setAllSettingsToNonDefaultValues(tmpFragmenter);
+                tmpFragmenter.setSubstituentHeavyAtomCountRange(tmpEditedRange[0], tmpEditedRange[1]);
+                for (Property tmpProperty : tmpFragmenter.settingsProperties()) {
+                    tmpProperty.setValue(tmpEarlierValues.get(tmpProperty.getName()));
+                }
+                Assertions.assertEquals(tmpEarlierValues, this.settingValues(tmpFragmenter),
+                        Arrays.toString(tmpEarlierRange) + " <- " + Arrays.toString(tmpEditedRange));
+            }
         }
     }
     //
