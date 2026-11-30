@@ -148,7 +148,8 @@ import java.util.logging.Logger;
  * Therefore, the fragment of such a match additionally contains the environment of the matched atom that the pattern
  * checks: the atoms of the matches of its recursive SMARTS expressions ("$(...)") that start at the matched atom, e.g.
  * the backbone and the side chain of an amino acid, so that different amino acids give different fragments, with atoms
- * that these expressions only require as any atom ("*") as attachment points ("*"), or, if
+ * that these expressions only require as any atom ("*") and terminal carbon atoms whose hydrogen atoms and neighbours
+ * they do not check as attachment points ("*"), e.g. the N-substituent of an amino acid residue in a peptide, or, if
  * the pattern has no such expression, the direct neighbours of the matched atom: neighbours in a common ring as atoms,
  * e.g. the ring of an epoxide, all other neighbours as attachment points ("*"), since the pattern only requires their
  * presence, e.g. "*C" for a methyl group or "*O*" for an ether oxygen atom. Every match still yields exactly one
@@ -1659,6 +1660,9 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
      * must not be present. Atoms that a recursive expression only requires as any atom ("*"), e.g. the side chain of
      * the non-standard amino acid variant, become attachment points, i.e. pseudo atoms ("*"), because the pattern does
      * not specify them; e.g. the side chain of phenylglycine would otherwise appear as a methyl group, as in alanine.
+     * The same holds for terminal carbon atoms of a recursive expression whose hydrogen atoms and neighbours the pattern
+     * does not check, e.g. the carbon substituent of the amino nitrogen atom of an amino acid residue in a peptide or
+     * the carbon atom of a hydroxyl group, which would otherwise appear as a methyl group.
      * If the pattern has no recursive expression that adds an atom, e.g. the ether, terminal
      * nitrogen, epoxide, methyl, and halogen patterns, whose conditions refer to the neighbours or rings of the atom
      * via primitives like D, x, or r, the direct neighbours of the matched atom are the environment: neighbours in a
@@ -1700,7 +1704,8 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
      * Adds the atoms of all matches of the non-negated recursive SMARTS expressions in the given atom expression that
      * start at the given atom to the given sets, including the atoms of the recursive expressions nested in these
      * expressions, see {@link #getSingleAtomEnvironment(Expr, int, IAtomContainer)}: atoms that an expression only
-     * requires as any atom ("*") to the attachment points, all other atoms to the environment. Alternatives of an OR
+     * requires as any atom ("*") and terminal carbon atoms of an expression whose hydrogen atoms and neighbours it does
+     * not check to the attachment points, all other atoms to the environment. Alternatives of an OR
      * expression that do not match do not add atoms.
      *
      * @param anExpression atom expression
@@ -1727,10 +1732,16 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
                         continue;
                     }
                     for (int j = 0; j < tmpMapping.length; j++) {
-                        Expr tmpAtomExpression = ((QueryAtom) AtomRef.deref(tmpSubquery.getAtom(j))).getExpression();
-                        //the first atom is the one the expression refers to, any further atom given as "*" is not
-                        // specified by the pattern
-                        if (j > 0 && tmpAtomExpression.type() == Expr.Type.TRUE) {
+                        IAtom tmpQueryAtom = tmpSubquery.getAtom(j);
+                        Expr tmpAtomExpression = ((QueryAtom) AtomRef.deref(tmpQueryAtom)).getExpression();
+                        //the first atom is the one the expression refers to; a further atom given as "*" is not
+                        // specified by the pattern, and a terminal carbon atom whose hydrogen atoms and neighbours are
+                        // not checked would look like a methyl group if saturated with hydrogen atoms, e.g. the
+                        // N-substituent of an amino acid residue
+                        if (j > 0 && (tmpAtomExpression.type() == Expr.Type.TRUE
+                                || (tmpSubquery.getConnectedBondsCount(tmpQueryAtom) == 1
+                                        && Objects.equals(aMolecule.getAtom(tmpMapping[j]).getAtomicNumber(), IElement.C)
+                                        && BiosynfoniFragmenter.isElementOnly(tmpAtomExpression)))) {
                             anAttachmentPointSet.add(tmpMapping[j]);
                             continue;
                         }
@@ -1744,6 +1755,23 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
             default -> {
             }
         }
+    }
+
+    /**
+     * Checks whether the given atom expression only specifies the element or that the atom is aliphatic, i.e. neither
+     * its hydrogen atoms, its neighbours, its rings, nor its charge, see
+     * {@link #collectRecursiveEnvironment(Expr, int, IAtomContainer, Set, Set)}.
+     *
+     * @param anExpression atom expression
+     * @return true if the expression only specifies the element or aliphaticity
+     */
+    private static boolean isElementOnly(Expr anExpression) {
+        return switch (anExpression.type()) {
+            case AND, OR -> BiosynfoniFragmenter.isElementOnly(anExpression.left())
+                    && BiosynfoniFragmenter.isElementOnly(anExpression.right());
+            case TRUE, ELEMENT, ALIPHATIC_ELEMENT, IS_ALIPHATIC -> true;
+            default -> false;
+        };
     }
 
     /**
