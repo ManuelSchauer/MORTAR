@@ -106,8 +106,9 @@ public final class ChemUtil {
      * If the SMILES could not be created in the first place, it is retried with a kekulized clone of the given atom
      * container. Aromaticity information is encoded in the returned SMILES string, if there is any given. Unique SMILES
      * codes do NOT encode stereochemistry by default! This can be turned on with the second parameter. Atoms that
-     * differ only in the orders of their bonds do not make the returned SMILES code depend on the order of the atoms
-     * and bonds in the given atom container, see {@link #createUniqueSmiles(IAtomContainer, boolean, boolean)}.
+     * differ only in the orders or aromaticity flags of their bonds do not make the returned SMILES code depend on the
+     * order of the atoms and bonds in the given atom container; for the cases in which the SMILES code can still depend
+     * on this order, see {@link #createUniqueSmiles(IAtomContainer, boolean, boolean)}.
      *
      * @param anAtomContainer atom container the unique SMILES should be created of
      * @param isStereoChemEncoded whether stereochemistry should be encoded
@@ -122,13 +123,16 @@ public final class ChemUtil {
      * If the SMILES could not be created in the first place, it is retried with a kekulized clone of the given atom
      * container. Unique SMILES codes do NOT encode stereochemistry or aromaticity by default! This can be turned on
      * with the parameters.
-     * <br>The returned SMILES code does not depend on the order of the atoms and bonds in the given atom container,
-     * also if atoms differ only in the orders or aromaticity flags of their bonds, e.g. the two pseudo atoms of the
-     * fragment "*C(=*)C(F)(F)F", which would otherwise be written as "*C(=*)C(F)(F)F" or "*=C(*)C(F)(F)F" depending
-     * on the atom order (see {@link #createSmilesIndependentOfAtomOrder(IAtomContainer, int)}). The placement of double
-     * bonds in rings without aromaticity flags (Kekulé structures) is not normalised by this if aromaticity is
-     * encoded. The given atom container is not altered by this; if needed, the SMILES code is created for a clone of
-     * it with sorted atoms.
+     * <br>Atoms that differ only in the orders or aromaticity flags of their bonds do not make the returned SMILES code
+     * depend on the order of the atoms and bonds in the given atom container, e.g. the two pseudo atoms of the fragment
+     * "*C(=*)C(F)(F)F", which would otherwise be written as "*C(=*)C(F)(F)F" or "*=C(*)C(F)(F)F" depending on the atom
+     * order (see {@link #createSmilesIndependentOfAtomOrder(IAtomContainer, int)}). This does not hold in two cases, in
+     * which the returned SMILES code can still depend on the atom order: stereo marks at centres that are not
+     * stereogenic, if stereochemistry is encoded (e.g. "C[C@@H](C)C" and "C[C@H](C)C" for one atom container with
+     * permuted atoms), and rings without aromaticity flags (Kekulé structures), if aromaticity is encoded, since their
+     * double bonds are written as placed in the given atom container and are not normalised (e.g. "C1=CC=C(C=C1)C" and
+     * "C=1C=CC(=CC1)C" for toluene). The given atom container is not altered by this; if needed, the SMILES code is
+     * created for a clone of it with sorted atoms.
      *
      * @param anAtomContainer atom container the unique SMILES should be created of
      * @param isStereoChemEncoded whether stereochemistry should be encoded
@@ -558,8 +562,12 @@ public final class ChemUtil {
     //<editor-fold defaultstate="collapsed" desc="Private static methods">
     /**
      * Creates a canonical SMILES code of the given atom container with the given SMILES flavor, see
-     * {@link SmilesGenerator#create(IAtomContainer, int, int[])}, that does not depend on the order of the atoms and
-     * bonds in the atom container.
+     * {@link SmilesGenerator#create(IAtomContainer, int, int[])}, in which atoms that differ only in the orders or
+     * aromaticity flags of their bonds do not make the SMILES code depend on the order of the atoms and bonds in the
+     * atom container. Other dependencies on this order are not removed here, i.e. stereo marks at centres that are not
+     * stereogenic (if stereochemistry is encoded, the tied neighbours of such a centre are ordered as given, and its
+     * stereo mark is written relative to this order) and the placement of double bonds in rings without aromaticity
+     * flags if aromatic symbols are used (see below).
      * <br>Background: The SmilesGenerator determines the canonical atom order with the CDK class {@link Canon} and the
      * atom invariants of {@link SmilesGenerator#createComparator(IAtomContainer, int)} (number of connections, degree,
      * element, formal charge, and hydrogen count) or, if stereochemistry is encoded, with the InChI numbering. Bond
@@ -573,11 +581,13 @@ public final class ChemUtil {
      * {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}), the SMILES code is created for a clone of it
      * whose atoms are sorted by canonical labels that regard the written bond types and aromaticity flags (see
      * {@link #cloneInCanonicalAtomOrder(IAtomContainer, int)}), so that the ties are broken in the same way for every
-     * order of the input. Otherwise, the SMILES code is created for the given atom container as it is, since the order
-     * of its atoms does not change the SMILES code in this respect. Ties that only concern the placement of double
-     * bonds in rings without aromatic symbols (Kekulé structures) are not regarded here, see
-     * {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}. The given atom container is also used if the
-     * check or the clone fails, e.g. because an atom has no implicit hydrogen count.
+     * order of the input (apart from the rare ties that these labels leave, see
+     * {@link #createBondAwareCanonicalLabels(IAtomContainer, int)}). Otherwise, the SMILES code is created for the
+     * given atom container as it is, since the order of its atoms does not change the SMILES code in this respect.
+     * Ties that only concern the placement of double bonds in rings without aromatic symbols (Kekulé structures) are
+     * not regarded here, see {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}. The given atom
+     * container is also used if the check or the clone fails, e.g. because an atom has no implicit hydrogen count; a
+     * warning is logged then, since the SMILES code can depend on the atom order in this case.
      *
      * @param aMolecule the atom container to create the SMILES code of, it is not altered
      * @param aFlavor SMILES flavor, a combination of {@link SmiFlavor} constants
@@ -591,8 +601,9 @@ public final class ChemUtil {
                 tmpMoleculeToWrite = ChemUtil.cloneInCanonicalAtomOrder(aMolecule, aFlavor);
             }
         } catch (CloneNotSupportedException | RuntimeException anException) {
-            ChemUtil.LOGGER.log(Level.FINE, String.format("Atoms could not be sorted canonically for molecule %s: %s",
-                    aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY), anException));
+            ChemUtil.LOGGER.log(Level.WARNING, String.format("Atoms could not be sorted canonically for molecule %s, the SMILES"
+                    + " code is created in the given atom order: %s", aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY),
+                    anException), anException);
             tmpMoleculeToWrite = aMolecule;
         }
         return SmilesGenerator.create(tmpMoleculeToWrite, aFlavor, new int[tmpMoleculeToWrite.getAtomCount()]);
