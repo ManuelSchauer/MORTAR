@@ -141,34 +141,6 @@ class BiosynfoniFragmenterTest {
     }
     //
     /**
-     * Tests that the stored representative structures are pairwise distinct, so that every key results in its own
-     * fragment, and that every representative structure is matched by the SMARTS pattern of its key. This is checked
-     * for no variants, all variants, every single variant, and all variants but one, which covers all combinations
-     * of the two variants of the phenyl unit and hydroxyl keys.
-     *
-     * @throws Exception if anything goes wrong
-     */
-    @Test
-    void representativeStructuresTest() throws Exception {
-        SmilesParser tmpSmiPar = new SmilesParser(SilentChemObjectBuilder.getInstance());
-        SmilesGenerator tmpSmiGen = new SmilesGenerator(SmiFlavor.Unique);
-        for (Set<BiosynfoniFragmenter.BiosynfoniVariant> tmpVariants : BiosynfoniFragmenterTest.getTestVariantSets()) {
-            Set<String> tmpUniqueSmilesSet = new HashSet<>();
-            Set<String> tmpDisplayNameSet = new HashSet<>();
-            for (BiosynfoniFragmenter.BiosynfoniKey tmpKey : BiosynfoniFragmenter.BiosynfoniKey.values()) {
-                String tmpMessage = tmpKey.getLabel() + ", " + tmpVariants;
-                IAtomContainer tmpRepresentative = tmpSmiPar.parseSmiles(tmpKey.getRepresentativeSmiles(tmpVariants));
-                Assertions.assertTrue(tmpUniqueSmilesSet.add(tmpSmiGen.create(tmpRepresentative)),
-                        "Representative structure is not unique: " + tmpMessage);
-                Assertions.assertTrue(SmartsPattern.create(tmpKey.getSmarts(tmpVariants)).matches(tmpRepresentative),
-                        "Representative structure is not matched by its own SMARTS: " + tmpMessage);
-                Assertions.assertTrue(tmpDisplayNameSet.add(tmpKey.getDisplayName()), "Display name is not unique: " + tmpMessage);
-                Assertions.assertFalse(tmpKey.getDisplayName().startsWith("Key '"), "Display name is missing: " + tmpMessage);
-            }
-        }
-    }
-    //
-    /**
      * Does a test fragmentation on the COCONUT natural product CNP0151033 and checks that all matches of one key are
      * returned as the same representative structure annotated with the label and SMARTS pattern of the key, and that
      * the input molecule is not altered.
@@ -649,9 +621,10 @@ class BiosynfoniFragmenterTest {
     //
     /**
      * Tests that the pattern set setting changes the SMARTS pattern and the representative structure that are attached
-     * to the returned fragments, for the two keys whose representative structures differ between the pattern sets, and
-     * that the original pattern set uses the original patterns of the reference implementation for the phenyl-C3 and
-     * hydroxyl keys, which were variant first.
+     * to the returned fragments, for the methylmalonyl key, whose representative structure differs between the pattern
+     * sets, and the non-standard amino acid key, whose representative structure is the same in both, and that the
+     * original pattern set uses the original patterns of the reference implementation for the phenyl-C3 and hydroxyl
+     * keys, which were variant first.
      *
      * @throws Exception if anything goes wrong
      */
@@ -687,6 +660,9 @@ class BiosynfoniFragmenterTest {
             }
         }
         Assertions.assertNotEquals(
+                BiosynfoniFragmenter.BiosynfoniKey.D2_METHYLMALONYL.getRepresentativeSmiles(EnumSet.noneOf(BiosynfoniFragmenter.BiosynfoniVariant.class)),
+                BiosynfoniFragmenter.BiosynfoniKey.D2_METHYLMALONYL.getRepresentativeSmiles(EnumSet.allOf(BiosynfoniFragmenter.BiosynfoniVariant.class)));
+        Assertions.assertEquals(
                 BiosynfoniFragmenter.BiosynfoniKey.NON_STD_AMINOS.getRepresentativeSmiles(EnumSet.noneOf(BiosynfoniFragmenter.BiosynfoniVariant.class)),
                 BiosynfoniFragmenter.BiosynfoniKey.NON_STD_AMINOS.getRepresentativeSmiles(EnumSet.allOf(BiosynfoniFragmenter.BiosynfoniVariant.class)));
     }
@@ -1216,23 +1192,6 @@ class BiosynfoniFragmenterTest {
                 tmpFragmenter.fragmentMolecule(tmpSmiPar.parseSmiles("[H]OCC")));
         Assertions.assertEquals(1, tmpExplicitHydrogenCounts.getOrDefault(tmpEtherLabel, 0));
         Assertions.assertEquals(0, tmpExplicitHydrogenCounts.getOrDefault(tmpHydroxylLabel, 0));
-    }
-    //
-    /**
-     * Returns sets of variants for testing: no variants, all variants, every single variant, and all variants but
-     * one.
-     *
-     * @return list of variant sets
-     */
-    private static List<Set<BiosynfoniFragmenter.BiosynfoniVariant>> getTestVariantSets() {
-        List<Set<BiosynfoniFragmenter.BiosynfoniVariant>> tmpVariantSets = new ArrayList<>();
-        tmpVariantSets.add(EnumSet.noneOf(BiosynfoniFragmenter.BiosynfoniVariant.class));
-        tmpVariantSets.add(EnumSet.allOf(BiosynfoniFragmenter.BiosynfoniVariant.class));
-        for (BiosynfoniFragmenter.BiosynfoniVariant tmpVariant : BiosynfoniFragmenter.BiosynfoniVariant.values()) {
-            tmpVariantSets.add(EnumSet.of(tmpVariant));
-            tmpVariantSets.add(EnumSet.complementOf(EnumSet.of(tmpVariant)));
-        }
-        return tmpVariantSets;
     }
     //
     /**

@@ -283,18 +283,21 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
         //amino acids
         /**
          * Standard proteinogenic amino acids (free or peptide-bound), pattern taken from the Daylight SMARTS examples;
-         * the pattern matches only the amino nitrogen atom. Represented by glycine. According to the explanation of
-         * the reference implementation, "standard" refers to the 20 standard side chains. The original pattern,
-         * however, does not match residues with a standard side chain whose amino nitrogen atom carries a further
-         * carbon substituent, e.g. N-methylated residues in peptides, or whose carboxy group is esterified, e.g. in
-         * depsipeptides. In the variant pattern set, these residues are matched, since N-methylation and
-         * esterification are modifications of standard amino acids.
+         * the pattern matches only the amino nitrogen atom. Represented by the amino acid construct with a pseudo atom
+         * ("*") as side chain, "NC(*)C(=O)O", which shows the idea of the key rather than a particular amino acid,
+         * since the key, not a particular side chain, identifies the standard amino acids; the pattern itself does not
+         * match it because it checks the side chain. It differs from the representative structure of
+         * {@link #NON_STD_AMINOS}. According to the explanation of the reference implementation, "standard" refers to
+         * the 20 standard side chains. The original pattern, however, does not match residues with a standard side
+         * chain whose amino nitrogen atom carries a further carbon substituent, e.g. N-methylated residues in peptides,
+         * or whose carboxy group is esterified, e.g. in depsipeptides. In the variant pattern set, these residues are
+         * matched, since N-methylation and esterification are modifications of standard amino acids.
          */
         ALL_STD_AMINOS("allstnd_aminos",
                 BiosynfoniVariant.AMINO_ACIDS,
                 "[$([$([NX3H,NX4H2+]),$([NX3](C)(C)(C))]1[CX4H]([CH2][CH2][CH2]1)[CX3](=[OX1])[OX2H,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C))][CX4H2][CX3](=[OX1])[OX2H,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C))][CX4H]([$([CH3X4]),$([CH2X4][CH2X4][CH2X4][NHX3][CH0X3](=[NH2X3+,NHX2+0])[NH2X3]),$([CH2X4][CX3](=[OX1])[NX3H2]),$([CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][SX2H,SX1H0-]),$([CH2X4][CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][#6X3]1:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]1),$([CHX4]([CH3X4])[CH2X4][CH3X4]),$([CH2X4][CHX4]([CH3X4])[CH3X4]),$([CH2X4][CH2X4][CH2X4][CH2X4][NX4+,NX3+0]),$([CH2X4][CH2X4][SX2][CH3X4]),$([CH2X4][cX3]1[cX3H][cX3H][cX3H][cX3H][cX3H]1),$([CH2X4][OX2H]),$([CHX4]([CH3X4])[OX2H]),$([CH2X4][cX3]1[cX3H][nX3H][cX3]2[cX3H][cX3H][cX3H][cX3H][cX3]12),$([CH2X4][cX3]1[cX3H][cX3H][cX3]([OHX2,OH0X1-])[cX3H][cX3H]1),$([CHX4]([CH3X4])[CH3X4])])[CX3](=[OX1])[OX2H,OX1-,N])]",
                 "[$([$([NX3H,NX4H2+]),$([NX3](C)(C)(C))]1[CX4H]([CH2][CH2][CH2]1)[CX3](=[OX1])[OX2,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C)),$([NX3](C)(C)(C))][CX4H2][CX3](=[OX1])[OX2,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C)),$([NX3](C)(C)(C))][CX4H]([$([CH3X4]),$([CH2X4][CH2X4][CH2X4][NHX3][CH0X3](=[NH2X3+,NHX2+0])[NH2X3]),$([CH2X4][CX3](=[OX1])[NX3H2]),$([CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][SX2H,SX1H0-]),$([CH2X4][CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][#6X3]1:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]1),$([CHX4]([CH3X4])[CH2X4][CH3X4]),$([CH2X4][CHX4]([CH3X4])[CH3X4]),$([CH2X4][CH2X4][CH2X4][CH2X4][NX4+,NX3+0]),$([CH2X4][CH2X4][SX2][CH3X4]),$([CH2X4][cX3]1[cX3H][cX3H][cX3H][cX3H][cX3H]1),$([CH2X4][OX2H]),$([CHX4]([CH3X4])[OX2H]),$([CH2X4][cX3]1[cX3H][nX3H][cX3]2[cX3H][cX3H][cX3H][cX3H][cX3]12),$([CH2X4][cX3]1[cX3H][cX3H][cX3]([OHX2,OH0X1-])[cX3H][cX3H]1),$([CHX4]([CH3X4])[CH3X4])])[CX3](=[OX1])[OX2,OX1-,N])]",
-                "NCC(=O)O"),
+                "NC(*)C(=O)O"),
         /**
          * Non-standard amino acids, i.e. alpha-amino acids that are not matched by {@link #ALL_STD_AMINOS}; the
          * pattern matches only the amino nitrogen atom. According to the explanation of the reference implementation,
@@ -303,15 +306,16 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
          * with a standard side chain but a modified amino or carboxy group are matched, e.g. alanine methyl ester, and
          * no amino acid with a non-standard side chain, e.g. ornithine or 2-aminobutyric acid. In the variant pattern
          * set, the first part describes a generic alpha-amino acid, including alpha,alpha-disubstituted ones like
-         * 2-aminoisobutyric acid. Represented by alanine methyl ester in the original and by 2-aminobutyric acid in
-         * the variant pattern set.
+         * 2-aminoisobutyric acid. Represented by the amino acid construct with two pseudo atoms ("*") at the alpha
+         * carbon atom, "NC(*)(*)C(=O)O", in both pattern sets, which shows the idea of the key rather than a particular
+         * amino acid and distinguishes it from the representative structure of {@link #ALL_STD_AMINOS} with one pseudo
+         * atom; the original pattern does not match it because it requires a standard side chain.
          */
         NON_STD_AMINOS("nonstnd_aminos",
                 BiosynfoniVariant.AMINO_ACIDS,
                 "[$([NX3,NX4+][CX4H]([$([CH3X4]),$([CH2X4][CH2X4][CH2X4][NHX3][CH0X3](=[NH2X3+,NHX2+0])[NH2X3]),$([CH2X4][CX3](=[OX1])[NX3H2]),$([CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][SX2H,SX1H0-]),$([CH2X4][CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][#6X3]1:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]1),$([CHX4]([CH3X4])[CH2X4][CH3X4]),$([CH2X4][CHX4]([CH3X4])[CH3X4]),$([CH2X4][CH2X4][CH2X4][CH2X4][NX4+,NX3+0]),$([CH2X4][CH2X4][SX2][CH3X4]),$([CH2X4][cX3]1[cX3H][cX3H][cX3H][cX3H][cX3H]1),$([CH2X4][OX2H]),$([CHX4]([CH3X4])[OX2H]),$([CH2X4][cX3]1[cX3H][nX3H][cX3]2[cX3H][cX3H][cX3H][cX3H][cX3]12),$([CH2X4][cX3]1[cX3H][cX3H][cX3]([OHX2,OH0X1-])[cX3H][cX3H]1),$([CHX4]([CH3X4])[CH3X4])])[CX3](=[OX1])[O,N]);!$([$([$([NX3H,NX4H2+]),$([NX3](C)(C)(C))]1[CX4H]([CH2][CH2][CH2]1)[CX3](=[OX1])[OX2H,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C))][CX4H2][CX3](=[OX1])[OX2H,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C))][CX4H]([$([CH3X4]),$([CH2X4][CH2X4][CH2X4][NHX3][CH0X3](=[NH2X3+,NHX2+0])[NH2X3]),$([CH2X4][CX3](=[OX1])[NX3H2]),$([CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][SX2H,SX1H0-]),$([CH2X4][CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][#6X3]1:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]1),$([CHX4]([CH3X4])[CH2X4][CH3X4]),$([CH2X4][CHX4]([CH3X4])[CH3X4]),$([CH2X4][CH2X4][CH2X4][CH2X4][NX4+,NX3+0]),$([CH2X4][CH2X4][SX2][CH3X4]),$([CH2X4][cX3]1[cX3H][cX3H][cX3H][cX3H][cX3H]1),$([CH2X4][OX2H]),$([CHX4]([CH3X4])[OX2H]),$([CH2X4][cX3]1[cX3H][nX3H][cX3]2[cX3H][cX3H][cX3H][cX3H][cX3]12),$([CH2X4][cX3]1[cX3H][cX3H][cX3]([OHX2,OH0X1-])[cX3H][cX3H]1),$([CHX4]([CH3X4])[CH3X4])])[CX3](=[OX1])[OX2H,OX1-,N])])]",
                 "[$([NX3,NX4+][CX4;H1,H0]([*])[CX3](=[OX1])[O,N]);!$([$([$([NX3H,NX4H2+]),$([NX3](C)(C)(C))]1[CX4H]([CH2][CH2][CH2]1)[CX3](=[OX1])[OX2,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C)),$([NX3](C)(C)(C))][CX4H2][CX3](=[OX1])[OX2,OX1-,N]),$([$([NX3H2,NX4H3+]),$([NX3H](C)(C)),$([NX3](C)(C)(C))][CX4H]([$([CH3X4]),$([CH2X4][CH2X4][CH2X4][NHX3][CH0X3](=[NH2X3+,NHX2+0])[NH2X3]),$([CH2X4][CX3](=[OX1])[NX3H2]),$([CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][SX2H,SX1H0-]),$([CH2X4][CH2X4][CX3](=[OX1])[OH0-,OH]),$([CH2X4][#6X3]1:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]:[$([#7X3H+,#7X2H0+0]:[#6X3H]:[#7X3H]),$([#7X3H])]:[#6X3H]1),$([CHX4]([CH3X4])[CH2X4][CH3X4]),$([CH2X4][CHX4]([CH3X4])[CH3X4]),$([CH2X4][CH2X4][CH2X4][CH2X4][NX4+,NX3+0]),$([CH2X4][CH2X4][SX2][CH3X4]),$([CH2X4][cX3]1[cX3H][cX3H][cX3H][cX3H][cX3H]1),$([CH2X4][OX2H]),$([CHX4]([CH3X4])[OX2H]),$([CH2X4][cX3]1[cX3H][nX3H][cX3]2[cX3H][cX3H][cX3H][cX3H][cX3]12),$([CH2X4][cX3]1[cX3H][cX3H][cX3]([OHX2,OH0X1-])[cX3H][cX3H]1),$([CHX4]([CH3X4])[CH3X4])])[CX3](=[OX1])[OX2,OX1-,N])])]",
-                "COC(=O)C(C)N",
-                "CCC(N)C(=O)O"),
+                "NC(*)(*)C(=O)O"),
         //sugar derivatives
         /**
          * Open-chain hexose, linear chain of six carbon atoms that each carry an oxygen atom. In the variant pattern
@@ -456,27 +460,30 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
                 "*C"),
         //phosphorus- and sulfur-containing groups
         /**
-         * Phosphorus atom bonded to an oxygen atom. The original pattern "P~O" matches every phosphorus-oxygen pair,
-         * so that one phosphate group is counted four times, although the explanation of the reference implementation
+         * Phosphorus atom bonded to an oxygen atom. The original pattern "P~O" matches every phosphorus-oxygen pair, so
+         * that one phosphate group is counted four times, although the explanation of the reference implementation
          * states that additional oxygen atoms are not matched. In the variant pattern set, only the phosphorus atom is
-         * matched, so that every phosphorus atom bonded to at least one oxygen atom is counted once.
+         * matched, so that every phosphorus atom bonded to at least one oxygen atom is counted once. Represented by a
+         * phosphorus atom bonded to an oxygen atom without hydrogen atoms ("[O]P"), so that the oxygen atom is not
+         * shown as a hydroxyl group.
          */
         PHOSPHATE("phosphate_2",
                 BiosynfoniVariant.PHOSPHATE_SULFONATE,
                 "P~O",
                 "[P;$(*~[#8])]",
-                "OP"),
+                "[O]P"),
         /**
          * Sulfur atom bonded to an oxygen atom, e.g. in sulfoxides, sulfones, sulfonates, and sulfates. The original
          * pattern "S~O" matches every sulfur-oxygen pair, e.g. four times for one sulfate group. In the variant
          * pattern set, only the sulfur atom is matched, so that every sulfur atom bonded to at least one oxygen atom
-         * is counted once.
+         * is counted once. Represented by a sulfur atom bonded to an oxygen atom without hydrogen atoms ("[O]S"), so
+         * that the oxygen atom is not shown as a hydroxyl group.
          */
         SULFONATE("sulfonate_2",
                 BiosynfoniVariant.PHOSPHATE_SULFONATE,
                 "S~O",
                 "[S;$(*~[#8])]",
-                "OS"),
+                "[O]S"),
         //halides
         /**
          * Fluorine atom.
