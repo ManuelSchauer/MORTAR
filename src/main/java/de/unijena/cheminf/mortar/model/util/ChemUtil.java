@@ -95,6 +95,15 @@ public final class ChemUtil {
      * {@link #isInAlternatingRing(IAtomContainer, IBond, RingSearch)}.
      */
     private static final int MAX_ALTERNATING_RING_SEARCH_STEPS = 10_000;
+
+    /**
+     * Maximum length (number of bonds) of the paths in the search for a ring of alternating single and double bonds in
+     * {@link #isInAlternatingRing(IAtomContainer, IBond, RingSearch)}, i.e. maximum recursion depth of
+     * {@link #hasAlternatingPath(IAtomContainer, RingSearch, int, int, boolean, boolean, IBond, boolean[], int[], int)}.
+     * It keeps the depth far below the limit of bond visits, so that the search cannot overflow the stack on very large
+     * conjugated ring systems.
+     */
+    private static final int MAX_ALTERNATING_RING_SEARCH_DEPTH = 1_000;
     //</editor-fold>
     //
     //<editor-fold desc="Private constructor" defaultstate="collapsed">
@@ -1046,12 +1055,16 @@ public final class ChemUtil {
      * whether the double bonds can be shifted along this ring to obtain another Kekulé structure. Bonds with aromaticity
      * flag may act as single or double bonds, since their bond orders are not written with aromatic symbols and may be
      * unset. Only ring bonds are regarded. The search runs over the simple paths between the two atoms of the bond; if
-     * it exceeds {@link #MAX_ALTERNATING_RING_SEARCH_STEPS} bond visits, true is returned.
+     * it exceeds {@link #MAX_ALTERNATING_RING_SEARCH_STEPS} bond visits or a path reaches
+     * {@link #MAX_ALTERNATING_RING_SEARCH_DEPTH} bonds, true is returned. True is the safe answer here: the molecule is
+     * then written with the bond orders of its SMILES code without aromatic symbols, which does not change the result
+     * if the bond orders were the same in all Kekulé structures.
      *
      * @param aMolecule the atom container the bond belongs to
      * @param aBond single or double bond in a ring
      * @param aRingSearch ring search of the atom container
-     * @return true if the bond lies in a ring of alternating single and double bonds (or if the search is too long)
+     * @return true if the bond lies in a ring of alternating single and double bonds (or if the search is too long or
+     *         too deep)
      */
     private static boolean isInAlternatingRing(IAtomContainer aMolecule, IBond aBond, RingSearch aRingSearch) {
         boolean[] tmpIsVisitedArray = new boolean[aMolecule.getAtomCount()];
@@ -1061,12 +1074,14 @@ public final class ChemUtil {
         //a single bond is followed by a double bond and vice versa; the ring is closed by a bond of the same kind
         boolean tmpIsSingleBond = aBond.getOrder() == IBond.Order.SINGLE;
         return ChemUtil.hasAlternatingPath(aMolecule, aRingSearch, tmpStartIndex, aMolecule.indexOf(aBond.getBegin()),
-                tmpIsSingleBond, tmpIsSingleBond, aBond, tmpIsVisitedArray, tmpRemainingSteps);
+                tmpIsSingleBond, tmpIsSingleBond, aBond, tmpIsVisitedArray, tmpRemainingSteps, 0);
     }
 
     /**
      * Depth-first search for a simple path of alternating single and double ring bonds from the given atom to the target
-     * atom, see {@link #isInAlternatingRing(IAtomContainer, IBond, RingSearch)}.
+     * atom, see {@link #isInAlternatingRing(IAtomContainer, IBond, RingSearch)}. The recursion depth is the length of
+     * the current path; if it reaches {@link #MAX_ALTERNATING_RING_SEARCH_DEPTH}, true is returned, like if the number
+     * of bond visits is exceeded.
      *
      * @param aMolecule the atom container
      * @param aRingSearch ring search of the atom container
@@ -1077,12 +1092,16 @@ public final class ChemUtil {
      * @param anExcludedBond the bond whose ring is searched, it is not part of the path
      * @param anIsVisitedArray atoms on the current path
      * @param aRemainingSteps remaining number of bond visits, as single element of an array
-     * @return true if such a path exists (or the number of bond visits is exceeded)
+     * @param aPathLength number of bonds of the current path from the start atom to the given atom
+     * @return true if such a path exists (or the number of bond visits is exceeded or the path is too long)
      */
     private static boolean hasAlternatingPath(IAtomContainer aMolecule, RingSearch aRingSearch, int anAtomIndex,
                                               int aTargetIndex, boolean isDoubleBondRequired,
                                               boolean isPathEndingWithDoubleBond, IBond anExcludedBond,
-                                              boolean[] anIsVisitedArray, int[] aRemainingSteps) {
+                                              boolean[] anIsVisitedArray, int[] aRemainingSteps, int aPathLength) {
+        if (aPathLength >= ChemUtil.MAX_ALTERNATING_RING_SEARCH_DEPTH) {
+            return true;
+        }
         IAtom tmpAtom = aMolecule.getAtom(anAtomIndex);
         for (IBond tmpBond : aMolecule.getConnectedBondsList(tmpAtom)) {
             if (--aRemainingSteps[0] < 0) {
@@ -1109,7 +1128,7 @@ public final class ChemUtil {
             }
             anIsVisitedArray[tmpNeighbourIndex] = true;
             if (ChemUtil.hasAlternatingPath(aMolecule, aRingSearch, tmpNeighbourIndex, aTargetIndex, !isDoubleBondRequired,
-                    isPathEndingWithDoubleBond, anExcludedBond, anIsVisitedArray, aRemainingSteps)) {
+                    isPathEndingWithDoubleBond, anExcludedBond, anIsVisitedArray, aRemainingSteps, aPathLength + 1)) {
                 return true;
             }
             anIsVisitedArray[tmpNeighbourIndex] = false;
@@ -1160,7 +1179,9 @@ public final class ChemUtil {
      * canonical atom order is the same as in the SMILES code with aromatic symbols created from the clone afterwards;
      * the bond orders are transferred via the output order of the atoms. Null is returned if the clone cannot be
      * kekulized, the SMILES code cannot be created or parsed, or the bond order of a bond that belongs to a stereo
-     * element would change.
+     * element would change. A molecule that cannot be kekulized or cloned is expected and only logged at level FINE;
+     * an unexpected runtime exception is logged as a warning, since the SMILES code with aromatic symbols then keeps
+     * the double bond placement of the given atom container.
      *
      * @param aMolecule the atom container to clone, it is not altered
      * @param aFlavor SMILES flavor that the SMILES code with aromatic symbols will be created with
@@ -1196,9 +1217,14 @@ public final class ChemUtil {
                 tmpBond.setOrder(tmpKekuleBond.getOrder());
             }
             return tmpClone;
-        } catch (CDKException | CloneNotSupportedException | RuntimeException anException) {
+        } catch (CDKException | CloneNotSupportedException anException) {
             ChemUtil.LOGGER.log(Level.FINE, String.format("Canonical bond orders could not be determined for molecule %s: %s",
                     aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY), anException));
+            return null;
+        } catch (RuntimeException anException) {
+            ChemUtil.LOGGER.log(Level.WARNING, String.format("Canonical bond orders could not be determined for molecule %s,"
+                    + " the SMILES code is created with the given bond orders: %s",
+                    aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY), anException), anException);
             return null;
         }
     }
