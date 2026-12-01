@@ -194,9 +194,10 @@ class ChemUtilKekuleSmilesTest {
     //
     /**
      * Molecules with aromaticity flags in some rings only: the rings without flags get the canonical double bond
-     * placement, the flagged rings keep their aromatic symbols. Note: the two rings must not be constitutionally
-     * equivalent here (e.g. biphenyl with one flagged ring), since the canonical atom order does not regard the
-     * aromaticity flags and the order of two such rings would then depend on the atom order of the input.
+     * placement, the flagged rings keep their aromatic symbols. Note: the two rings are not constitutionally equivalent
+     * here; constitutionally equivalent rings of which only one is flagged (e.g. biphenyl with one flagged ring), whose
+     * order the canonical atom order of the SmilesGenerator does not determine, are tested in
+     * {@link ChemUtilAtomOrderSmilesTest}.
      *
      * @throws Exception if anything goes wrong
      */
@@ -306,6 +307,11 @@ class ChemUtilKekuleSmilesTest {
      * fragmenter (default settings) must not list one compound under two SMILES codes. Compound identity: the
      * non-standard InChI with fixed hydrogen layer (and stereo layers if stereochemistry is regarded), created by the
      * CDK InChI module from the parsed fragment SMILES code.
+     * <p>The tutorial data set of the repository is read directly instead of a copy in the test resources, since it is
+     * a real natural product data set of several megabytes that is already part of the repository. The test therefore
+     * only requires that the import is not empty and does not depend on the exact number of molecules; the minimum
+     * number of alternative Kekulé structures (more than 500) refers to the current version of the tutorial data set
+     * (583 molecules).</p>
      *
      * @throws Exception if anything goes wrong
      */
@@ -316,7 +322,7 @@ class ChemUtilKekuleSmilesTest {
             SettingsContainer tmpSettings = new SettingsContainer();
             tmpSettings.setKeepAtomContainerInDataModelSetting(true);
             List<MoleculeDataModel> tmpMolecules = new Importer(tmpSettings).importMoleculeFile(tmpFile, tmpIsStereo, true, false);
-            Assertions.assertEquals(583, tmpMolecules.size());
+            Assertions.assertFalse(tmpMolecules.isEmpty());
             Random tmpRandom = new Random(ChemUtilKekuleSmilesTest.SEED);
             List<String> tmpFailures = new ArrayList<>();
             int tmpAlternativesCount = 0;
