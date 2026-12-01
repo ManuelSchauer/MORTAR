@@ -30,17 +30,21 @@ import de.unijena.cheminf.mortar.model.util.ChemUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.openscience.cdk.aromaticity.Aromaticity;
+import org.openscience.cdk.exception.CDKException;
 import org.openscience.cdk.graph.ConnectivityChecker;
 import org.openscience.cdk.graph.Cycles;
+import org.openscience.cdk.inchi.InChIGenerator;
+import org.openscience.cdk.inchi.InChIGeneratorFactory;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.interfaces.IPseudoAtom;
 import org.openscience.cdk.interfaces.IStereoElement;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
+import org.openscience.cdk.smiles.SmiFlavor;
+import org.openscience.cdk.smiles.SmilesGenerator;
 import org.openscience.cdk.smiles.SmilesParser;
 import org.openscience.cdk.stereo.DoubleBondStereochemistry;
-import org.openscience.cdk.stereo.Stereocenters;
 import org.openscience.cdk.stereo.TetrahedralChirality;
 import org.openscience.cdk.tools.manipulator.AtomContainerManipulator;
 
@@ -54,6 +58,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+
+import io.github.dan2097.jnainchi.InchiStatus;
 
 /**
  * Integration tests for {@link AlkylStructureFragmenter}.
@@ -111,6 +117,20 @@ public class AlkylStructureFragmenterIntegrationTest {
             //disconnected input
             "CCCC.CCCCCCCC", "CC(C)C.C1CCCCC1C1CCCCC1"
     };
+    /**
+     * Stereo test structures: tetrahedral stereocenters (also para stereocenters in isolated and fused ring systems,
+     * e.g. cis- and trans-decalin), double bond stereo (also the same molecules in different notations, in which the
+     * stereo elements refer to different substituents), and stereocenters that are no longer stereogenic in their
+     * fragment.
+     */
+    private static final String[] STEREO_SMILES = {
+            "C[C@@H]1C[C@@H](C)[C@@H](C)C1", "C[C@H](CC)CCC", "CC[C@@H](C)[C@H](C)CC", "C/C=C/C", "C/C=C\\C",
+            "C/C=C/C=C/C", "CC/C=C(/C)CC", "C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC[C@@H]4[C@@]3(CCCC4)C)C",
+            "CCCC[C@H](C)[C@H]1CC[C@]2(C)[C@H](CC[C@@H]2[C@H]1C)[C@H](C)CCCC(C)C", "C[C@@H](c1ccccc1)CC",
+            "C(=C/c1ccccc1)\\c1ccccc1", "C[C@H]1CC[C@@H](C(C)C)CC1", "C[C@@H]1CC[C@H](C)C1/C=C/C",
+            "C1CC[C@H]2CCCC[C@@H]2C1", "C1CC[C@H]2CCCC[C@H]2C1", "C[C@H]1CC[C@H]2CCCC[C@@H]2C1", "C1C[C@H]2CCC[C@@H]2C1",
+            "CC(C)(C)[C@H]1CC[C@@H](C(C)(C)C)CC1", "CC[C@H]1CC[C@H](C(C)(C)C)CC1",
+            "C=C/C(C)=C/C=C", "C\\C(C=C)=C/C=C", "CC(/C=C)=C\\C=C", "CC(=C\\c1ccccc1)/c1ccccc1", "C/C(=C\\c1ccccc1)c1ccccc1"};
     /**
      * Aromaticity model used to normalize fragment SMILES.
      */
@@ -200,16 +220,7 @@ public class AlkylStructureFragmenterIntegrationTest {
      */
     @Test
     public void stereoChemistryTest() throws Exception {
-        String[] tmpStereoSmiles = {
-                "C[C@@H]1C[C@@H](C)[C@@H](C)C1", "C[C@H](CC)CCC", "CC[C@@H](C)[C@H](C)CC", "C/C=C/C", "C/C=C\\C",
-                "C/C=C/C=C/C", "CC/C=C(/C)CC", "C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC[C@@H]4[C@@]3(CCCC4)C)C",
-                "CCCC[C@H](C)[C@H]1CC[C@]2(C)[C@H](CC[C@@H]2[C@H]1C)[C@H](C)CCCC(C)C", "C[C@@H](c1ccccc1)CC",
-                "C(=C/c1ccccc1)\\c1ccccc1", "C[C@H]1CC[C@@H](C(C)C)CC1", "C[C@@H]1CC[C@H](C)C1/C=C/C"};
-        List<IAtomContainer> tmpMolecules = new ArrayList<>();
-        SmilesParser tmpParser = new SmilesParser(SilentChemObjectBuilder.getInstance());
-        for (String tmpSmiles : tmpStereoSmiles) {
-            tmpMolecules.add(tmpParser.parseSmiles(tmpSmiles));
-        }
+        List<IAtomContainer> tmpMolecules = this.loadStereoTestMolecules();
         AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.clear();
         List<String> tmpViolations = new ArrayList<>();
         for (AlkylStructureFragmenter tmpASF : this.createAllSettingCombinations()) {
@@ -224,6 +235,35 @@ public class AlkylStructureFragmenterIntegrationTest {
         tmpViolations.forEach(System.out::println);
         Assertions.assertTrue(AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.getOrDefault("tetrahedral centers expected in fragments", 0) > 0);
         Assertions.assertTrue(AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.getOrDefault("double bond stereo expected in fragments", 0) > 0);
+        Assertions.assertTrue(tmpViolations.isEmpty(), () -> tmpViolations.size() + " violations:\n"
+                + String.join("\n", tmpViolations.subList(0, Math.min(tmpViolations.size(), 200))));
+    }
+
+    /**
+     * Checks that the transferred stereo chemistry does not depend on the notation of the input: the unique stereo
+     * SMILES of the fragments of every stereo test molecule are compared with those of copies in random notations, in
+     * which the atoms are ordered differently and the stereo elements refer to different substituents.
+     *
+     * @throws Exception if the test structures cannot be read
+     */
+    @Test
+    public void stereoAtomOrderInvarianceTest() throws Exception {
+        List<String> tmpViolations = new ArrayList<>();
+        Random tmpRandom = new Random(42);
+        for (AlkylStructureFragmenter tmpASF : this.createAllSettingCombinations()) {
+            for (IAtomContainer tmpMolecule : this.loadStereoTestMolecules()) {
+                List<String> tmpExpected = this.fragmentToSortedStereoSmiles(tmpASF, tmpMolecule);
+                for (int i = 0; i < AlkylStructureFragmenterIntegrationTest.PERMUTATION_COUNT; i++) {
+                    List<String> tmpActual = this.fragmentToSortedStereoSmiles(tmpASF, this.copyWithPermutedAtoms(tmpMolecule, tmpRandom));
+                    if (!tmpExpected.equals(tmpActual)) {
+                        tmpViolations.add(String.format("%s [%s]: %s vs. permuted %s", ChemUtil.createUniqueSmiles(tmpMolecule, true),
+                                this.describeSettings(tmpASF), tmpExpected, tmpActual));
+                        break;
+                    }
+                }
+            }
+        }
+        tmpViolations.forEach(System.out::println);
         Assertions.assertTrue(tmpViolations.isEmpty(), () -> tmpViolations.size() + " violations:\n"
                 + String.join("\n", tmpViolations.subList(0, Math.min(tmpViolations.size(), 200))));
     }
@@ -463,10 +503,10 @@ public class AlkylStructureFragmenterIntegrationTest {
         }
         //fragment index of every input atom
         int[] tmpFragmentIndex = new int[aMolecule.getAtomCount()];
-        for (int f = 0; f < aFragmentList.size(); f++) {
-            for (IAtom tmpAtom : aFragmentList.get(f).atoms()) {
+        for (int tmpFragmentNumber = 0; tmpFragmentNumber < aFragmentList.size(); tmpFragmentNumber++) {
+            for (IAtom tmpAtom : aFragmentList.get(tmpFragmentNumber).atoms()) {
                 if (!this.isPseudo(tmpAtom)) {
-                    tmpFragmentIndex[(int) tmpAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY)] = f;
+                    tmpFragmentIndex[(int) tmpAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY)] = tmpFragmentNumber;
                 }
             }
         }
@@ -507,7 +547,20 @@ public class AlkylStructureFragmenterIntegrationTest {
                     continue;
                 }
                 IAtomContainer tmpFragment = aFragmentList.get(tmpFragmentIndex[tmpFocus]);
-                if (!this.isStereocenterInFragment(tmpFragment, tmpFocus)) {
+                IAtom[] tmpExpectedLigands = new IAtom[tmpInputCarriers.size()];
+                for (int i = 0; i < tmpExpectedLigands.length; i++) {
+                    tmpExpectedLigands[i] = this.getFragmentAtom(tmpFragment, tmpInputCarriers.get(i));
+                }
+                Boolean tmpIsStereogenic = this.isStereogenicInFragment(tmpFragment, new TetrahedralChirality(
+                        this.getFragmentAtom(tmpFragment, tmpFocus), tmpExpectedLigands, tmpChirality.getStereo()));
+                if (tmpIsStereogenic == null) {
+                    //e.g. fragments with pseudo atoms, both results are accepted
+                    AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.merge("tetrahedral centers not checkable (no InChI)", 1, Integer::sum);
+                    tmpUnmatchedFragmentElements.removeIf(tmpElement -> tmpElement instanceof TetrahedralChirality tmpCandidate
+                            && Integer.valueOf(tmpFocus).equals(tmpCandidate.getChiralAtom().getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY)));
+                    continue;
+                }
+                if (!tmpIsStereogenic) {
                     //substituents became identical by fragmentation, the stereo element has to be removed
                     AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.merge("tetrahedral centers no longer stereocenters in fragment", 1, Integer::sum);
                     continue;
@@ -543,19 +596,49 @@ public class AlkylStructureFragmenterIntegrationTest {
                 int tmpEnd = aMolecule.indexOf(tmpFocusBond.getEnd());
                 IBond[] tmpCarrierBonds = tmpDoubleBondStereo.getBonds();
                 boolean tmpIsComplete = tmpBegin >= 0 && tmpEnd >= 0 && aUsedBondKeys.contains(this.atomPairKey(tmpBegin, tmpEnd));
+                //substituent on each side: the one of the input element or, if it is cut, the other kept substituent of
+                // the same atom, which lies on the opposite side of the double bond
                 int[] tmpSubstituents = new int[2];
-                for (int i = 0; i < 2; i++) {
+                int tmpReplacementCount = 0;
+                for (int i = 0; i < 2 && tmpIsComplete; i++) {
                     IAtom tmpSideAtom = i == 0 ? tmpFocusBond.getBegin() : tmpFocusBond.getEnd();
                     int tmpSideIndex = aMolecule.indexOf(tmpSideAtom);
+                    int tmpOtherSideIndex = i == 0 ? tmpEnd : tmpBegin;
                     tmpSubstituents[i] = aMolecule.indexOf(tmpCarrierBonds[i].getOther(tmpSideAtom));
-                    tmpIsComplete &= tmpSubstituents[i] >= 0 && aUsedBondKeys.contains(this.atomPairKey(tmpSideIndex, tmpSubstituents[i]));
+                    if (tmpSubstituents[i] < 0 || !aUsedBondKeys.contains(this.atomPairKey(tmpSideIndex, tmpSubstituents[i]))) {
+                        int tmpCutSubstituent = tmpSubstituents[i];
+                        tmpSubstituents[i] = -1;
+                        for (IAtom tmpNeighbor : tmpSideAtom.neighbors()) {
+                            int tmpNeighborIndex = aMolecule.indexOf(tmpNeighbor);
+                            if (tmpNeighborIndex != tmpOtherSideIndex && tmpNeighborIndex != tmpCutSubstituent
+                                    && aUsedBondKeys.contains(this.atomPairKey(tmpSideIndex, tmpNeighborIndex))) {
+                                tmpSubstituents[i] = tmpNeighborIndex;
+                                tmpReplacementCount++;
+                                break;
+                            }
+                        }
+                        tmpIsComplete = tmpSubstituents[i] >= 0;
+                    }
                 }
                 if (!tmpIsComplete) {
                     AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.merge("double bond stereo with cut substituents (not transferable)", 1, Integer::sum);
                     continue;
                 }
                 IAtomContainer tmpFragment = aFragmentList.get(tmpFragmentIndex[tmpBegin]);
-                if (!this.isStereocenterInFragment(tmpFragment, tmpBegin) || !this.isStereocenterInFragment(tmpFragment, tmpEnd)) {
+                IAtom tmpFragmentBegin = this.getFragmentAtom(tmpFragment, tmpBegin);
+                IAtom tmpFragmentEnd = this.getFragmentAtom(tmpFragment, tmpEnd);
+                DoubleBondStereochemistry tmpExpectedStereo = new DoubleBondStereochemistry(tmpFragment.getBond(tmpFragmentBegin, tmpFragmentEnd),
+                        new IBond[]{tmpFragment.getBond(tmpFragmentBegin, this.getFragmentAtom(tmpFragment, tmpSubstituents[0])),
+                                tmpFragment.getBond(tmpFragmentEnd, this.getFragmentAtom(tmpFragment, tmpSubstituents[1]))},
+                        tmpReplacementCount % 2 == 0 ? tmpDoubleBondStereo.getStereo() : tmpDoubleBondStereo.getStereo().invert());
+                Boolean tmpIsStereogenic = this.isStereogenicInFragment(tmpFragment, tmpExpectedStereo);
+                if (tmpIsStereogenic == null) {
+                    AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.merge("double bond stereo not checkable (no InChI)", 1, Integer::sum);
+                    tmpUnmatchedFragmentElements.removeIf(tmpElement -> tmpElement instanceof DoubleBondStereochemistry tmpCandidate
+                            && tmpCandidate.getStereoBond().contains(tmpFragmentBegin) && tmpCandidate.getStereoBond().contains(tmpFragmentEnd));
+                    continue;
+                }
+                if (!tmpIsStereogenic) {
                     AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.merge("double bonds no longer stereogenic in fragment", 1, Integer::sum);
                     continue;
                 }
@@ -587,7 +670,7 @@ public class AlkylStructureFragmenterIntegrationTest {
                     tmpFragmentSubstituents[tmpIsSameOrientation ? i : 1 - i] = tmpOtherIndex == null ? -1 : tmpOtherIndex;
                 }
                 int tmpFlips = (tmpFragmentSubstituents[0] == tmpSubstituents[0] ? 0 : 1) + (tmpFragmentSubstituents[1] == tmpSubstituents[1] ? 0 : 1);
-                if ((tmpDoubleBondStereo.getConfigOrder() == tmpFragmentStereo.getConfigOrder()) != (tmpFlips % 2 == 0)) {
+                if ((tmpExpectedStereo.getConfigOrder() == tmpFragmentStereo.getConfigOrder()) != (tmpFlips % 2 == 0)) {
                     tmpViolations.add(String.format("%s: configuration of double bond %d=%d inverted", aContext, tmpBegin, tmpEnd));
                 } else {
                     AlkylStructureFragmenterIntegrationTest.STEREO_STATISTICS.merge("double bond stereo transferred correctly", 1, Integer::sum);
@@ -603,20 +686,87 @@ public class AlkylStructureFragmenterIntegrationTest {
     }
 
     /**
-     * Checks with the symmetry based stereocenter detection of the CDK whether the input atom with the given index is a
-     * stereocenter in the given fragment (on a copy with recalculated implicit hydrogen counts).
+     * Returns the atom of the given fragment that corresponds to the input atom with the given index.
      *
      * @param aFragment fragment containing the atom
      * @param anInputAtomIndex index of the atom in the input molecule
-     * @return true if the atom is a stereocenter in the fragment
+     * @return the fragment atom
      */
-    private boolean isStereocenterInFragment(IAtomContainer aFragment, int anInputAtomIndex) {
-        for (int i = 0; i < aFragment.getAtomCount(); i++) {
-            if (Integer.valueOf(anInputAtomIndex).equals(aFragment.getAtom(i).getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY))) {
-                return Stereocenters.of(aFragment).isStereocenter(i);
+    private IAtom getFragmentAtom(IAtomContainer aFragment, int anInputAtomIndex) {
+        for (IAtom tmpAtom : aFragment.atoms()) {
+            if (Integer.valueOf(anInputAtomIndex).equals(tmpAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY))) {
+                return tmpAtom;
             }
         }
-        return false;
+        throw new IllegalArgumentException("Input atom " + anInputAtomIndex + " is not part of the fragment");
+    }
+
+    /**
+     * Checks with InChI, independently of the stereocenter detection used by the fragmenter, whether the given stereo
+     * element (built on the atoms and bonds of the given fragment) describes a stereogenic unit of the fragment: the
+     * standard InChI of the fragment with this element differs from the one with this element inverted. The other
+     * stereo elements of the fragment are kept, an element of the fragment with the same focus is replaced.
+     *
+     * @param aFragment the fragment
+     * @param anElement stereo element on the atoms and bonds of the fragment
+     * @return true if the element is stereogenic, null if no InChI can be generated (e.g. for pseudo atoms)
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Boolean isStereogenicInFragment(IAtomContainer aFragment, IStereoElement anElement) {
+        String[] tmpInChIs = new String[2];
+        for (int tmpVariant = 0; tmpVariant < 2; tmpVariant++) {
+            IAtomContainer tmpCopy;
+            try {
+                tmpCopy = aFragment.clone();
+            } catch (CloneNotSupportedException anException) {
+                return null;
+            }
+            Map<IAtom, IAtom> tmpAtomMap = new HashMap<>();
+            for (int i = 0; i < aFragment.getAtomCount(); i++) {
+                tmpAtomMap.put(aFragment.getAtom(i), tmpCopy.getAtom(i));
+            }
+            Map<IBond, IBond> tmpBondMap = new HashMap<>();
+            for (int i = 0; i < aFragment.getBondCount(); i++) {
+                tmpBondMap.put(aFragment.getBond(i), tmpCopy.getBond(i));
+            }
+            IStereoElement tmpMappedElement = anElement.map(tmpAtomMap, tmpBondMap);
+            if (tmpVariant == 1) {
+                tmpMappedElement.setConfigOrder(tmpMappedElement.getConfigOrder() == IStereoElement.LEFT ? IStereoElement.RIGHT : IStereoElement.LEFT);
+            }
+            List<IStereoElement> tmpElements = new ArrayList<>();
+            for (IStereoElement tmpElement : tmpCopy.stereoElements()) {
+                if (!tmpElement.getFocus().equals(tmpMappedElement.getFocus())) {
+                    tmpElements.add(tmpElement);
+                }
+            }
+            tmpElements.add(tmpMappedElement);
+            tmpCopy.setStereoElements(tmpElements);
+            tmpInChIs[tmpVariant] = this.createInChI(tmpCopy);
+            if (tmpInChIs[tmpVariant] == null) {
+                return null;
+            }
+        }
+        return !tmpInChIs[0].equals(tmpInChIs[1]);
+    }
+
+    /**
+     * Creates the standard InChI of the given molecule.
+     *
+     * @param aMolecule molecule
+     * @return the InChI, null if it cannot be generated
+     */
+    private String createInChI(IAtomContainer aMolecule) {
+        for (IAtom tmpAtom : aMolecule.atoms()) {
+            if (this.isPseudo(tmpAtom)) {
+                return null;
+            }
+        }
+        try {
+            InChIGenerator tmpGenerator = InChIGeneratorFactory.getInstance().getInChIGenerator(aMolecule);
+            return tmpGenerator.getStatus() == InchiStatus.ERROR ? null : tmpGenerator.getInchi();
+        } catch (CDKException anException) {
+            return null;
+        }
     }
 
     /**
@@ -662,9 +812,9 @@ public class AlkylStructureFragmenterIntegrationTest {
         List<Integer> tmpWorkList = new ArrayList<>(aSecondList);
         int tmpSwaps = 0;
         for (int i = 0; i < aFirstList.size(); i++) {
-            int j = tmpWorkList.indexOf(aFirstList.get(i));
-            if (j != i) {
-                Collections.swap(tmpWorkList, i, j);
+            int tmpIndex = tmpWorkList.indexOf(aFirstList.get(i));
+            if (tmpIndex != i) {
+                Collections.swap(tmpWorkList, i, tmpIndex);
                 tmpSwaps++;
             }
         }
@@ -775,10 +925,10 @@ public class AlkylStructureFragmenterIntegrationTest {
         }
         //fragment index of every input atom
         int[] tmpFragmentIndex = new int[tmpAtomCount];
-        for (int f = 0; f < aFragmentList.size(); f++) {
-            for (IAtom tmpAtom : aFragmentList.get(f).atoms()) {
+        for (int tmpFragmentNumber = 0; tmpFragmentNumber < aFragmentList.size(); tmpFragmentNumber++) {
+            for (IAtom tmpAtom : aFragmentList.get(tmpFragmentNumber).atoms()) {
                 if (!this.isPseudo(tmpAtom)) {
-                    tmpFragmentIndex[(int) tmpAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY)] = f;
+                    tmpFragmentIndex[(int) tmpAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY)] = tmpFragmentNumber;
                 }
             }
         }
@@ -839,20 +989,20 @@ public class AlkylStructureFragmenterIntegrationTest {
             //every cut bond is marked by a pseudo atom, the carbon keeps its original number of bonds
             int tmpKeptBondCount = 0;
             for (IAtom tmpNeighbor : tmpAtom.neighbors()) {
-                int j = aMolecule.indexOf(tmpNeighbor);
-                boolean tmpIsBondKept = aUsedBondKeys.contains(this.atomPairKey(i, j));
+                int tmpNeighborIndex = aMolecule.indexOf(tmpNeighbor);
+                boolean tmpIsBondKept = aUsedBondKeys.contains(this.atomPairKey(i, tmpNeighborIndex));
                 tmpKeptBondCount += tmpIsBondKept ? 1 : 0;
-                if (tmpIsRing[j]) {
+                if (tmpIsRing[tmpNeighborIndex]) {
                     if (tmpSeparateFromRing == tmpIsBondKept) {
                         tmpViolations.add(String.format("%s: tertiary/quaternary carbon %d %s ring atom %d", aContext, i,
-                                tmpSeparateFromRing ? "not separated from" : "separated from", j));
+                                tmpSeparateFromRing ? "not separated from" : "separated from", tmpNeighborIndex));
                     }
-                } else if (tmpIsIsolatedTertQuat[j]) {
+                } else if (tmpIsIsolatedTertQuat[tmpNeighborIndex]) {
                     if (tmpIsBondKept) {
-                        tmpViolations.add(String.format("%s: tertiary/quaternary carbon %d bonded to isolated carbon %d", aContext, i, j));
+                        tmpViolations.add(String.format("%s: tertiary/quaternary carbon %d bonded to isolated carbon %d", aContext, i, tmpNeighborIndex));
                     }
-                } else if (!tmpHasDouble[j] && !tmpHasTriple[j] && !tmpIsConjugated[j] && !tmpIsBondKept) {
-                    tmpViolations.add(String.format("%s: tertiary/quaternary carbon %d lost its neighbor %d", aContext, i, j));
+                } else if (!tmpHasDouble[tmpNeighborIndex] && !tmpHasTriple[tmpNeighborIndex] && !tmpIsConjugated[tmpNeighborIndex] && !tmpIsBondKept) {
+                    tmpViolations.add(String.format("%s: tertiary/quaternary carbon %d lost its neighbor %d", aContext, i, tmpNeighborIndex));
                 }
             }
             int tmpExpectedPseudoNeighbors = tmpAtom.getBondCount() - tmpKeptBondCount;
@@ -893,8 +1043,8 @@ public class AlkylStructureFragmenterIntegrationTest {
                 boolean tmpHasMulti = tmpHasDouble[i] || tmpHasTriple[i];
                 boolean tmpIsTertQuatSystemAtom = tmpIsTertQuat[i];
                 for (IAtom tmpNeighbor : aMolecule.getAtom(i).neighbors()) {
-                    int j = aMolecule.indexOf(tmpNeighbor);
-                    tmpIsTertQuatSystemAtom |= tmpIsTertQuat[j] && tmpRealAtoms.contains(j);
+                    int tmpNeighborIndex = aMolecule.indexOf(tmpNeighbor);
+                    tmpIsTertQuatSystemAtom |= tmpIsTertQuat[tmpNeighborIndex] && tmpRealAtoms.contains(tmpNeighborIndex);
                 }
                 String tmpViolation = null;
                 if (tmpContainsRingOrConjugated) {
@@ -997,6 +1147,83 @@ public class AlkylStructureFragmenterIntegrationTest {
         } catch (Exception anException) {
             return List.of(anException.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Parses the stereo test SMILES.
+     *
+     * @return list of stereo test molecules
+     * @throws Exception if parsing fails
+     */
+    private List<IAtomContainer> loadStereoTestMolecules() throws Exception {
+        List<IAtomContainer> tmpMolecules = new ArrayList<>();
+        SmilesParser tmpParser = new SmilesParser(SilentChemObjectBuilder.getInstance());
+        for (String tmpSmiles : AlkylStructureFragmenterIntegrationTest.STEREO_SMILES) {
+            tmpMolecules.add(tmpParser.parseSmiles(tmpSmiles));
+        }
+        return tmpMolecules;
+    }
+
+    /**
+     * Fragments a copy of the given molecule and returns the sorted unique stereo SMILES of the fragments, or the
+     * exception class name if the fragmentation fails.
+     *
+     * @param anASF configured fragmenter
+     * @param aMolecule molecule to fragment
+     * @return sorted unique stereo SMILES of the fragments
+     */
+    private List<String> fragmentToSortedStereoSmiles(AlkylStructureFragmenter anASF, IAtomContainer aMolecule) {
+        try {
+            List<String> tmpSmilesList = new ArrayList<>();
+            for (IAtomContainer tmpFragment : anASF.fragmentMolecule(aMolecule.clone())) {
+                tmpSmilesList.add(ChemUtil.createUniqueSmiles(tmpFragment, true));
+            }
+            Collections.sort(tmpSmilesList);
+            return tmpSmilesList;
+        } catch (Exception anException) {
+            return List.of(anException.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Creates a copy of the given molecule in a random notation: the atoms and bonds are randomly permuted (keeping
+     * the stereo elements), written as SMILES in this order and parsed again, so that the stereo elements of the copy
+     * refer to the substituents given by the new atom order.
+     *
+     * @param aMolecule molecule to copy
+     * @param aRandom random source for the permutation
+     * @return the copy
+     * @throws CDKException if the SMILES cannot be written or parsed
+     * @throws CloneNotSupportedException if cloning fails
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private IAtomContainer copyWithPermutedAtoms(IAtomContainer aMolecule, Random aRandom) throws CDKException, CloneNotSupportedException {
+        IAtomContainer tmpClone = aMolecule.clone();
+        List<IAtom> tmpAtoms = new ArrayList<>();
+        tmpClone.atoms().forEach(tmpAtoms::add);
+        List<IBond> tmpBonds = new ArrayList<>();
+        tmpClone.bonds().forEach(tmpBonds::add);
+        Collections.shuffle(tmpAtoms, aRandom);
+        Collections.shuffle(tmpBonds, aRandom);
+        IAtomContainer tmpPermuted = SilentChemObjectBuilder.getInstance().newAtomContainer();
+        Map<IAtom, IAtom> tmpAtomMap = new HashMap<>();
+        for (IAtom tmpAtom : tmpAtoms) {
+            tmpPermuted.addAtom(tmpAtom);
+            tmpAtomMap.put(tmpAtom, tmpPermuted.getAtom(tmpPermuted.getAtomCount() - 1));
+        }
+        Map<IBond, IBond> tmpBondMap = new HashMap<>();
+        for (IBond tmpBond : tmpBonds) {
+            IBond tmpNewBond = SilentChemObjectBuilder.getInstance().newInstance(IBond.class, tmpAtomMap.get(tmpBond.getBegin()),
+                    tmpAtomMap.get(tmpBond.getEnd()), tmpBond.getOrder());
+            tmpNewBond.setIsAromatic(tmpBond.isAromatic());
+            tmpPermuted.addBond(tmpNewBond);
+            tmpBondMap.put(tmpBond, tmpPermuted.getBond(tmpPermuted.getBondCount() - 1));
+        }
+        for (IStereoElement tmpElement : tmpClone.stereoElements()) {
+            tmpPermuted.addStereoElement(tmpElement.map(tmpAtomMap, tmpBondMap));
+        }
+        String tmpPermutedSmiles = new SmilesGenerator(SmiFlavor.Stereo | SmiFlavor.UseAromaticSymbols).create(tmpPermuted);
+        return new SmilesParser(SilentChemObjectBuilder.getInstance()).parseSmiles(tmpPermutedSmiles);
     }
 
     /**

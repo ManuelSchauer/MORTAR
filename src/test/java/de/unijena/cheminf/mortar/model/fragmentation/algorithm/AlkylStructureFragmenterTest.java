@@ -101,7 +101,7 @@ public class AlkylStructureFragmenterTest {
     /**
      * Tests which molecules are filtered, with and without keeping non-fragmentable molecules in the pipeline:
      * molecules with hetero atoms, pseudo atoms or without carbon atoms are non-fragmentable, explicit hydrogen atoms
-     * are allowed.
+     * are allowed. All molecules that are not filtered can be passed to the fragmentation without preprocessing.
      *
      * @throws InvalidSmilesException if a SMILES cannot be parsed
      */
@@ -124,7 +124,7 @@ public class AlkylStructureFragmenterTest {
                 boolean tmpIsFragmentable = (boolean) tmpCase[1];
                 String tmpMessage = tmpCase[0] + ", keep non-fragmentable molecules: " + tmpKeepNonFragmentable;
                 Assertions.assertEquals(!tmpIsFragmentable && !tmpKeepNonFragmentable, tmpASF.shouldBeFiltered(tmpMolecule), tmpMessage);
-                Assertions.assertEquals(tmpIsFragmentable, tmpASF.canBeFragmented(tmpMolecule), tmpMessage);
+                Assertions.assertEquals(tmpIsFragmentable || tmpKeepNonFragmentable, tmpASF.canBeFragmented(tmpMolecule), tmpMessage);
                 Assertions.assertFalse(tmpASF.shouldBePreprocessed(tmpMolecule), tmpMessage);
             }
         }
@@ -144,10 +144,12 @@ public class AlkylStructureFragmenterTest {
         for (String tmpSmiles : new String[]{"CCO", "C*", "c1ccncc1"}) {
             IAtomContainer tmpMolecule = tmpParser.parseSmiles(tmpSmiles);
             tmpASF.setKeepNonFragmentableMoleculesSetting(true);
+            Assertions.assertTrue(tmpASF.canBeFragmented(tmpMolecule), tmpSmiles);
             List<IAtomContainer> tmpFragments = tmpASF.fragmentMolecule(tmpMolecule);
             Assertions.assertEquals(1, tmpFragments.size(), tmpSmiles);
             Assertions.assertEquals(ChemUtil.createUniqueSmiles(tmpMolecule, false), ChemUtil.createUniqueSmiles(tmpFragments.getFirst(), false));
             tmpASF.setKeepNonFragmentableMoleculesSetting(false);
+            Assertions.assertFalse(tmpASF.canBeFragmented(tmpMolecule), tmpSmiles);
             Assertions.assertThrows(IllegalArgumentException.class, () -> tmpASF.fragmentMolecule(tmpMolecule), tmpSmiles);
         }
     }
@@ -468,7 +470,10 @@ public class AlkylStructureFragmenterTest {
 
     /**
      * Tests the transfer of the stereo chemistry to the fragments: complete stereo elements are kept (if the setting is
-     * active), stereo elements of atoms that are no stereocenters anymore after the fragmentation are removed.
+     * active), also the relative configuration of fused ring systems (cis- and trans-decalin); stereo elements of atoms
+     * that are no stereocenters anymore after the fragmentation are removed; the stereo chemistry of a double bond does
+     * not depend on which substituent the stereo element of the input refers to (different notations of the same
+     * molecules).
      *
      * @throws Exception if a SMILES cannot be parsed or the fragmentation fails
      */
@@ -483,7 +488,19 @@ public class AlkylStructureFragmenterTest {
                 //steroid skeleton: the two former stereocenters next to the ring bear two methyl groups after the
                 // fragmentation and are therefore no stereocenters anymore, only the three ring stereocenters are kept
                 {"CCCC[C@H](C)[C@H]1CC[C@]2(C)[C@H](CC[C@@H]2[C@H]1C)[C@H](C)CCCC(C)C", true,
-                        "*C(*)* CC(C)[C@H]1CCC2[C@H](CC[C@@H]2C(C)C)C1 CCC C C CC C C"}};
+                        "*C(*)* CC(C)[C@H]1CCC2[C@H](CC[C@@H]2C(C)C)C1 CCC C C CC C C"},
+                //trans- and cis-decalin, the bridgehead atoms are stereocenters only relative to each other
+                {"C1CC[C@H]2CCCC[C@@H]2C1", true, "C1CC[C@H]2CCCC[C@@H]2C1"},
+                {"C1CC[C@H]2CCCC[C@H]2C1", true, "C1CC[C@H]2CCCC[C@H]2C1"},
+                //cis/trans isomers of an isolated ring are kept, a ring atom that becomes symmetric loses its stereo
+                {"CC(C)(C)[C@H]1CC[C@@H](C(C)(C)C)CC1", true, "CC(C)(C)[C@H]1CC[C@@H](C(C)(C)C)CC1"},
+                {"CC[C@H]1CC[C@H](C(C)(C)C)CC1", true, "CC(C)(C)C1CCCCC1 CC"},
+                //the same (E)-configured triene and (E)-stilbene in different notations, the methyl group is cut
+                {"C=C/C(C)=C/C=C", true, "C C=C/C=C/C=C"},
+                {"C\\C(C=C)=C/C=C", true, "C C=C/C=C/C=C"},
+                {"CC(/C=C)=C\\C=C", true, "C C=C/C=C/C=C"},
+                {"CC(=C\\c1ccccc1)/c1ccccc1", true, "C c1ccc(cc1)/C=C/c1ccccc1"},
+                {"C/C(=C\\c1ccccc1)c1ccccc1", true, "C c1ccc(cc1)/C=C/c1ccccc1"}};
         for (Object[] tmpCase : tmpCases) {
             AlkylStructureFragmenter tmpASF = new AlkylStructureFragmenter();
             tmpASF.setPreserveStereoChemistrySetting((boolean) tmpCase[1]);
@@ -578,6 +595,36 @@ public class AlkylStructureFragmenterTest {
         for (String tmpSmiles : new String[]{"CCCCCC1CCCCC1", "C1CCCCC1CCCCC", "C(C1CCCCC1)CCCC", "C1CCCC(C1)CCCCC"}) {
             this.assertFragments(tmpASF, this.parse(tmpSmiles), "[CH2]C[CH2] [CH2]C [CH]1CCCCC1", false, tmpSmiles);
         }
+    }
+
+    /**
+     * Tests the index properties of the fragment atoms and bonds: they refer to the atoms and bonds of the given
+     * molecule, also if it contains explicit hydrogen atoms, which are removed internally.
+     *
+     * @throws Exception if the SMILES cannot be parsed or the fragmentation fails
+     */
+    @Test
+    public void indexPropertiesTest() throws Exception {
+        SmilesParser tmpParser = new SmilesParser(SilentChemObjectBuilder.getInstance());
+        IAtomContainer tmpMolecule = tmpParser.parseSmiles("[H]C([H])([H])C1CCCC(C=C)C1");
+        List<IAtomContainer> tmpFragments = new AlkylStructureFragmenter().fragmentMolecule(tmpMolecule);
+        Set<Integer> tmpAtomIndices = new HashSet<>();
+        for (IAtomContainer tmpFragment : tmpFragments) {
+            for (IAtom tmpAtom : tmpFragment.atoms()) {
+                int tmpIndex = tmpAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY);
+                Assertions.assertEquals(tmpMolecule.getAtom(tmpIndex).getAtomicNumber(), tmpAtom.getAtomicNumber());
+                Assertions.assertTrue(tmpAtomIndices.add(tmpIndex));
+            }
+            for (IBond tmpBond : tmpFragment.bonds()) {
+                IBond tmpInputBond = tmpMolecule.getBond(tmpBond.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY));
+                Set<Integer> tmpInputBondAtoms = Set.of(tmpMolecule.indexOf(tmpInputBond.getBegin()), tmpMolecule.indexOf(tmpInputBond.getEnd()));
+                Set<Integer> tmpFragmentBondAtoms = Set.of(tmpBond.getBegin().getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY),
+                        tmpBond.getEnd().getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY));
+                Assertions.assertEquals(tmpInputBondAtoms, tmpFragmentBondAtoms);
+            }
+        }
+        //all heavy atoms of the molecule: the methyl carbon (index 1) and the ring with the vinyl group (indices 4 to 11)
+        Assertions.assertEquals(Set.of(1, 4, 5, 6, 7, 8, 9, 10, 11), tmpAtomIndices);
     }
 
     /**

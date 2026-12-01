@@ -50,6 +50,9 @@ import org.openscience.cdk.interfaces.IElement;
 import org.openscience.cdk.interfaces.IPseudoAtom;
 import org.openscience.cdk.interfaces.IStereoElement;
 import org.openscience.cdk.interfaces.ITetrahedralChirality;
+import org.openscience.cdk.isomorphism.AtomMatcher;
+import org.openscience.cdk.isomorphism.BondMatcher;
+import org.openscience.cdk.isomorphism.VentoFoggia;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
 import org.openscience.cdk.stereo.DoubleBondStereochemistry;
 import org.openscience.cdk.stereo.Stereocenters;
@@ -120,8 +123,9 @@ import java.util.logging.Logger;
  * </ol>
  * <p>
  * Afterwards, cut bonds are saturated with implicit hydrogen atoms (if the respective setting is active) and the
- * stereo chemistry of the input molecule is transferred to the fragments where the stereo element is still complete
- * and still a stereocenter (if the respective setting is active).
+ * stereo chemistry of the input molecule is transferred to the fragments (if the respective setting is active):
+ * tetrahedral stereocenters whose neighbors are all kept, and double bonds with at least one kept substituent on each
+ * side, if they are still stereogenic in the fragment.
  * </p>
  * <p>
  * Known limitation (outside of this class): if stereo chemistry is regarded in MORTAR, the unique SMILES codes of the
@@ -132,7 +136,7 @@ import java.util.logging.Logger;
  * </p>
  * <p>
  * Every atom and bond of a generated fragment, except pseudo atoms and their bonds, carries the index of the
- * corresponding atom or bond in the fragmented (hydrogen-suppressed) molecule as property
+ * corresponding atom or bond in the given molecule (including explicit hydrogen atoms) as property
  * {@link #INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY} or {@link #INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY}, e.g. for mapping
  * fragments back to the molecule. Non-fragmentable
  * molecules that are returned unchanged (see {@link #fragmentMolecule(IAtomContainer)}) do not carry these
@@ -175,11 +179,11 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
      */
     public static final boolean PRESERVE_STEREO_CHEMISTRY_SETTING_DEFAULT = true;
     /**
-     * Key of the atom property holding the index of the corresponding atom in the fragmented molecule.
+     * Key of the atom property holding the index of the corresponding atom in the given molecule.
      */
     public static final String INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY = "ASF.ATOM_INDEX";
     /**
-     * Key of the bond property holding the index of the corresponding bond in the fragmented molecule.
+     * Key of the bond property holding the index of the corresponding bond in the given molecule.
      */
     public static final String INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY = "ASF.BOND_INDEX";
     //</editor-fold>
@@ -256,13 +260,13 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
             }
         };
         this.addSetting(this.fragmentSaturationSetting, "fragmentSaturationSetting");
-        this.keepNonFragmentableMoleculesSetting = new SimpleBooleanProperty(this, "Keep non-fragmentable molecules in Pipeline",
+        this.keepNonFragmentableMoleculesSetting = new SimpleBooleanProperty(this, "Keep non-fragmentable molecules setting",
                 AlkylStructureFragmenter.KEEP_NON_FRAGMENTABLE_MOLECULES_SETTING_DEFAULT);
         this.addSetting(this.keepNonFragmentableMoleculesSetting, "keepNonFragmentableMoleculesSetting");
-        this.fragmentSideChainsSetting = new SimpleBooleanProperty(this, "Fragment linear chains",
+        this.fragmentSideChainsSetting = new SimpleBooleanProperty(this, "Fragment linear chains setting",
                 AlkylStructureFragmenter.FRAGMENT_SIDE_CHAINS_SETTING_DEFAULT);
         this.addSetting(this.fragmentSideChainsSetting, "fragmentSideChainsSetting");
-        this.maxChainLengthSetting = new SimpleIntegerProperty(this, "Limit length of returned chains",
+        this.maxChainLengthSetting = new SimpleIntegerProperty(this, "Maximum chain length setting",
                 AlkylStructureFragmenter.MAX_CHAIN_LENGTH_SETTING_DEFAULT) {
             @Override
             public void set(int newValue) throws IllegalArgumentException {
@@ -281,13 +285,13 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
             }
         };
         this.addSetting(this.maxChainLengthSetting, "maxChainLengthSetting");
-        this.isolateTertQuatCarbonsSetting = new SimpleBooleanProperty(this, "Isolate non-cyclic tertiary and quaternary carbons",
+        this.isolateTertQuatCarbonsSetting = new SimpleBooleanProperty(this, "Isolate tertiary and quaternary carbons setting",
                 AlkylStructureFragmenter.ISOLATE_TERT_QUAT_CARBONS_SETTING_DEFAULT);
         this.addSetting(this.isolateTertQuatCarbonsSetting, "isolateTertQuatCarbonsSetting");
-        this.separateTertQuatCarbonFromRingSetting = new SimpleBooleanProperty(this, "Separate tertiary and quaternary carbon atoms from rings",
+        this.separateTertQuatCarbonFromRingSetting = new SimpleBooleanProperty(this, "Separate tertiary and quaternary carbons from rings setting",
                 AlkylStructureFragmenter.SEPARATE_TERT_QUAT_CARBON_FROM_RING_SETTING_DEFAULT);
         this.addSetting(this.separateTertQuatCarbonFromRingSetting, "separateTertQuatCarbonFromRingSetting");
-        this.preserveStereoChemistrySetting = new SimpleBooleanProperty(this, "Preserve stereo chemistry in fragmentation",
+        this.preserveStereoChemistrySetting = new SimpleBooleanProperty(this, "Preserve stereo chemistry setting",
                 AlkylStructureFragmenter.PRESERVE_STEREO_CHEMISTRY_SETTING_DEFAULT);
         this.addSetting(this.preserveStereoChemistrySetting, "preserveStereoChemistrySetting");
         this.builder = SilentChemObjectBuilder.getInstance();
@@ -579,10 +583,17 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
         return false;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * True for every molecule that is not filtered (see {@link #shouldBeFiltered(IAtomContainer)}), i.e. also for
+     * non-fragmentable molecules that are kept in the pipeline and returned unchanged.
+     * </p>
+     */
     @Override
     public boolean canBeFragmented(IAtomContainer aMolecule) throws NullPointerException {
         Objects.requireNonNull(aMolecule, "Given molecule is null.");
-        return !this.shouldBeFiltered(aMolecule) && this.isFragmentable(aMolecule);
+        return !this.shouldBeFiltered(aMolecule);
     }
 
     /**
@@ -617,8 +628,16 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
             }
             throw new IllegalArgumentException("The given molecule cannot be fragmented but should be filtered.");
         }
+        IAtomContainer tmpClone = aMolecule.clone();
+        //the indices of the given molecule are kept as properties, the hydrogen suppression below changes them
+        for (int i = 0; i < tmpClone.getAtomCount(); i++) {
+            tmpClone.getAtom(i).setProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY, i);
+        }
+        for (int i = 0; i < tmpClone.getBondCount(); i++) {
+            tmpClone.getBond(i).setProperty(AlkylStructureFragmenter.INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY, i);
+        }
         //explicit hydrogens are made implicit, otherwise they would count as neighbors of tertiary/quaternary carbons
-        IAtomContainer tmpMolecule = AtomContainerManipulator.suppressHydrogens(aMolecule.clone());
+        IAtomContainer tmpMolecule = AtomContainerManipulator.suppressHydrogens(tmpClone);
         this.ensureImplicitHydrogenCounts(tmpMolecule);
         MoleculeClassification tmpClassification = this.classify(tmpMolecule);
         boolean[] tmpIsBondKept = this.determineKeptBonds(tmpMolecule, tmpClassification);
@@ -846,7 +865,7 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
                 tmpFragments.add(tmpNewFragment);
                 return tmpNewFragment;
             });
-            tmpFragment.addAtom(this.copyAtom(aMolecule.getAtom(i), i));
+            tmpFragment.addAtom(this.copyAtom(aMolecule.getAtom(i)));
             tmpAtomCopies[i] = tmpFragment.getAtom(tmpFragment.getAtomCount() - 1);
         }
         IBond[] tmpBondCopies = new IBond[aMolecule.getBondCount()];
@@ -860,7 +879,8 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
                 IBond tmpBondCopy = this.builder.newInstance(IBond.class, tmpAtomCopies[tmpBegin], tmpAtomCopies[tmpEnd],
                         tmpBond.getOrder() == null ? IBond.Order.UNSET : tmpBond.getOrder());
                 tmpBondCopy.setIsAromatic(tmpBond.isAromatic());
-                tmpBondCopy.setProperty(AlkylStructureFragmenter.INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY, i);
+                tmpBondCopy.setProperty(AlkylStructureFragmenter.INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY,
+                        tmpBond.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_BOND_INDEX_PROPERTY_KEY));
                 tmpFragment.addBond(tmpBondCopy);
                 tmpBondCopies[i] = tmpFragment.getBond(tmpFragment.getBondCount() - 1);
                 continue;
@@ -888,7 +908,7 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
         if (this.preserveStereoChemistrySetting.get()) {
             this.transferStereoChemistry(aMolecule, anIsBondKeptArray, tmpAtomCopies, tmpBondCopies);
             for (IAtomContainer tmpFragment : tmpFragments) {
-                this.removeNonStereocenterElements(tmpFragment);
+                this.removeNonStereogenicElements(tmpFragment);
             }
         }
         return tmpFragments;
@@ -1126,13 +1146,12 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
     }
 
     /**
-     * Creates a copy of the given atom for a fragment, carrying the given index as property.
+     * Creates a copy of the given atom for a fragment, carrying the index of the atom in the given molecule as property.
      *
      * @param anAtom atom to copy
-     * @param anIndex index of the atom in the fragmented molecule
      * @return the copy
      */
-    private IAtom copyAtom(IAtom anAtom, int anIndex) {
+    private IAtom copyAtom(IAtom anAtom) {
         IAtom tmpCopy = this.builder.newInstance(IAtom.class);
         tmpCopy.setAtomicNumber(anAtom.getAtomicNumber());
         tmpCopy.setImplicitHydrogenCount(anAtom.getImplicitHydrogenCount());
@@ -1145,13 +1164,17 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
         if (Objects.nonNull(anAtom.getPoint3d())) {
             tmpCopy.setPoint3d(new Point3d(anAtom.getPoint3d()));
         }
-        tmpCopy.setProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY, anIndex);
+        tmpCopy.setProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY,
+                anAtom.getProperty(AlkylStructureFragmenter.INTERNAL_ASF_ATOM_INDEX_PROPERTY_KEY));
         return tmpCopy;
     }
 
     /**
-     * Transfers the tetrahedral and double bond stereo elements of the given molecule to the fragments if the stereo
-     * element is complete in a fragment, i.e. the focus and all carriers are present and bonded as in the molecule.
+     * Transfers the tetrahedral and double bond stereo elements of the given molecule to the fragments. A tetrahedral
+     * element is transferred if all neighbors of its stereocenter are kept. A double bond element is transferred if each
+     * atom of the double bond keeps at least one substituent: if the substituent the element refers to is cut, the
+     * other substituent of the same atom is used instead and the configuration is inverted accordingly, so that the
+     * result does not depend on which substituent the element of the given molecule refers to.
      *
      * @param aMolecule the fragmented molecule
      * @param anIsBondKeptArray kept bonds
@@ -1179,16 +1202,27 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
                                 new TetrahedralChirality(tmpFocusCopy, tmpLigandCopies, tmpChirality.getStereo()));
                     }
                 } else if (tmpElement instanceof IDoubleBondStereochemistry tmpDoubleBondStereo) {
-                    IBond tmpFocusBond = tmpDoubleBondStereo.getStereoBond();
+                    int tmpFocusBondIndex = aMolecule.indexOf(tmpDoubleBondStereo.getStereoBond());
                     IBond[] tmpCarrierBonds = tmpDoubleBondStereo.getBonds();
-                    int tmpFocusBondIndex = aMolecule.indexOf(tmpFocusBond);
-                    int tmpFirstCarrierIndex = aMolecule.indexOf(tmpCarrierBonds[0]);
-                    int tmpSecondCarrierIndex = aMolecule.indexOf(tmpCarrierBonds[1]);
-                    if (anIsBondKeptArray[tmpFocusBondIndex] && anIsBondKeptArray[tmpFirstCarrierIndex] && anIsBondKeptArray[tmpSecondCarrierIndex]) {
+                    IBond[] tmpCarrierCopies = new IBond[2];
+                    IDoubleBondStereochemistry.Conformation tmpConformation = tmpDoubleBondStereo.getStereo();
+                    boolean tmpIsComplete = anIsBondKeptArray[tmpFocusBondIndex];
+                    for (int i = 0; i < 2 && tmpIsComplete; i++) {
+                        int tmpCarrierIndex = this.getKeptCarrierIndex(aMolecule, anIsBondKeptArray, tmpFocusBondIndex,
+                                aMolecule.indexOf(tmpCarrierBonds[i]));
+                        tmpIsComplete = tmpCarrierIndex >= 0;
+                        if (tmpIsComplete) {
+                            tmpCarrierCopies[i] = aBondCopyArray[tmpCarrierIndex];
+                            if (tmpCarrierIndex != aMolecule.indexOf(tmpCarrierBonds[i])) {
+                                //the other substituent lies on the opposite side of the double bond
+                                tmpConformation = tmpConformation.invert();
+                            }
+                        }
+                    }
+                    if (tmpIsComplete) {
                         IBond tmpFocusBondCopy = aBondCopyArray[tmpFocusBondIndex];
                         tmpFocusBondCopy.getContainer().addStereoElement(new DoubleBondStereochemistry(tmpFocusBondCopy,
-                                new IBond[]{aBondCopyArray[tmpFirstCarrierIndex], aBondCopyArray[tmpSecondCarrierIndex]},
-                                tmpDoubleBondStereo.getStereo()));
+                                tmpCarrierCopies, tmpConformation));
                     }
                 }
                 //other stereo element types are not transferred
@@ -1200,13 +1234,43 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
     }
 
     /**
-     * Removes all stereo elements of the given fragment whose focus is no longer a stereocenter, because fragmentation
-     * made formerly different substituents identical (e.g. a sec-butyl stereocenter becomes an isopropyl group).
-     * Otherwise, identical fragments would have different stereo SMILES codes.
+     * Returns the index of the given carrier bond of a double bond stereo element if it is kept, otherwise the index of
+     * another kept bond of the same double bond atom to a substituent, or -1 if there is none.
+     *
+     * @param aMolecule the fragmented molecule
+     * @param anIsBondKeptArray kept bonds
+     * @param aDoubleBondIndex index of the double bond
+     * @param aCarrierIndex index of the carrier bond of the stereo element
+     * @return index of a kept carrier bond at the same double bond atom, -1 if there is none
+     */
+    private int getKeptCarrierIndex(IAtomContainer aMolecule, boolean[] anIsBondKeptArray, int aDoubleBondIndex, int aCarrierIndex) {
+        if (anIsBondKeptArray[aCarrierIndex]) {
+            return aCarrierIndex;
+        }
+        IBond tmpDoubleBond = aMolecule.getBond(aDoubleBondIndex);
+        IBond tmpCarrier = aMolecule.getBond(aCarrierIndex);
+        IAtom tmpDoubleBondAtom = tmpDoubleBond.contains(tmpCarrier.getBegin()) ? tmpCarrier.getBegin() : tmpCarrier.getEnd();
+        for (IBond tmpBond : tmpDoubleBondAtom.bonds()) {
+            int tmpBondIndex = aMolecule.indexOf(tmpBond);
+            if (tmpBondIndex != aDoubleBondIndex && tmpBondIndex != aCarrierIndex && anIsBondKeptArray[tmpBondIndex]) {
+                return tmpBondIndex;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Removes all stereo elements of the given fragment that no longer describe a stereogenic unit, because the
+     * fragmentation made formerly different substituents identical (e.g. a sec-butyl stereocenter becomes an isopropyl
+     * group). Otherwise, identical fragments would have different stereo SMILES codes. Elements of atoms that are
+     * stereocenters according to the CDK ({@link Stereocenters}, true and para stereocenters) are kept, elements of
+     * atoms that are no stereocenters are removed. The CDK leaves some stereocenters undecided as potential
+     * stereocenters, e.g. the bridgehead atoms of cis- and trans-decalin; their elements are removed if the fragment
+     * with only this element inverted is identical to the fragment as given (stereo-aware automorphism).
      *
      * @param aFragment the fragment
      */
-    private void removeNonStereocenterElements(IAtomContainer aFragment) {
+    private void removeNonStereogenicElements(IAtomContainer aFragment) {
         if (!aFragment.stereoElements().iterator().hasNext()) {
             return;
         }
@@ -1217,20 +1281,63 @@ public class AlkylStructureFragmenter implements IMoleculeFragmenter {
             AlkylStructureFragmenter.LOGGER.log(Level.WARNING, "Stereocenters of a fragment could not be determined, stereo elements are kept.", anException);
             return;
         }
-        List<IStereoElement> tmpKeptElements = new ArrayList<>();
-        for (IStereoElement tmpElement : aFragment.stereoElements()) {
-            boolean tmpIsStereocenter = true;
+        List<IStereoElement> tmpElements = new ArrayList<>();
+        aFragment.stereoElements().forEach(tmpElements::add);
+        List<IStereoElement> tmpKeptElements = new ArrayList<>(tmpElements.size());
+        for (int i = 0; i < tmpElements.size(); i++) {
+            IStereoElement tmpElement = tmpElements.get(i);
+            List<IAtom> tmpStereoAtoms = new ArrayList<>(2);
             if (tmpElement instanceof ITetrahedralChirality tmpChirality) {
-                tmpIsStereocenter = tmpStereocenters.isStereocenter(aFragment.indexOf(tmpChirality.getChiralAtom()));
+                tmpStereoAtoms.add(tmpChirality.getChiralAtom());
             } else if (tmpElement instanceof IDoubleBondStereochemistry tmpDoubleBondStereo) {
-                tmpIsStereocenter = tmpStereocenters.isStereocenter(aFragment.indexOf(tmpDoubleBondStereo.getStereoBond().getBegin()))
-                        && tmpStereocenters.isStereocenter(aFragment.indexOf(tmpDoubleBondStereo.getStereoBond().getEnd()));
+                tmpStereoAtoms.add(tmpDoubleBondStereo.getStereoBond().getBegin());
+                tmpStereoAtoms.add(tmpDoubleBondStereo.getStereoBond().getEnd());
             }
-            if (tmpIsStereocenter) {
+            boolean tmpIsStereogenic = true;
+            boolean tmpIsUndecided = false;
+            for (IAtom tmpAtom : tmpStereoAtoms) {
+                Stereocenters.Stereocenter tmpType = tmpStereocenters.stereocenterType(aFragment.indexOf(tmpAtom));
+                tmpIsStereogenic &= tmpType != Stereocenters.Stereocenter.Non;
+                tmpIsUndecided |= tmpType == Stereocenters.Stereocenter.Potential;
+            }
+            if (tmpIsStereogenic && tmpIsUndecided) {
+                tmpIsStereogenic = !this.isInversionIdentical(aFragment, i);
+            }
+            if (tmpIsStereogenic) {
                 tmpKeptElements.add(tmpElement);
             }
         }
         aFragment.setStereoElements(tmpKeptElements);
+    }
+
+    /**
+     * Checks whether the given fragment with only its stereo element at the given position inverted is identical to the
+     * fragment as given, including all other stereo elements, i.e. whether the element does not describe a stereogenic
+     * unit. Returns false if the identity cannot be determined.
+     *
+     * @param aFragment the fragment
+     * @param anElementIndex position of the stereo element in the iteration order of the fragment's stereo elements
+     * @return true if the inversion of the element results in the same fragment
+     */
+    @SuppressWarnings("rawtypes")
+    private boolean isInversionIdentical(IAtomContainer aFragment, int anElementIndex) {
+        try {
+            IAtomContainer tmpInverted = aFragment.clone();
+            List<IStereoElement> tmpInvertedElements = new ArrayList<>();
+            tmpInverted.stereoElements().forEach(tmpInvertedElements::add);
+            IStereoElement tmpElement = tmpInvertedElements.get(anElementIndex);
+            int tmpConfigOrder = tmpElement.getConfigOrder();
+            if (tmpConfigOrder != IStereoElement.LEFT && tmpConfigOrder != IStereoElement.RIGHT) {
+                return false;
+            }
+            //LEFT/RIGHT of tetrahedral and OPPOSITE/TOGETHER of double bond elements have the same values
+            tmpElement.setConfigOrder(tmpConfigOrder == IStereoElement.LEFT ? IStereoElement.RIGHT : IStereoElement.LEFT);
+            return VentoFoggia.findIdentical(aFragment, AtomMatcher.forElement(), BondMatcher.forOrder())
+                    .matchAll(tmpInverted).stereochemistry().atLeast(1);
+        } catch (Exception anException) {
+            AlkylStructureFragmenter.LOGGER.log(Level.WARNING, "Stereogenicity of a stereo element could not be determined, it is kept.", anException);
+            return false;
+        }
     }
 
     /**
