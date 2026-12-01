@@ -25,6 +25,7 @@
 
 package de.unijena.cheminf.mortar.model.fragmentation.algorithm;
 
+import de.unijena.cheminf.mortar.model.util.ChemUtil;
 
 import javafx.beans.property.Property;
 
@@ -37,6 +38,8 @@ import org.openscience.cdk.smiles.SmiFlavor;
 import org.openscience.cdk.smiles.SmilesGenerator;
 import org.openscience.cdk.smiles.SmilesParser;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -230,6 +233,32 @@ public class CDKExhaustiveFragmenterTest {
         tmpFragmenter.setMinimumFragmentSize(7);
         Assertions.assertEquals(Set.of("*Cc1ccccc1", "*CCc1ccccc1"),
                 this.getFragmentSmilesSet(tmpFragmenter.fragmentMolecule(tmpBibenzyl)));
+    }
+    //
+    /**
+     * Tests that one compound is returned only once per molecule: hexa-1,5-diene (C=CCCC=C) with unsaturated fragments
+     * and a minimum fragment size of 1 yields the allyl radical from both ends of the molecule, once with the bond
+     * orders double/single and once with single/double in the atom container. The SMILES generator of the CDK
+     * fragmenter writes these two atom containers as two different SMILES codes, so the CDK fragmenter returned the
+     * allyl radical twice, while the vinyl radical and the methylene diradical, which also arise at both ends, were
+     * returned once. The fragments are compared by the unique SMILES codes of
+     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean)}, as in the fragmentation task.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void noDuplicateFragmentsTest() throws Exception {
+        SmilesParser tmpSmiPar = new SmilesParser(SilentChemObjectBuilder.getInstance());
+        CDKExhaustiveFragmenter tmpFragmenter = new CDKExhaustiveFragmenter();
+        tmpFragmenter.setSaturationSetting(CDKExhaustiveFragmenter.SaturationDisplay.UNSATURATED_FRAGMENTS);
+        tmpFragmenter.setMinimumFragmentSize(1);
+        List<String> tmpFragmentSmilesList = new ArrayList<>();
+        for (IAtomContainer tmpFragment : tmpFragmenter.fragmentMolecule(tmpSmiPar.parseSmiles("C=CCCC=C"))) {
+            tmpFragmentSmilesList.add(ChemUtil.createUniqueSmiles(tmpFragment, true));
+        }
+        Assertions.assertEquals(1, Collections.frequency(tmpFragmentSmilesList, "[CH2]C=C"), tmpFragmentSmilesList.toString());
+        Assertions.assertEquals(Set.of("[CH]=C", "[CH2]", "[CH2]C=C", "C=CC[CH2]", "[CH2][CH2]"), new HashSet<>(tmpFragmentSmilesList));
+        Assertions.assertEquals(5, tmpFragmentSmilesList.size(), tmpFragmentSmilesList.toString());
     }
     //
     /**
