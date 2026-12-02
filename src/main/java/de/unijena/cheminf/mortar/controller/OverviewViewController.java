@@ -52,6 +52,7 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
@@ -130,7 +131,12 @@ public class OverviewViewController implements IViewToolController {
         /**
          * Enum value for an item of an items tab as data source.
          */
-        ITEM_WITH_FRAGMENTS_SAMPLE;
+        ITEM_WITH_FRAGMENTS_SAMPLE,
+        /**
+         * Enum value for the molecules that contain a scaffold chosen in the scaffold graph as data source; the tab name
+         * names the scaffold.
+         */
+        SCAFFOLD_MOLECULES;
     }
     //</editor-fold>
     //
@@ -451,6 +457,13 @@ public class OverviewViewController implements IViewToolController {
                 this.withShowInMainViewOption = false;
                 this.withFirstStructureHighlight = true;
             }
+            case DataSources.SCAFFOLD_MOLECULES -> {
+                this.overviewViewTitle = (aTabName == null ? "" : aTabName + " - ") + Message.get("OverviewView.nameOfView")
+                        + " - " + aMoleculeDataModelList.size() + " " + Message.get(aMoleculeDataModelList.size() == 1
+                        ? "OverviewView.titleOfView.molecule" : "OverviewView.titleOfView.molecules");
+                this.withShowInMainViewOption = false;
+                this.withFirstStructureHighlight = false;
+            }
             default -> {
                 this.setOverviewViewTitleForDefaultDataSource(aTabName, aMoleculeDataModelList.size());
             }
@@ -736,12 +749,6 @@ public class OverviewViewController implements IViewToolController {
      * </p>
      */
     private void takeScreenshotOfStructureGridPane() {
-        File tmpRecentDirectory = new File(this.settingsContainer.getRecentDirectoryPathSetting());
-        if (!tmpRecentDirectory.isDirectory()) {
-            tmpRecentDirectory = new File(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
-            this.settingsContainer.setRecentDirectoryPathSetting(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
-            OverviewViewController.LOGGER.log(Level.INFO, "Recent directory could not be read, resetting to default.");
-        }
         //get the title of the overview without the number of molecules for the initial file name
         String tmpBaseName = this.overviewViewTitle;
         int tmpLastSeparatorIndex = tmpBaseName.lastIndexOf(" - ");
@@ -754,24 +761,11 @@ public class OverviewViewController implements IViewToolController {
         } else {
             tmpBaseName = FileUtil.replaceIllegalFileNameCharacters(tmpBaseName, "_");
         }
-        String tmpNonExistingFilePath = FileUtil.getNonExistingFilePath(
-                tmpRecentDirectory + File.separator + tmpBaseName,
-                Exporter.FileExtension.PNG.toString());
-        FileChooser tmpFileChooser = new FileChooser();
-        tmpFileChooser.setTitle(Message.get("OverviewView.screenshotButton.fileChooser.title"));
-        tmpFileChooser.getExtensionFilters().add(
-                new FileChooser.ExtensionFilter("PNG", "*" + Exporter.FileExtension.PNG)
-        );
-        tmpFileChooser.setInitialDirectory(tmpRecentDirectory);
-        tmpFileChooser.setInitialFileName(tmpNonExistingFilePath.substring(
-                tmpNonExistingFilePath.lastIndexOf(File.separator) + 1));
-        File tmpFile = tmpFileChooser.showSaveDialog(this.overviewViewStage);
+        File tmpFile = OverviewViewController.showPngSaveDialog(this.settingsContainer, tmpBaseName,
+                Message.get("OverviewView.screenshotButton.fileChooser.title"), this.overviewViewStage);
         if (tmpFile == null) {
             // user canceled the dialog
             return;
-        }
-        if (!tmpFile.getName().toLowerCase(Locale.ROOT).endsWith(Exporter.FileExtension.PNG.toString().toLowerCase(Locale.ROOT))) {
-            tmpFile = new File(tmpFile.getAbsolutePath() + Exporter.FileExtension.PNG);
         }
         this.settingsContainer.setRecentDirectoryPathSetting(tmpFile.getParent() + File.separator);
         // Disable the button while the write is in progress to prevent duplicate saves
@@ -786,12 +780,48 @@ public class OverviewViewController implements IViewToolController {
         final Button tmpFinalScreenshotButton = this.overviewView.getScreenshotButton();
         final Stage tmpFinalCapturedStage = this.overviewViewStage;
         final File tmpFinalFile = tmpFile;
-        Thread tmpWriteThread = this.createSnapshotWriteThread(
+        Thread tmpWriteThread = OverviewViewController.createSnapshotWriteThread(
                 tmpFinalFile,
                 tmpSnapshot,
                 tmpFinalScreenshotButton,
                 tmpFinalCapturedStage);
         tmpWriteThread.start();
+    }
+    //
+    /**
+     * Opens a save-file dialog for a PNG image in the recent directory (reset to the default one if it cannot be read)
+     * with the given base name made unique, and returns the chosen file with the PNG extension. Does not change the
+     * recent directory to the one of the chosen file; the caller does. Also used by the scaffold graph window.
+     *
+     * @param aSettingsContainer settings with the recent directory
+     * @param aBaseName proposed file name without extension and without illegal characters
+     * @param aTitle title of the dialog
+     * @param anOwnerStage owner of the dialog
+     * @return chosen file ending with the PNG extension, null if the dialog was cancelled
+     */
+    static File showPngSaveDialog(SettingsContainer aSettingsContainer, String aBaseName, String aTitle, Stage anOwnerStage) {
+        File tmpRecentDirectory = new File(aSettingsContainer.getRecentDirectoryPathSetting());
+        if (!tmpRecentDirectory.isDirectory()) {
+            tmpRecentDirectory = new File(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
+            aSettingsContainer.setRecentDirectoryPathSetting(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
+            OverviewViewController.LOGGER.log(Level.INFO, "Recent directory could not be read, resetting to default.");
+        }
+        String tmpNonExistingFilePath = FileUtil.getNonExistingFilePath(
+                tmpRecentDirectory + File.separator + aBaseName,
+                Exporter.FileExtension.PNG.toString());
+        FileChooser tmpFileChooser = new FileChooser();
+        tmpFileChooser.setTitle(aTitle);
+        tmpFileChooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("PNG", "*" + Exporter.FileExtension.PNG)
+        );
+        tmpFileChooser.setInitialDirectory(tmpRecentDirectory);
+        tmpFileChooser.setInitialFileName(tmpNonExistingFilePath.substring(
+                tmpNonExistingFilePath.lastIndexOf(File.separator) + 1));
+        File tmpFile = tmpFileChooser.showSaveDialog(anOwnerStage);
+        if (tmpFile != null && !tmpFile.getName().toLowerCase(Locale.ROOT).endsWith(Exporter.FileExtension.PNG.toString().toLowerCase(Locale.ROOT))) {
+            tmpFile = new File(tmpFile.getAbsolutePath() + Exporter.FileExtension.PNG);
+        }
+        return tmpFile;
     }
     //
     /**
@@ -842,7 +872,7 @@ public class OverviewViewController implements IViewToolController {
      * @param aWritableImageSnapshot the {@link WritableImage} snapshot of the structure grid pane
      *                                to encode; must have been captured on the JavaFX application
      *                                thread before this method is called
-     * @param aScreenshotButton       the screenshot {@link javafx.scene.control.Button} to re-enable
+     * @param aScreenshotButton       the screenshot button to re-enable (also the save button of the scaffold graph window)
      *                                in the callbacks; captured by the caller before
      *                                {@link #clearGUICachesAtClosing()} could null
      *                                {@code this.overviewView}
@@ -855,10 +885,10 @@ public class OverviewViewController implements IViewToolController {
      * @return a configured, unstarted daemon {@link Thread} whose {@link Thread#start()} will
      *         trigger the background PNG write
      */
-    private Thread createSnapshotWriteThread(
+    static Thread createSnapshotWriteThread(
             File aDestinationPNGFile,
             WritableImage aWritableImageSnapshot,
-            Button aScreenshotButton,
+            ButtonBase aScreenshotButton,
             Stage aCapturedStage
     ) {
         Task<Void> tmpWriteTask = new Task<>() {

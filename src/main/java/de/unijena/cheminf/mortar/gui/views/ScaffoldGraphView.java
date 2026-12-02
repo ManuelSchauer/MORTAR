@@ -1,0 +1,534 @@
+/*
+ * MORTAR - MOlecule fRagmenTAtion fRamework
+ * Copyright (C) 2026  Felix Baensch, Jonas Schaub (felix.j.baensch@gmail.com, jonas.schaub@uni-jena.de)
+ *
+ * Source code is available at <https://github.com/FelixBaensch/MORTAR>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package de.unijena.cheminf.mortar.gui.views;
+
+import de.unijena.cheminf.mortar.gui.controls.ScaffoldGraphPane;
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
+import de.unijena.cheminf.mortar.gui.util.GuiUtil;
+import de.unijena.cheminf.mortar.message.Message;
+
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.Hyperlink;
+import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.RadioMenuItem;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.SpinnerValueFactory;
+import javafx.scene.control.SplitMenuButton;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.layout.Border;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.BorderStroke;
+import javafx.scene.layout.BorderStrokeStyle;
+import javafx.scene.layout.BorderWidths;
+import javafx.scene.layout.CornerRadii;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+
+import java.util.List;
+
+/**
+ * View of the window with the scaffold graph of molecules: one row of controls (the graph type "Tree | Network", the
+ * minimum number of molecules per scaffold, the progress and the cancel button of a running calculation, "Save
+ * Image..." with the choice of the visible part or the whole graph), a summary, a line on the shown network of one
+ * scaffold, a line on the molecules that are not drawn, a line on the molecules that contribute only their scaffold tree
+ * chain to the network, a line if the node limit applies and one sentence on how to read the graph; below, the graph
+ * area (see {@link ScaffoldGraphPane}) and a message shown instead of the graph. The view only holds and displays the
+ * controls; the window controller connects them.
+ *
+ * @author Manuel Schauer
+ * @version 1.0.0.0
+ */
+public final class ScaffoldGraphView extends BorderPane {
+    //<editor-fold desc="public record Line" defaultstate="collapsed">
+    /**
+     * One information line with its tooltip.
+     *
+     * @param text text of the line, null or empty to hide the line
+     * @param tooltip tooltip of the line, null for none
+     */
+    public record Line(String text, String tooltip) {
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public record Information" defaultstate="collapsed">
+    /**
+     * Information lines above the graph; a line without text is hidden.
+     *
+     * @param summary summary of molecules, scaffolds and the shown part, null for none
+     * @param focus line on the shown network of one scaffold, e.g. with the whole unique SMILES of the scaffold in its
+     *              tooltip; null for none (the whole graph is shown)
+     * @param molecules line on the molecules that are not drawn, with all their names in its tooltip; null for none
+     * @param reduced line on the molecules that contribute only their scaffold tree chain to the network, with all their
+     *                names in its tooltip; null for none
+     * @param limit line shown when the node limit applies or no scaffold reaches the minimum, null for none
+     */
+    public record Information(String summary, Line focus, Line molecules, Line reduced, String limit) {
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static final class constants" defaultstate="collapsed">
+    /**
+     * Width of the progress bar of a running calculation.
+     */
+    private static final double PROGRESS_BAR_WIDTH = 120.0;
+    /**
+     * Style of the explanation and the messages: dark grey text.
+     */
+    private static final String HINT_TEXT_STYLE = "-fx-text-fill: #505050;";
+    /**
+     * Style of the summary: bold text.
+     */
+    private static final String EMPHASIS_TEXT_STYLE = "-fx-font-weight: bold;";
+    /**
+     * Style of the line on the shown network of one scaffold: bold text in a dark variant of the orange frame of the
+     * scaffold.
+     */
+    private static final String FOCUS_TEXT_STYLE = "-fx-font-weight: bold; -fx-text-fill: #bf360c;";
+    /**
+     * Style of the line shown when the node limit applies: dark red text.
+     */
+    private static final String WARNING_TEXT_STYLE = "-fx-text-fill: darkred;";
+    //</editor-fold>
+    //
+    //<editor-fold desc="private final class variables" defaultstate="collapsed">
+    /**
+     * Shows the scaffold tree.
+     */
+    private final ToggleButton treeToggleButton;
+    /**
+     * Shows the scaffold network.
+     */
+    private final ToggleButton networkToggleButton;
+    /**
+     * Minimum number of molecules that contain a shown scaffold.
+     */
+    private final Spinner<Integer> minimumSpinner;
+    /**
+     * Progress of a running calculation, visible while it runs.
+     */
+    private final ProgressBar progressBar;
+    /**
+     * Cancels a running calculation, visible while it runs.
+     */
+    private final Button cancelButton;
+    /**
+     * Saves the visible part or the whole graph as PNG image; its menu chooses which.
+     */
+    private final SplitMenuButton saveImageButton;
+    /**
+     * Entry of the menu of the save button for the visible part of the graph.
+     */
+    private final RadioMenuItem visiblePartMenuItem;
+    /**
+     * Entry of the menu of the save button for the whole graph.
+     */
+    private final RadioMenuItem wholeGraphMenuItem;
+    /**
+     * Summary: molecules, scaffolds, trees or connections and the shown part.
+     */
+    private final Label summaryLabel;
+    /**
+     * Line naming the scaffold whose network is shown, with the way back to the whole network.
+     */
+    private final Label focusLabel;
+    /**
+     * Shows the whole network again, part of the line of the shown network of one scaffold.
+     */
+    private final Hyperlink showWholeNetworkHyperlink;
+    /**
+     * Line of the shown network of one scaffold: its label and the way back.
+     */
+    private final HBox focusBox;
+    /**
+     * Line on the molecules without valid scaffold, which are not drawn.
+     */
+    private final Label moleculesLabel;
+    /**
+     * Line on the molecules that contribute only their scaffold tree chain to the network.
+     */
+    private final Label reducedLabel;
+    /**
+     * Line shown when the node limit applies.
+     */
+    private final Label limitLabel;
+    /**
+     * Sentence on how to read the graph.
+     */
+    private final Label hintLabel;
+    /**
+     * Graph area.
+     */
+    private final ScaffoldGraphPane graphPane;
+    /**
+     * Message shown instead of a graph, e.g. while it is calculated.
+     */
+    private final Label messageLabel;
+    //</editor-fold>
+    //
+    //<editor-fold desc="constructor" defaultstate="collapsed">
+    /**
+     * Constructor, creates the controls and the empty graph area; the tree is chosen and the visible part is saved.
+     */
+    public ScaffoldGraphView() {
+        super();
+        //controls
+        this.treeToggleButton = ScaffoldGraphView.createToggleButton("ScaffoldGraphView.graphType.TREE");
+        this.networkToggleButton = ScaffoldGraphView.createToggleButton("ScaffoldGraphView.graphType.NETWORK");
+        ToggleGroup tmpGraphTypeGroup = new ToggleGroup();
+        this.treeToggleButton.setToggleGroup(tmpGraphTypeGroup);
+        this.networkToggleButton.setToggleGroup(tmpGraphTypeGroup);
+        this.treeToggleButton.setSelected(true);
+        this.minimumSpinner = new Spinner<>(1, Integer.MAX_VALUE, 1);
+        this.minimumSpinner.setEditable(true);
+        this.minimumSpinner.setPrefWidth(GuiDefinitions.GUI_TEXT_FIELD_PREF_WIDTH_VALUE + 30.0);
+        this.minimumSpinner.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.minimum.tooltip")));
+        this.progressBar = new ProgressBar();
+        this.progressBar.setPrefWidth(ScaffoldGraphView.PROGRESS_BAR_WIDTH);
+        this.progressBar.setMinWidth(Region.USE_PREF_SIZE);
+        this.cancelButton = GuiUtil.getButtonOfStandardSize(Message.get("ScaffoldGraphView.cancelButton.text"));
+        this.cancelButton.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.cancelButton.tooltip")));
+        for (Region tmpRegion : List.of(this.progressBar, this.cancelButton)) {
+            tmpRegion.managedProperty().bind(tmpRegion.visibleProperty());
+            tmpRegion.setVisible(false);
+        }
+        this.saveImageButton = new SplitMenuButton();
+        this.saveImageButton.setText(Message.get("ScaffoldGraphView.saveImageButton.text"));
+        ScaffoldGraphView.setTextWidthAndStandardHeight(this.saveImageButton);
+        this.saveImageButton.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.saveImageButton.tooltip")));
+        this.visiblePartMenuItem = ScaffoldGraphView.createRadioMenuItem("ScaffoldGraphView.imageExtent.VISIBLE_PART");
+        this.wholeGraphMenuItem = ScaffoldGraphView.createRadioMenuItem("ScaffoldGraphView.imageExtent.WHOLE_GRAPH");
+        ToggleGroup tmpImageExtentGroup = new ToggleGroup();
+        this.visiblePartMenuItem.setToggleGroup(tmpImageExtentGroup);
+        this.wholeGraphMenuItem.setToggleGroup(tmpImageExtentGroup);
+        this.visiblePartMenuItem.setSelected(true);
+        this.saveImageButton.getItems().addAll(this.visiblePartMenuItem, this.wholeGraphMenuItem);
+        //information lines
+        this.summaryLabel = new Label();
+        this.summaryLabel.setStyle(ScaffoldGraphView.EMPHASIS_TEXT_STYLE);
+        this.focusLabel = new Label();
+        this.focusLabel.setStyle(ScaffoldGraphView.FOCUS_TEXT_STYLE);
+        this.focusLabel.setMinWidth(0.0);
+        this.showWholeNetworkHyperlink = new Hyperlink(Message.get("ScaffoldGraphView.focus.showWholeNetwork.text"));
+        this.showWholeNetworkHyperlink.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.showWholeNetworkMenuItem.tooltip")));
+        this.showWholeNetworkHyperlink.setMinWidth(Region.USE_PREF_SIZE);
+        this.showWholeNetworkHyperlink.setPadding(Insets.EMPTY);
+        this.focusBox = new HBox(GuiDefinitions.GUI_INSETS_VALUE, this.focusLabel, this.showWholeNetworkHyperlink);
+        this.focusBox.setAlignment(Pos.CENTER_LEFT);
+        this.focusBox.managedProperty().bind(this.focusBox.visibleProperty());
+        this.focusBox.setVisible(false);
+        this.moleculesLabel = new Label();
+        this.reducedLabel = new Label();
+        this.limitLabel = new Label();
+        this.limitLabel.setStyle(ScaffoldGraphView.WARNING_TEXT_STYLE);
+        this.hintLabel = new Label(Message.get("ScaffoldGraphView.tree.hint.text"));
+        this.hintLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
+        this.hintLabel.setWrapText(true);
+        for (Label tmpLabel : List.of(this.summaryLabel, this.moleculesLabel, this.reducedLabel, this.limitLabel)) {
+            tmpLabel.setMinWidth(0.0);
+            tmpLabel.managedProperty().bind(tmpLabel.visibleProperty());
+            tmpLabel.setVisible(false);
+        }
+        VBox tmpTopBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, this.createControlBox(), this.summaryLabel, this.focusBox, this.moleculesLabel,
+                this.reducedLabel, this.limitLabel, this.hintLabel);
+        tmpTopBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
+        this.setTop(tmpTopBox);
+        //graph area with the message in front of it
+        this.graphPane = new ScaffoldGraphPane();
+        this.messageLabel = new Label();
+        this.messageLabel.setWrapText(true);
+        this.messageLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
+        this.messageLabel.setMouseTransparent(true);
+        StackPane tmpCentrePane = new StackPane(this.graphPane, this.messageLabel);
+        tmpCentrePane.setBorder(new Border(new BorderStroke(Color.LIGHTGREY, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(1.0, 0.0, 0.0, 0.0))));
+        this.setCenter(tmpCentrePane);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public methods" defaultstate="collapsed">
+    /**
+     * Removes the graph and shows the given message instead, e.g. while the graph is calculated or if there is nothing
+     * to show.
+     *
+     * @param aMessage message, null for none
+     */
+    public void showMessage(String aMessage) {
+        this.graphPane.clear();
+        this.setMessage(aMessage);
+    }
+    //
+    /**
+     * Shows the given message in front of the graph area without changing it, or hides the message.
+     *
+     * @param aMessage message, null for none
+     */
+    public void setMessage(String aMessage) {
+        this.messageLabel.setText(aMessage);
+        this.messageLabel.setVisible(aMessage != null);
+    }
+    //
+    /**
+     * Sets the information lines above the graph; a line without text is hidden.
+     *
+     * @param anInformation information lines, null to hide them all
+     */
+    public void setInformation(Information anInformation) {
+        Information tmpInformation = anInformation == null ? new Information(null, null, null, null, null) : anInformation;
+        ScaffoldGraphView.setLine(this.summaryLabel, tmpInformation.summary(), null);
+        String tmpFocusText = tmpInformation.focus() == null ? null : tmpInformation.focus().text();
+        this.focusLabel.setText(tmpFocusText);
+        this.focusLabel.setTooltip(tmpInformation.focus() == null || tmpInformation.focus().tooltip() == null ? null
+                : GuiUtil.createTooltip(tmpInformation.focus().tooltip()));
+        this.focusBox.setVisible(tmpFocusText != null && !tmpFocusText.isEmpty());
+        ScaffoldGraphView.setLine(this.moleculesLabel, tmpInformation.molecules());
+        ScaffoldGraphView.setLine(this.reducedLabel, tmpInformation.reduced());
+        ScaffoldGraphView.setLine(this.limitLabel, tmpInformation.limit(), null);
+    }
+    //
+    /**
+     * Sets the sentence on how to read the graph and the help in its tooltip.
+     *
+     * @param aText sentence
+     * @param aTooltip help on zoom, move and the markers, null for none
+     */
+    public void setHint(String aText, String aTooltip) {
+        this.hintLabel.setText(aText);
+        this.hintLabel.setTooltip(aTooltip == null ? null : GuiUtil.createTooltip(aTooltip));
+    }
+    //
+    /**
+     * Shows or hides the progress bar and the cancel button of a running calculation.
+     *
+     * @param anIsRunning true while a calculation runs
+     */
+    public void setCalculationRunning(boolean anIsRunning) {
+        this.progressBar.setVisible(anIsRunning);
+        this.cancelButton.setVisible(anIsRunning);
+        if (!anIsRunning) {
+            this.progressBar.progressProperty().unbind();
+            this.progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+        }
+    }
+    //
+    /**
+     * Sets the largest value of the minimum spinner, e.g. the number of molecules, and its value, without changing the
+     * step of the spinner.
+     *
+     * @param aMaximum largest value, at least 1
+     * @param aValue value, clamped to 1 to the largest value
+     */
+    public void setMinimum(int aMaximum, int aValue) {
+        int tmpMaximum = Math.max(1, aMaximum);
+        if (this.minimumSpinner.getValueFactory() instanceof SpinnerValueFactory.IntegerSpinnerValueFactory tmpFactory) {
+            tmpFactory.setMax(tmpMaximum);
+            tmpFactory.setValue(Math.clamp(aValue, 1, tmpMaximum));
+        }
+    }
+    //
+    /**
+     * Returns the toggle button that shows the scaffold tree.
+     *
+     * @return tree toggle button
+     */
+    public ToggleButton getTreeToggleButton() {
+        return this.treeToggleButton;
+    }
+    //
+    /**
+     * Returns the toggle button that shows the scaffold network.
+     *
+     * @return network toggle button
+     */
+    public ToggleButton getNetworkToggleButton() {
+        return this.networkToggleButton;
+    }
+    //
+    /**
+     * Returns the spinner of the minimum number of molecules of a shown scaffold.
+     *
+     * @return minimum spinner
+     */
+    public Spinner<Integer> getMinimumSpinner() {
+        return this.minimumSpinner;
+    }
+    //
+    /**
+     * Returns the progress bar of a running calculation.
+     *
+     * @return progress bar
+     */
+    public ProgressBar getProgressBar() {
+        return this.progressBar;
+    }
+    //
+    /**
+     * Returns the button that cancels a running calculation.
+     *
+     * @return cancel button
+     */
+    public Button getCancelButton() {
+        return this.cancelButton;
+    }
+    //
+    /**
+     * Returns the button that saves an image of the graph; its menu chooses the visible part or the whole graph.
+     *
+     * @return save image button
+     */
+    public SplitMenuButton getSaveImageButton() {
+        return this.saveImageButton;
+    }
+    //
+    /**
+     * Returns the entry of the menu of the save button for the visible part of the graph.
+     *
+     * @return visible part menu item
+     */
+    public RadioMenuItem getVisiblePartMenuItem() {
+        return this.visiblePartMenuItem;
+    }
+    //
+    /**
+     * Returns the entry of the menu of the save button for the whole graph.
+     *
+     * @return whole graph menu item
+     */
+    public RadioMenuItem getWholeGraphMenuItem() {
+        return this.wholeGraphMenuItem;
+    }
+    //
+    /**
+     * Returns the link in the line of the shown network of one scaffold that shows the whole network again.
+     *
+     * @return show whole network hyperlink
+     */
+    public Hyperlink getShowWholeNetworkHyperlink() {
+        return this.showWholeNetworkHyperlink;
+    }
+    //
+    /**
+     * Returns the graph area.
+     *
+     * @return graph pane
+     */
+    public ScaffoldGraphPane getGraphPane() {
+        return this.graphPane;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Creates the row of controls: graph type, minimum, progress, cancel and save button.
+     *
+     * @return row of controls
+     */
+    private HBox createControlBox() {
+        HBox tmpGraphTypeBox = new HBox(GuiDefinitions.GUI_BUTTON_SPACING_VALUE, this.treeToggleButton, this.networkToggleButton);
+        tmpGraphTypeBox.setMinWidth(Region.USE_PREF_SIZE);
+        Label tmpMinimumLabel = new Label(Message.get("ScaffoldGraphView.minimum.label"));
+        tmpMinimumLabel.setMinWidth(Region.USE_PREF_SIZE);
+        tmpMinimumLabel.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.minimum.tooltip")));
+        Label tmpMinimumUnitLabel = new Label(Message.get("ScaffoldGraphView.minimum.unit"));
+        tmpMinimumUnitLabel.setMinWidth(Region.USE_PREF_SIZE);
+        Region tmpSpacer = new Region();
+        HBox.setHgrow(tmpSpacer, Priority.ALWAYS);
+        HBox tmpControlBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpGraphTypeBox, tmpMinimumLabel, this.minimumSpinner,
+                tmpMinimumUnitLabel, tmpSpacer, this.progressBar, this.cancelButton, this.saveImageButton);
+        tmpControlBox.setAlignment(Pos.CENTER_LEFT);
+        HBox.setMargin(tmpMinimumLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
+        HBox.setMargin(this.saveImageButton, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
+        return tmpControlBox;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Sets the text and tooltip of an information line and hides it without text.
+     *
+     * @param aLabel label of the line
+     * @param aLine text and tooltip, null to hide the line
+     */
+    private static void setLine(Label aLabel, Line aLine) {
+        ScaffoldGraphView.setLine(aLabel, aLine == null ? null : aLine.text(), aLine == null ? null : aLine.tooltip());
+    }
+    //
+    /**
+     * Sets the text and tooltip of an information line and hides it without text.
+     *
+     * @param aLabel label of the line
+     * @param aText text, null or empty to hide the line
+     * @param aTooltip tooltip, null for none
+     */
+    private static void setLine(Label aLabel, String aText, String aTooltip) {
+        aLabel.setText(aText);
+        aLabel.setVisible(aText != null && !aText.isEmpty());
+        aLabel.setTooltip(aTooltip == null ? null : GuiUtil.createTooltip(aTooltip));
+    }
+    //
+    /**
+     * Returns a toggle button with the text and tooltip of the given message key ("[key]" and "[key].tooltip"), as wide
+     * as its text with the standard height of the buttons of the GUI.
+     *
+     * @param aMessageKey message key of the text
+     * @return new toggle button
+     */
+    private static ToggleButton createToggleButton(String aMessageKey) {
+        ToggleButton tmpToggleButton = new ToggleButton(Message.get(aMessageKey));
+        ScaffoldGraphView.setTextWidthAndStandardHeight(tmpToggleButton);
+        tmpToggleButton.setTooltip(GuiUtil.createTooltip(Message.get(aMessageKey + ".tooltip")));
+        return tmpToggleButton;
+    }
+    //
+    /**
+     * Returns a radio menu item with the text and tooltip of the given message key ("[key]" and "[key].tooltip").
+     *
+     * @param aMessageKey message key of the text
+     * @return new radio menu item
+     */
+    private static RadioMenuItem createRadioMenuItem(String aMessageKey) {
+        RadioMenuItem tmpMenuItem = new RadioMenuItem(Message.get(aMessageKey));
+        ScaffoldGraphPane.setMenuItemTooltip(tmpMenuItem, Message.get(aMessageKey + ".tooltip"));
+        return tmpMenuItem;
+    }
+    //
+    /**
+     * Makes a control as wide as its text with the standard height of the buttons of the GUI.
+     *
+     * @param aRegion control, e.g. a toggle button
+     */
+    private static void setTextWidthAndStandardHeight(Region aRegion) {
+        aRegion.setMinWidth(Region.USE_PREF_SIZE);
+        aRegion.setPrefHeight(GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE);
+    }
+    //</editor-fold>
+}

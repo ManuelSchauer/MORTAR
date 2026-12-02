@@ -38,6 +38,7 @@ import de.unijena.cheminf.mortar.preference.PreferenceUtil;
 import de.unijena.cheminf.mortar.preference.SingleTermPreference;
 
 import javafx.beans.property.Property;
+import javafx.collections.ObservableList;
 import javafx.scene.control.Alert;
 import javafx.stage.Stage;
 
@@ -83,6 +84,10 @@ public class ViewToolsManager {
      * OverviewViewController instance.
      */
     private final OverviewViewController overviewViewController;
+    /**
+     * ScaffoldGraphViewController instance.
+     */
+    private final ScaffoldGraphViewController scaffoldGraphViewController;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -94,11 +99,13 @@ public class ViewToolsManager {
      * @param aSettingsContainer settings container to read settings from
      */
     public ViewToolsManager(IConfiguration aConfiguration, SettingsContainer aSettingsContainer) {
-        this.viewToolsArray = new IViewToolController[2];
+        this.viewToolsArray = new IViewToolController[3];
         this.histogramViewController = new HistogramViewController(aConfiguration, aSettingsContainer);
         this.viewToolsArray[0] = this.histogramViewController;
         this.overviewViewController = new OverviewViewController(aConfiguration, aSettingsContainer);
         this.viewToolsArray[1] = this.overviewViewController;
+        this.scaffoldGraphViewController = new ScaffoldGraphViewController(aConfiguration, aSettingsContainer, this.overviewViewController);
+        this.viewToolsArray[2] = this.scaffoldGraphViewController;
         try {
             this.checkViewTools();
         } catch (Exception anException) {
@@ -149,6 +156,18 @@ public class ViewToolsManager {
             List<MoleculeDataModel> aMoleculeDataModelList)
             throws NullPointerException {
         this.overviewViewController.initializeAndShowOverviewView(aMainStage, aDataSource, aTabName, aMoleculeDataModelList);
+    }
+    /**
+     * See {@link ScaffoldGraphViewController#openScaffoldGraphView(Stage, ObservableList, String)}.
+     *
+     * @param aMainStage Stage of the MainView, owner of the scaffold graph window
+     * @param aMoleculeDataModelList imported molecules whose check boxes the scaffold graph follows
+     * @param aSourceName name of the source of the molecules, e.g. the imported file; may be null
+     * @throws NullPointerException if the stage or the list is null
+     */
+    public void openScaffoldGraphView(Stage aMainStage, ObservableList<MoleculeDataModel> aMoleculeDataModelList, String aSourceName)
+            throws NullPointerException {
+        this.scaffoldGraphViewController.openScaffoldGraphView(aMainStage, aMoleculeDataModelList, aSourceName);
     }
     /**
      * See {@link OverviewViewController#getCachedIndexOfStructureInMoleculeDataModelList()}.

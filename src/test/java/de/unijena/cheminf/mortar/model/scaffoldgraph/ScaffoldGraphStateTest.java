@@ -1,0 +1,215 @@
+/*
+ * MORTAR - MOlecule fRagmenTAtion fRamework
+ * Copyright (C) 2026  Felix Baensch, Jonas Schaub (felix.j.baensch@gmail.com, jonas.schaub@uni-jena.de)
+ *
+ * Source code is available at <https://github.com/FelixBaensch/MORTAR>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package de.unijena.cheminf.mortar.model.scaffoldgraph;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Tests the display state of the scaffold graph window (see {@link ScaffoldGraphState}) without JavaFX: the conversion
+ * and clamping of a typed minimum, the minimum per selection and graph type with its bound, the network of one scaffold
+ * with its own minimum, and that the focused scaffold is kept within the node limit.
+ *
+ * @author Manuel Schauer
+ * @version 1.0.0.0
+ */
+class ScaffoldGraphStateTest {
+    /**
+     * Constructor that sets the default locale to British English, which is needed for the MORTAR message bundle.
+     */
+    ScaffoldGraphStateTest() {
+        Locale.setDefault(Locale.of("en", "GB"));
+    }
+    //
+    /**
+     * Tests the conversion of typed text into a minimum: "0" gives 1, a number above the maximum the maximum, also one
+     * beyond the range of int, and an empty field or a text that is no number the previous minimum.
+     */
+    @Test
+    void testParseMinimum() {
+        Assertions.assertEquals(1, ScaffoldGraphState.parseMinimum("0", 7, 583));
+        Assertions.assertEquals(7, ScaffoldGraphState.parseMinimum("abc", 7, 583));
+        Assertions.assertEquals(7, ScaffoldGraphState.parseMinimum("", 7, 583));
+        Assertions.assertEquals(7, ScaffoldGraphState.parseMinimum(null, 7, 583));
+        Assertions.assertEquals(7, ScaffoldGraphState.parseMinimum("-3", 7, 583));
+        Assertions.assertEquals(583, ScaffoldGraphState.parseMinimum("99999999999", 7, 583));
+        Assertions.assertEquals(583, ScaffoldGraphState.parseMinimum("100000", 7, 583));
+        Assertions.assertEquals(583, ScaffoldGraphState.parseMinimum("2147483648", 7, 583));
+        Assertions.assertEquals(12, ScaffoldGraphState.parseMinimum(" 012 ", 7, 583));
+        //a previous minimum beyond a smaller maximum is clamped as well
+        Assertions.assertEquals(5, ScaffoldGraphState.parseMinimum("x", 7, 5));
+        Assertions.assertEquals(1, ScaffoldGraphState.clampMinimum(-4, 0));
+    }
+    //
+    /**
+     * Tests that a chosen minimum is clamped, kept per selection and graph type, and that the network of one scaffold has
+     * its own minimum, starting with 1, while the minimum of the whole network is restored when it is left.
+     */
+    @Test
+    void testChosenMinimumAndFocus() {
+        ScaffoldNetwork tmpNetwork = ScaffoldGraphStateTest.createChainNetwork(5);
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1, 2));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        //default of the whole network
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(3, tmpState.chooseMinimum(tmpKey, 100000, 3));
+        Assertions.assertEquals(1, tmpState.chooseMinimum(tmpKey, 0, 3));
+        Assertions.assertEquals(2, tmpState.chooseMinimum(tmpKey, 2, 3));
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        //an equal key of another bit set object finds the minimum
+        Assertions.assertEquals(2, tmpState.getMinimum(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK,
+                ScaffoldGraphStateTest.bits(0, 1, 2)), null, tmpNetwork));
+        tmpState.focus("S2");
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        tmpState.chooseMinimum(tmpKey, 3, 3);
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        ScaffoldGraphState tmpCopy = tmpState.copy();
+        Assertions.assertTrue(tmpState.clearFocus());
+        Assertions.assertFalse(tmpState.clearFocus());
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        //the copy is independent
+        Assertions.assertEquals("S2", tmpCopy.getFocusedSmiles());
+        Assertions.assertEquals(3, tmpCopy.getMinimum(tmpKey, null, tmpNetwork));
+        //a focus missing from the network of a changed selection is dropped
+        tmpCopy.focus("not in the network");
+        tmpCopy.clearFocusIfMissing(tmpNetwork);
+        Assertions.assertNull(tmpCopy.getFocusedSmiles());
+    }
+    //
+    /**
+     * Tests that only the most recently used chosen minima are kept (see {@link ScaffoldGraphState#NUMBER_OF_KEPT_MINIMA}).
+     */
+    @Test
+    void testChosenMinimaAreBounded() {
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(new String[][] {{"A"}}, aSmiles -> true);
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        ScaffoldGraphState.GraphKey tmpFirst = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphStateTest.bits(0));
+        tmpState.chooseMinimum(tmpFirst, 9, 100);
+        for (int i = 1; i <= ScaffoldGraphState.NUMBER_OF_KEPT_MINIMA; i++) {
+            tmpState.chooseMinimum(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphStateTest.bits(i)), 9, 100);
+        }
+        //the first one was evicted and falls back to the default of its graph
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpFirst, tmpTree, null));
+        Assertions.assertEquals(9, tmpState.getMinimum(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGraphStateTest.bits(ScaffoldGraphState.NUMBER_OF_KEPT_MINIMA)), tmpTree, null));
+    }
+    //
+    /**
+     * Tests that the focused scaffold of a network of one scaffold is shown with a path to a root even if it has more
+     * ancestors than the node limit (review finding N1): a star of 300 frequent single rings around a rare central
+     * scaffold.
+     */
+    @Test
+    void testFocusedScaffoldKeptWithinNodeLimit() {
+        int tmpNumberOfAncestors = ScaffoldGraphState.NODE_LIMIT + 50;
+        //every ancestor in one more molecule than the focused scaffold, so that it comes last in the order
+        List<ScaffoldNetworkBuilder.MoleculeNetwork> tmpNetworks = new ArrayList<>();
+        String[] tmpScaffolds = new String[tmpNumberOfAncestors + 1];
+        int[][] tmpParents = new int[tmpNumberOfAncestors + 1][];
+        //the focused scaffold has two rings more than the single rings (see ScaffoldNetworkBuilder.countRings)
+        tmpScaffolds[0] = "C1CC2CC3CC(C1)C23";
+        tmpParents[0] = new int[tmpNumberOfAncestors];
+        for (int i = 1; i <= tmpNumberOfAncestors; i++) {
+            tmpScaffolds[i] = "C1CC" + "C".repeat(i) + "1";
+            tmpParents[i] = new int[0];
+            tmpParents[0][i - 1] = i;
+            tmpNetworks.add(ScaffoldNetworkBuilder.MoleculeNetwork.ofChain(new String[] {tmpScaffolds[i]}, ScaffoldNetworkBuilder.Reduction.NONE));
+        }
+        tmpNetworks.add(new ScaffoldNetworkBuilder.MoleculeNetwork(tmpScaffolds, tmpParents, ScaffoldNetworkBuilder.Reduction.NONE));
+        ScaffoldNetwork tmpWhole = ScaffoldNetworkBuilder.build(tmpNetworks.toArray(new ScaffoldNetworkBuilder.MoleculeNetwork[0]), aSmiles -> true);
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.focus(tmpScaffolds[0]);
+        ScaffoldNetwork tmpShown = tmpState.selectShownNetwork(tmpWhole, 1);
+        Assertions.assertEquals(ScaffoldGraphState.NODE_LIMIT, tmpShown.getNodes().size());
+        Assertions.assertTrue(tmpShown.isNodeLimitApplied());
+        int tmpFocusIndex = tmpShown.indexOf(tmpScaffolds[0]);
+        Assertions.assertTrue(tmpFocusIndex >= 0);
+        //connected to at least one shown parent
+        Assertions.assertTrue(tmpShown.getNodes().get(tmpFocusIndex).parentIndices().length > 0);
+        //without the required node, the limit leaves it out
+        ScaffoldNetwork tmpLineage = tmpWhole.selectLineage(tmpWhole.indexOf(tmpScaffolds[0]));
+        Assertions.assertEquals(-1, tmpLineage.selectFrequent(1, ScaffoldGraphState.NODE_LIMIT).indexOf(tmpScaffolds[0]));
+        //below the limit, the required node changes nothing
+        Assertions.assertEquals(tmpLineage.selectFrequent(1, 1000).getNodes(),
+                tmpLineage.selectFrequent(1, 1000, tmpLineage.indexOf(tmpScaffolds[0])).getNodes());
+    }
+    //
+    /**
+     * Tests the default minimum and the shown scaffolds of the tree: the default keeps at most the target number of
+     * scaffolds, and the shown SMILES follow the minimum.
+     */
+    @Test
+    void testShownSmilesOfTree() {
+        List<String[]> tmpChains = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            tmpChains.add(new String[] {"S" + i, "R"});
+        }
+        tmpChains.add(new String[] {"S0", "R"});
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains.toArray(new String[0][]), aSmiles -> true);
+        int tmpDefault = ScaffoldGraphState.getDefaultMinimum(tmpTree, null);
+        Assertions.assertEquals(2, tmpDefault);
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        Assertions.assertEquals(List.of("R", "S0"), tmpState.getShownSmiles(tmpTree, null, tmpDefault));
+        Assertions.assertEquals(41, tmpState.getShownSmiles(tmpTree, null, 1).size());
+    }
+    //
+    /**
+     * Returns a bit set with the given indices.
+     *
+     * @param anIndices indices
+     * @return bit set
+     */
+    private static BitSet bits(int... anIndices) {
+        BitSet tmpBits = new BitSet();
+        Arrays.stream(anIndices).forEach(tmpBits::set);
+        return tmpBits;
+    }
+    //
+    /**
+     * Creates a network of one chain of scaffolds "S0" to "S[n-1]" from a single molecule, every scaffold with one ring
+     * more than its parent.
+     *
+     * @param aLength number of scaffolds
+     * @return network
+     */
+    private static ScaffoldNetwork createChainNetwork(int aLength) {
+        String[] tmpChain = new String[aLength];
+        for (int i = 0; i < aLength; i++) {
+            //"S" followed by ring closures so that the ring count decreases along the chain
+            tmpChain[i] = "S" + "1".repeat(2 * (aLength - i));
+        }
+        ScaffoldNetwork tmpNetwork = ScaffoldNetworkBuilder.build(new ScaffoldNetworkBuilder.MoleculeNetwork[] {
+                ScaffoldNetworkBuilder.MoleculeNetwork.ofChain(tmpChain, ScaffoldNetworkBuilder.Reduction.NONE)}, aSmiles -> true);
+        Assertions.assertEquals(aLength, tmpNetwork.getNodes().size());
+        return tmpNetwork;
+    }
+}

@@ -354,6 +354,8 @@ public class MainViewController {
                     }
                 }
         );
+        this.mainView.getMainMenuBar().getScaffoldGraphMenuItem().setOnAction(anEvent -> this.viewToolsManager.openScaffoldGraphView(this.primaryStage,
+                this.moleculeDataModelList, this.importedFileName));
         this.primaryStage.addEventFilter(WindowEvent.WINDOW_CLOSE_REQUEST, (this::closeWindowEvent));
         this.mainView.getMainMenuBar().getAboutViewMenuItem().setOnAction(actionEvent -> new AboutViewController(this.primaryStage, this.configuration));
         this.scene.addEventFilter(KeyEvent.KEY_PRESSED, keyEvent -> {
@@ -563,6 +565,7 @@ public class MainViewController {
                 this.mainView.getMainMenuBar().getExportMenu().setDisable(true);
                 this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(true);
                 this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(false);
+                this.mainView.getMainMenuBar().getScaffoldGraphMenuItem().setDisable(false);
                 this.primaryStage.setTitle(Message.get("Title.text") + " - " + tmpImporter.getFileName() + " - " + tmpImportedMoleculeDataModels.size() +
                         " " + Message.get((tmpImportedMoleculeDataModels.size() == 1 ? "Title.molecule" : "Title.molecules")));
                 this.importedFileName = tmpImporter.getFileName();
@@ -1428,6 +1431,7 @@ public class MainViewController {
         this.mainView.getMainMenuBar().getExportMenu().setDisable(true);
         this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(true);
         this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(true);
+        this.mainView.getMainMenuBar().getScaffoldGraphMenuItem().setDisable(true);
     }
     //
     /**

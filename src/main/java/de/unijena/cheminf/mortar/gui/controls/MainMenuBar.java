@@ -152,6 +152,10 @@ public class MainMenuBar extends MenuBar {
      * MenuItem to open the OverviewView.
      */
     private final MenuItem overviewViewMenuItem;
+    /**
+     * MenuItem to open the scaffold graph of the imported molecules.
+     */
+    private final MenuItem scaffoldGraphMenuItem;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -202,6 +206,7 @@ public class MainMenuBar extends MenuBar {
         this.viewsMenu = new Menu(Message.get("MainView.menuBar.viewsMenu.text"));
         this.histogramViewerMenuItem = new MenuItem(Message.get("MainView.menuBar.viewsMenu.HistogramMenuItem.text"));
         this.overviewViewMenuItem = new MenuItem(Message.get("MainView.menuBar.viewsMenu.overviewViewMenuItem.text"));
+        this.scaffoldGraphMenuItem = new MenuItem(Message.get("MainView.menuBar.viewsMenu.scaffoldGraphMenuItem.text"));
         //</editor-fold>
         this.addComponentsToMenuBar();
     }
@@ -253,6 +258,9 @@ public class MainMenuBar extends MenuBar {
         //overviewMenuItem
         this.viewsMenu.getItems().add(this.overviewViewMenuItem);
         this.overviewViewMenuItem.setDisable(true);
+        //scaffoldGraphMenuItem, enabled once molecules are imported
+        this.viewsMenu.getItems().add(this.scaffoldGraphMenuItem);
+        this.scaffoldGraphMenuItem.setDisable(true);
         //</editor-fold>
         //<editor-fold desc="helpMenu" defaultstate="collapsed">
 //        this.helpMenu.getItems().add(this.logFilesMenuItem);
@@ -464,6 +472,16 @@ public class MainMenuBar extends MenuBar {
      */
     public MenuItem getOverviewViewMenuItem() {
         return this.overviewViewMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getScaffoldGraphMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that opens the scaffold graph of the imported molecules.
+     *
+     * @return the menu item that opens the scaffold graph window
+     */
+    public MenuItem getScaffoldGraphMenuItem() {
+        return this.scaffoldGraphMenuItem;
     }
     //</editor-fold>
     //<editor-fold desc="getAboutViewMenuItem" defaultstate="collapsed">
