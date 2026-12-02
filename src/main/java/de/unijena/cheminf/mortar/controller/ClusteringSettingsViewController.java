@@ -27,7 +27,7 @@ package de.unijena.cheminf.mortar.controller;
 
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
 import de.unijena.cheminf.mortar.gui.controls.AdvancedSection;
-import de.unijena.cheminf.mortar.gui.controls.SearchableCheckList;
+import de.unijena.cheminf.mortar.gui.controls.ToggleSwitch;
 import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.gui.views.SettingsView;
@@ -36,14 +36,11 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPreset;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
-import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSource;
-import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
-import de.unijena.cheminf.mortar.model.descriptor.DescriptorCalculator;
 
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
+import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.Property;
-import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.geometry.HPos;
 import javafx.geometry.Insets;
@@ -73,7 +70,6 @@ import javafx.stage.Stage;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -92,10 +88,10 @@ import java.util.logging.Logger;
  * <p>
  * The window has three tabs:
  * <ul>
- *     <li>"Descriptors": the descriptor preset (built-in and own presets) with "Save as..." and "Delete", the list of
- *     all descriptors with check boxes and a search field (a change of a check box switches the preset to custom), the
- *     fingerprints (circular fingerprint with type, radius and length, MACCS, PubChem) and, in the collapsed section
- *     "Advanced", the aromaticity model of the descriptor calculation.</li>
+ *     <li>"Descriptors": the fingerprints (circular fingerprint with type, radius and length, MACCS, PubChem), in the
+ *     collapsed section "Advanced" the aromaticity model of the descriptor calculation and, last, the descriptor preset
+ *     (built-in and own presets) with "Save as..." and "Delete" above one row with a toggle switch per descriptor (a
+ *     change of a toggle switches the preset to custom).</li>
  *     <li>"Features": the fragment fingerprint (on/off, type), the transformations of the count and continuous
  *     features, the correlation filter (on/off, threshold, coefficient) and, under "Advanced", the maximum fraction of
  *     missing values.</li>
@@ -118,10 +114,6 @@ public class ClusteringSettingsViewController {
      * Logger of this class.
      */
     private static final Logger LOGGER = Logger.getLogger(ClusteringSettingsViewController.class.getName());
-    /**
-     * Preferred height of the descriptor list.
-     */
-    private static final double DESCRIPTOR_LIST_PREF_HEIGHT = 260.0;
     /**
      * Height of a row of a settings grid, as in the {@link SettingsView}.
      */
@@ -165,9 +157,10 @@ public class ClusteringSettingsViewController {
      */
     private ComboBox<String> presetComboBox;
     /**
-     * Searchable list of the descriptors.
+     * Grid with one row and toggle switch per descriptor, in the order of
+     * {@link DescriptorSelection#descriptorSelectionSettingsProperties()}.
      */
-    private SearchableCheckList<Descriptor> descriptorCheckList;
+    private GridPane descriptorGrid;
     /**
      * Collapsible section with the aromaticity model.
      */
@@ -184,11 +177,6 @@ public class ClusteringSettingsViewController {
      * Collapsible section of the clustering tab with the settings of the algorithms.
      */
     private AdvancedSection clusteringAdvancedSection;
-    /**
-     * Listener on the check box settings of the descriptors that updates the label with the number of checked
-     * descriptors; removed when the window is hidden.
-     */
-    private ChangeListener<Boolean> checkedCountListener;
     /**
      * Binding of the disabled state of the button "Delete Preset" to the preset key and the preset list; disposed when
      * the window is hidden.
@@ -235,7 +223,7 @@ public class ClusteringSettingsViewController {
                         + this.configuration.getProperty("mortar.logo.icon.name")).toExternalForm();
         this.clusteringSettingsViewStage.getIcons().add(new Image(tmpIconURL));
         //descriptors tab: aromaticity model and descriptor selection (the preset first, so that it is restored before the
-        // check boxes)
+        // descriptor toggles)
         List<Property<?>> tmpDescriptorTabSettings = new ArrayList<>(this.clusteringService.aromaticitySettingsProperties());
         tmpDescriptorTabSettings.addAll(this.clusteringService.getDescriptorSelection().settingsProperties());
         this.addSettingsTab(Message.get("ClusteringSettingsView.descriptorsTab.title"), this.createDescriptorsTabContent(),
@@ -299,24 +287,25 @@ public class ClusteringSettingsViewController {
     /**
      * Removes what the window added to the long-lived settings of the clustering service when it is hidden, so that the
      * closed window can be garbage-collected, does not keep reacting to changes and leaves no listener at the
-     * properties: the listener of the number of checked descriptors, the bindings of the check boxes of the descriptor
-     * list, the bidirectional bindings of the preset and algorithm combo boxes, the binding of the button "Delete
-     * Preset" and the observation of the preset list by the preset combo box. The controls created by the
-     * {@link SettingsView} (fingerprints, aromaticity model, features, algorithm settings) are bound bidirectionally,
-     * which JavaFX does with weak references, as in the other settings windows; they do not keep the window either.
+     * properties: the bidirectional bindings of the descriptor toggle switches, of the preset and of the algorithm
+     * combo box, the binding of the button "Delete Preset" and the observation of the preset list by the preset combo
+     * box. The other controls created by the {@link SettingsView} (fingerprints, aromaticity model, features, algorithm
+     * settings) are bound bidirectionally, which JavaFX does with weak references, as in the other settings windows;
+     * they do not keep the window either. The descriptor toggles are unbound nevertheless, because there are many of
+     * them and their properties live as long as the application.
      */
     private void removeListenersFromSettings() {
         DescriptorSelection tmpSelection = this.clusteringService.getDescriptorSelection();
-        if (this.checkedCountListener != null) {
-            for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
-                if (!tmpDescriptor.isFingerprint()) {
-                    tmpSelection.descriptorSelectionProperty(tmpDescriptor).removeListener(this.checkedCountListener);
+        if (this.descriptorGrid != null) {
+            //the rows of the grid are in the order of the descriptor settings
+            List<Property<?>> tmpDescriptorSettings = tmpSelection.descriptorSelectionSettingsProperties();
+            for (Node tmpNode : this.descriptorGrid.getChildren()) {
+                if (tmpNode instanceof ToggleSwitch tmpToggle) {
+                    Integer tmpRowIndex = GridPane.getRowIndex(tmpToggle);
+                    tmpToggle.getSwitchStateProperty().unbindBidirectional(
+                            (BooleanProperty) tmpDescriptorSettings.get(tmpRowIndex == null ? 0 : tmpRowIndex));
                 }
             }
-            this.checkedCountListener = null;
-        }
-        if (this.descriptorCheckList != null) {
-            this.descriptorCheckList.dispose();
         }
         if (this.presetComboBox != null) {
             this.presetComboBox.valueProperty().unbindBidirectional(tmpSelection.descriptorPresetKeyProperty());
@@ -343,8 +332,9 @@ public class ClusteringSettingsViewController {
     }
     //
     /**
-     * Creates the content of the descriptors tab: preset, descriptor list, fingerprints and the collapsed section
-     * "Advanced" with the aromaticity model.
+     * Creates the content of the descriptors tab: fingerprints, the collapsed section "Advanced" with the aromaticity
+     * model and, last because of its length, the section "Descriptors" with the preset and one row with a toggle switch
+     * per descriptor.
      *
      * @return content of the tab
      */
@@ -379,35 +369,10 @@ public class ClusteringSettingsViewController {
         GridPane tmpPresetGrid = ClusteringSettingsViewController.createSingleRowGrid(tmpDisplayNameMap.get(tmpPresetSettingName),
                 tmpTooltipMap.get(tmpPresetSettingName), tmpPresetControlBox);
         //</editor-fold>
-        //<editor-fold desc="descriptor list">
-        List<Descriptor> tmpDescriptorList = Arrays.stream(Descriptor.getAllDescriptors()).filter(aDescriptor -> !aDescriptor.isFingerprint()).toList();
-        DescriptorCalculator tmpCalculator = DescriptorSource.getDescriptorCalculator(tmpSelection.getCircularFingerprintSize());
-        Map<Descriptor, String> tmpSearchTextMap = new HashMap<>(2 * tmpDescriptorList.size());
-        for (Descriptor tmpDescriptor : tmpDescriptorList) {
-            //display name, constant name and the names of the components, e.g. "MW" for the molecular weight
-            tmpSearchTextMap.put(tmpDescriptor, tmpDisplayNameMap.get(DescriptorSelection.getDescriptorSettingName(tmpDescriptor)) + " "
-                    + tmpDescriptor.name() + " " + String.join(" ", tmpCalculator.getColumnNames(new Descriptor[] {tmpDescriptor})));
-        }
-        this.descriptorCheckList = new SearchableCheckList<>(tmpDescriptorList,
-                tmpSelection::descriptorSelectionProperty,
-                aDescriptor -> tmpDisplayNameMap.get(DescriptorSelection.getDescriptorSettingName(aDescriptor)),
-                aDescriptor -> tmpTooltipMap.get(DescriptorSelection.getDescriptorSettingName(aDescriptor)),
-                tmpSearchTextMap::get,
-                Message.get("ClusteringSettingsView.descriptorSearch.promptText"),
-                Message.get("ClusteringSettingsView.descriptorSearch.tooltip"));
-        this.descriptorCheckList.getListView().setPrefHeight(ClusteringSettingsViewController.DESCRIPTOR_LIST_PREF_HEIGHT);
-        this.descriptorCheckList.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
-        Label tmpCheckedCountLabel = new Label();
-        Runnable tmpCheckedCountUpdater = () -> tmpCheckedCountLabel.setText(String.format(
-                Message.get("ClusteringSettingsView.descriptorList.checkedCount.text"),
-                tmpSelection.getSelectedNonFingerprintDescriptors().length, tmpDescriptorList.size()));
-        //removed when the window is hidden, see removeListenersFromSettings()
-        this.checkedCountListener = (anObservable, anOldValue, aNewValue) -> tmpCheckedCountUpdater.run();
-        for (Descriptor tmpDescriptor : tmpDescriptorList) {
-            tmpSelection.descriptorSelectionProperty(tmpDescriptor).addListener(this.checkedCountListener);
-        }
-        tmpCheckedCountUpdater.run();
-        this.descriptorCheckList.getChildren().add(tmpCheckedCountLabel);
+        //<editor-fold desc="descriptors: one row with a toggle switch per descriptor">
+        //the toggles are unbound again when the window is hidden, see removeListenersFromSettings()
+        this.descriptorGrid = this.settingsView.createPropertyGridPane(tmpSelection.descriptorSelectionSettingsProperties(),
+                tmpDisplayNameMap, tmpTooltipMap, new HashMap<>());
         //</editor-fold>
         //<editor-fold desc="fingerprints: circular fingerprint with type, radius and length, then MACCS and PubChem">
         List<Property<?>> tmpFingerprintSettings = new ArrayList<>(List.of(tmpSelection.circularFingerprintProperty(),
@@ -425,15 +390,15 @@ public class ClusteringSettingsViewController {
                 tmpAromaticityGrid);
         this.advancedSection = new AdvancedSection(tmpAdvancedContent);
         //</editor-fold>
+        //the long list of descriptor rows comes last
         VBox tmpContent = new VBox(GuiDefinitions.GUI_SPACING_VALUE,
-                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.presetSection.title")),
-                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.presetSection.explanation")),
-                tmpPresetGrid,
-                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.descriptorSection.title")),
-                this.descriptorCheckList,
                 ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.fingerprintSection.title")),
                 tmpFingerprintGrid,
-                this.advancedSection);
+                this.advancedSection,
+                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.descriptorSection.title")),
+                ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.descriptorSection.explanation")),
+                tmpPresetGrid,
+                this.descriptorGrid);
         tmpContent.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
         return tmpContent;
     }
@@ -536,7 +501,7 @@ public class ClusteringSettingsViewController {
     }
     //
     /**
-     * Asks for a name and saves the checked descriptors as own preset under this name, see
+     * Asks for a name and saves the switched-on descriptors as own preset under this name, see
      * {@link #saveDescriptorSelectionAsPreset(String)}.
      */
     private void askForNameAndSavePreset() {
@@ -550,8 +515,8 @@ public class ClusteringSettingsViewController {
     }
     //
     /**
-     * Saves the checked descriptors as own preset with the given name and selects it; an own preset with the same name
-     * (ignoring case) is replaced. An invalid name is rejected with a message.
+     * Saves the switched-on descriptors as own preset with the given name and selects it; an own preset with the same
+     * name (ignoring case) is replaced. An invalid name is rejected with a message.
      *
      * @param aName preset name
      * @return true if the preset was saved
@@ -593,7 +558,7 @@ public class ClusteringSettingsViewController {
     }
     //
     /**
-     * Deletes the own preset with the given key; if it was selected, the selection becomes custom and the check boxes
+     * Deletes the own preset with the given key; if it was selected, the selection becomes custom and the toggles
      * are kept.
      *
      * @param aKey key of an own preset
