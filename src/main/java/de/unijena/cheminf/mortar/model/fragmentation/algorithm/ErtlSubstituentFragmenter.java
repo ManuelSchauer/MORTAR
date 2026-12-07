@@ -141,8 +141,11 @@ import java.util.logging.Logger;
  * <p>References:
  * <ul>
  *     <li>P. Ertl, "A Cheminformatics Analysis of Substituents in Bioactive Molecules and Their Bioisosteric
- *     Replacement Network", J. Chem. Inf. Model. 2026</li>
- *     <li>P. Ertl, "Structural diversity and chemical space of natural product substituents", 2026</li>
+ *     Replacement Network", J. Chem. Inf. Model. 2026, 66 (22), 14597-14602,
+ *     <a href="https://doi.org/10.1021/acs.jcim.6c03454">DOI: 10.1021/acs.jcim.6c03454</a></li>
+ *     <li>P. Ertl, "Structural diversity and chemical space of natural product substituents across different organism
+ *     groups", Bioorg. Med. Chem. 2027, 144, 118847 (published online in November 2026),
+ *     <a href="https://doi.org/10.1016/j.bmc.2026.118847">DOI: 10.1016/j.bmc.2026.118847</a></li>
  * </ul>
  *
  * @author Manuel Schauer
