@@ -187,7 +187,7 @@ import java.util.logging.Logger;
  *   accepted matches of SMARTS patterns that come earlier in the predefined key order.</li>
  * </ul>
  * Prior to matching, ring perception and Daylight aromaticity detection are applied to a copy of the input molecule
- * (see {@link SmartsPattern#prepare(IAtomContainer)}).
+ * (see {@link Cycles#markRingAtomsAndBonds(IAtomContainer)} and {@link SmartsPattern#prepare(IAtomContainer)}).
  * <br>
  * <br><b>Pattern sets</b>: Several SMARTS patterns of the reference implementation (Python, RDKit, version
  * "full_1103") match more substructures than their name and their explanation in the reference implementation
@@ -203,9 +203,9 @@ import java.util.logging.Logger;
  *   <li><b>Patterns that match more than their name describes</b>: the open-chain sugar patterns also match sugar rings
  *   ({@link BiosynfoniKey#S_OPENPYR_C6O6}, {@link BiosynfoniKey#S_OPENFUR_C5O5}); the non-standard amino acid
  *   pattern lists the standard side chains instead of a generic one ({@link BiosynfoniKey#NON_STD_AMINOS}); the
- *   phenethylamine pattern matches the pyrrole ring of indoles (its variant excludes all chains whose first carbon atom
- *   is part of a five-membered ring, e.g. also 2-aminoindane, and allows any bond order in the chain, e.g. benzyl
- *   cyanide; {@link BiosynfoniKey#D_PHENYL_C2N}); the hydroxyl
+ *   phenethylamine pattern matches the pyrrole ring of indoles (its variant excludes all chains that form a
+ *   five-membered ring with the benzene ring, e.g. also 2-aminoindane, and allows any bond order in the chain, e.g.
+ *   benzyl cyanide; {@link BiosynfoniKey#D_PHENYL_C2N}); the hydroxyl
  *   pattern ignores hemiacetal hydroxyl groups and matches the oxygen atoms of nitro groups and N-oxides depending on
  *   their notation ({@link BiosynfoniKey#O_HYDROXYL}); the phosphate and sulfonate patterns count every
  *   phosphorus-oxygen and sulfur-oxygen bond instead of every group ({@link BiosynfoniKey#PHOSPHATE},
@@ -369,15 +369,18 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
          * Phenethylamine, benzene ring connected to a two-carbon chain ending in a nitrogen atom. In the original
          * pattern, the chain is written without bond symbols, i.e. with single or aromatic bonds, and may form a
          * five-membered ring with the benzene ring, so that the pyrrole ring of every indole (C3a-C3-C2-N1) is matched
-         * as phenethylamine unit. In the variant pattern set, the first chain carbon atom must not be part of a
-         * five-membered ring, which also excludes e.g. 2-aminoindane, and the chain is written with any-bond
-         * expressions, so that e.g. benzyl cyanide is matched as well. Isoquinolines, whose phenethylamine unit forms a
-         * six-membered ring with the benzene ring, are still matched.
+         * as phenethylamine unit. In the variant pattern set, the chain must not form a five-membered ring with the
+         * benzene ring, i.e. the benzene ring atom that carries the chain must not be part of a five-membered ring,
+         * which also excludes e.g. 2-aminoindane, and the chain is written with any-bond expressions, so that e.g.
+         * benzyl cyanide is matched as well. Like the ring condition of the phenyl patterns (see {@link #D_PHENYL_C3}),
+         * the condition refers to the benzene ring, but only to five-membered rings, so that isoquinolines, whose
+         * phenethylamine unit forms a six-membered ring with the benzene ring, are still matched, as are chains in
+         * five-membered rings that are not fused to the benzene ring, e.g. in 3-phenylpyrrolidine.
          */
         D_PHENYL_C2N("d_phenylC2N_9",
                 BiosynfoniVariant.PHENETHYLAMINE,
                 "c1ccccc1[#6][#6][#7]",
-                "c1ccccc1[#6;!$(*~1~*~*~*~*~1)]~[#6]~[#7]",
+                "c1cccc[c;!$(*~1~*~*~*~*~1)]1[#6]~[#6]~[#7]",
                 "NCCc1ccccc1"),
         /**
          * Six-membered ring of five carbon atoms and one nitrogen atom, regardless of aromaticity.
@@ -877,8 +880,8 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
          */
         OPEN_CHAIN_SUGARS("Open-chain sugar pattern variants setting"),
         /**
-         * Phenethylamine pattern whose first chain carbon atom must not be part of a five-membered ring, e.g. of the
-         * pyrrole ring of indoles, and whose chain can have any bond orders ({@link BiosynfoniKey#D_PHENYL_C2N}).
+         * Phenethylamine pattern whose chain must not form a five-membered ring with the benzene ring, e.g. the pyrrole
+         * ring of indoles, and whose chain can have any bond orders ({@link BiosynfoniKey#D_PHENYL_C2N}).
          */
         PHENETHYLAMINE("Phenethylamine pattern variant setting"),
         /**
@@ -1858,7 +1861,8 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
     /**
      * Returns a clone of the given molecule that is prepared for matching all SMARTS patterns, i.e. ring atoms and
      * bonds are marked and the Daylight aromaticity model is applied once (see
-     * {@link SmartsPattern#prepare(IAtomContainer)}), since the automatic preparation of the patterns is disabled. If
+     * {@link Cycles#markRingAtomsAndBonds(IAtomContainer)} and {@link SmartsPattern#prepare(IAtomContainer)}), since
+     * the automatic preparation of the patterns is disabled. If
      * the clone has unset bond orders, it is kekulized beforehand in both returned fragments modes, because the
      * aromaticity perception of the SMARTS preparation and the matched substructures need explicit bond orders, and
      * the counts must not depend on the returned fragments setting. If no Kekulé structure can be assigned, the clone
@@ -1880,6 +1884,9 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
                         + " treated as single bonds in the matched substructures.", anException);
             }
         }
+        //SmartsPattern.prepare() only requests the aromaticity detection, the ring primitives (e.g. R, r, and @) need
+        // the ring flags
+        Cycles.markRingAtomsAndBonds(tmpMoleculeClone);
         SmartsPattern.prepare(tmpMoleculeClone);
         return tmpMoleculeClone;
     }
