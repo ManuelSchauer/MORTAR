@@ -1,8 +1,8 @@
 [versions]
 # libraries
 junit-version = "5.11.4"
-cdk-version = "2.13"
-cdkScaffold-version = "2.13"
+cdk-version = "2.14.1"
+cdkScaffold-version = "2.14"
 javafx-version = "21.0.1"
 openpdf-version = "2.0.3"
 
@@ -29,6 +29,7 @@ cdkQsar = { group = "org.openscience.cdk", name = "cdk-qsar", version.ref = "cdk
 cdkQsarmolecular = { group = "org.openscience.cdk", name = "cdk-qsarmolecular", version.ref = "cdk-version" }
 cdkQsarprotein = { group = "org.openscience.cdk", name = "cdk-qsarprotein", version.ref = "cdk-version" }
 cdkFingerprint = { group = "org.openscience.cdk", name = "cdk-fingerprint", version.ref = "cdk-version" }
+cdkCip = { group = "org.openscience.cdk", name = "cdk-cip", version.ref = "cdk-version" }
 cdkScaffold = { group = "org.openscience.cdk", name = "cdk-scaffold", version.ref = "cdkScaffold-version" }
 
 molWURCS = { group = "org.glycoinfo", name = "MolWURCS", version = "0.12.1" }
