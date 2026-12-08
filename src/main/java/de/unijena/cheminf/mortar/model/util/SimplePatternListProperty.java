@@ -29,49 +29,45 @@ import de.unijena.cheminf.mortar.message.Message;
 
 import javafx.beans.property.SimpleStringProperty;
 
-import org.openscience.cdk.isomorphism.matchers.QueryAtomContainer;
-import org.openscience.cdk.silent.SilentChemObjectBuilder;
-import org.openscience.cdk.smarts.Smarts;
-import org.openscience.cdk.smarts.SmartsPattern;
-import org.openscience.cdk.smarts.SmartsResult;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * A JavaFX property for an ordered list of SMARTS patterns with optional names. The value is plain text with one
- * entry per line in the format {@code SMARTS[<whitespace>name]}, i.e. the SMARTS pattern, optionally followed by
+ * A JavaFX property for an ordered list of patterns with optional names, e.g. SMARTS patterns. The value is plain text
+ * with one entry per line in the format {@code pattern[<whitespace>name]}, i.e. the pattern, optionally followed by
  * whitespace and a name that may contain further whitespace. Blank lines and lines starting with
  * {@value #COMMENT_LINE_PREFIX} are ignored, leading and trailing whitespace of a line is ignored, and line breaks of
  * all platforms are accepted. This is also the format of the text files the patterns can be imported from, so that
  * file content, GUI state, and persisted setting share one representation.
+ * <br>The syntax of the patterns, i.e. how a single pattern is validated, is defined by the {@link PatternListSyntax}
+ * of the property; the line format is the same for all syntaxes.
  * <br>The value is a string on purpose: the settings dialogs store the value of every setting when they are opened
  * and restore it when the changes are cancelled, which requires an immutable value.
- * <br>Only text in which every non-comment line holds a valid SMARTS pattern can be set; otherwise, an
- * {@link IllegalArgumentException} is thrown. The SMARTS patterns are validated with the CDK SMARTS parser.
+ * <br>Only text in which every non-comment line holds a valid pattern can be set; otherwise, an
+ * {@link IllegalArgumentException} is thrown.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
  */
-public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
-    //<editor-fold desc="Record SmartsPatternEntry">
+public class SimplePatternListProperty extends SimpleStringProperty {
+    //<editor-fold desc="Record PatternEntry">
     /**
-     * One entry of the pattern list, i.e. a SMARTS pattern and its optional name.
+     * One entry of the pattern list, i.e. a pattern and its optional name.
      *
-     * @param smarts the SMARTS pattern, not empty and without whitespace
+     * @param pattern the pattern, not empty and without whitespace
      * @param name the name of the pattern, an empty string if the pattern is unnamed; never null
      */
-    public record SmartsPatternEntry(String smarts, String name) {
+    public record PatternEntry(String pattern, String name) {
         /**
          * Constructor that checks the parameters.
          *
-         * @param smarts the SMARTS pattern
+         * @param pattern the pattern
          * @param name the name of the pattern, an empty string if the pattern is unnamed
          * @throws NullPointerException if a parameter is null
          */
-        public SmartsPatternEntry {
-            Objects.requireNonNull(smarts, "Given SMARTS pattern is null.");
+        public PatternEntry {
+            Objects.requireNonNull(pattern, "Given pattern is null.");
             Objects.requireNonNull(name, "Given name is null.");
         }
         //
@@ -85,21 +81,21 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
         }
         //
         /**
-         * Returns the label of the pattern, i.e. its name or, if it is unnamed, the SMARTS pattern itself.
+         * Returns the label of the pattern, i.e. its name or, if it is unnamed, the pattern itself.
          *
-         * @return name or SMARTS pattern
+         * @return name or pattern
          */
         public String getLabel() {
-            return this.hasName() ? this.name : this.smarts;
+            return this.hasName() ? this.name : this.pattern;
         }
         //
         /**
          * Returns the line that represents this entry in the text format of the property.
          *
-         * @return the SMARTS pattern, followed by a space and the name if the pattern is named
+         * @return the pattern, followed by a space and the name if the pattern is named
          */
         public String toLine() {
-            return this.hasName() ? this.smarts + " " + this.name : this.smarts;
+            return this.hasName() ? this.pattern + " " + this.name : this.pattern;
         }
     }
     //</editor-fold>
@@ -114,7 +110,7 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      * @param entry the entry of the line if it is valid, null otherwise
      * @param errorMessage the reason why the line is invalid, null if it is valid
      */
-    public record ParsedLine(int lineNumber, String line, SmartsPatternEntry entry, String errorMessage) {
+    public record ParsedLine(int lineNumber, String line, PatternEntry entry, String errorMessage) {
         /**
          * Returns whether the line holds a valid entry.
          *
@@ -145,6 +141,13 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
     private static final String BYTE_ORDER_MARK = "\uFEFF";
     //</editor-fold>
     //
+    //<editor-fold desc="Private final variables">
+    /**
+     * Syntax of the patterns of this property.
+     */
+    private final PatternListSyntax syntax;
+    //</editor-fold>
+    //
     //<editor-fold desc="Constructors">
     /**
      * Constructor with all parameters.
@@ -152,12 +155,14 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      * @param bean the bean of this property
      * @param name the name of this property
      * @param initialValue the initial pattern list text
-     * @throws NullPointerException if the initial value is null
+     * @param aSyntax the syntax of the patterns
+     * @throws NullPointerException if the initial value or the syntax is null
      * @throws IllegalArgumentException if the initial value contains an invalid line
      */
-    public SimpleSmartsPatternListProperty(Object bean, String name, String initialValue)
+    public SimplePatternListProperty(Object bean, String name, String initialValue, PatternListSyntax aSyntax)
             throws NullPointerException, IllegalArgumentException {
-        super(bean, name, SimpleSmartsPatternListProperty.checkText(initialValue));
+        super(bean, name, SimplePatternListProperty.checkText(initialValue, aSyntax));
+        this.syntax = aSyntax;
     }
     //
     /**
@@ -165,9 +170,12 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      *
      * @param bean the bean of this property
      * @param name the name of this property
+     * @param aSyntax the syntax of the patterns
+     * @throws NullPointerException if the syntax is null
      */
-    public SimpleSmartsPatternListProperty(Object bean, String name) {
+    public SimplePatternListProperty(Object bean, String name, PatternListSyntax aSyntax) throws NullPointerException {
         super(bean, name, "");
+        this.syntax = Objects.requireNonNull(aSyntax, "Given syntax is null.");
     }
     //</editor-fold>
     //
@@ -177,11 +185,11 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      *
      * @param newValue the new pattern list text
      * @throws NullPointerException if the given value is null
-     * @throws IllegalArgumentException if the given text contains a line with an invalid SMARTS pattern
+     * @throws IllegalArgumentException if the given text contains a line with an invalid pattern
      */
     @Override
     public void set(String newValue) throws NullPointerException, IllegalArgumentException {
-        super.set(SimpleSmartsPatternListProperty.checkText(newValue));
+        super.set(SimplePatternListProperty.checkText(newValue, this.syntax));
     }
 
     /**
@@ -189,7 +197,7 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      *
      * @param v the new pattern list text
      * @throws NullPointerException if the given value is null
-     * @throws IllegalArgumentException if the given text contains a line with an invalid SMARTS pattern
+     * @throws IllegalArgumentException if the given text contains a line with an invalid pattern
      */
     @Override
     public void setValue(String v) throws NullPointerException, IllegalArgumentException {
@@ -197,40 +205,51 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
     }
 
     /**
+     * Returns the syntax of the patterns of this property.
+     *
+     * @return the syntax
+     */
+    public PatternListSyntax getSyntax() {
+        return this.syntax;
+    }
+
+    /**
      * Returns the entries of the current pattern list text in their order.
      *
      * @return list of entries, empty if the text holds no patterns
      */
-    public List<SmartsPatternEntry> getEntries() {
-        return SimpleSmartsPatternListProperty.parseEntries(this.get());
+    public List<PatternEntry> getEntries() {
+        return SimplePatternListProperty.parseEntries(this.get(), this.syntax);
     }
     //</editor-fold>
     //
     //<editor-fold desc="Public static methods">
     /**
-     * Parses all lines of the given text that are neither blank nor comments and validates their SMARTS patterns.
-     * Leading and trailing whitespace of a line and a byte order mark at the beginning of the text are ignored. The
-     * SMARTS pattern of a line ends at the first whitespace character, the rest of the line is the name.
+     * Parses all lines of the given text that are neither blank nor comments and validates their patterns with the
+     * given syntax. Leading and trailing whitespace of a line and a byte order mark at the beginning of the text are
+     * ignored. The pattern of a line ends at the first whitespace character, the rest of the line is the name.
      *
      * @param aText the pattern list text
+     * @param aSyntax the syntax of the patterns
      * @return the parsed lines in their order, valid and invalid ones
-     * @throws NullPointerException if the given text is null
+     * @throws NullPointerException if the given text or syntax is null
      */
-    public static List<ParsedLine> parseLines(String aText) throws NullPointerException {
+    public static List<ParsedLine> parseLines(String aText, PatternListSyntax aSyntax) throws NullPointerException {
         Objects.requireNonNull(aText, "Given text is null.");
-        String[] tmpLines = SimpleSmartsPatternListProperty.removeByteOrderMark(aText).split("\\R", -1);
+        Objects.requireNonNull(aSyntax, "Given syntax is null.");
+        String[] tmpLines = SimplePatternListProperty.removeByteOrderMark(aText).split("\\R", -1);
         List<ParsedLine> tmpParsedLines = new ArrayList<>(tmpLines.length);
         for (int i = 0; i < tmpLines.length; i++) {
             String tmpLine = tmpLines[i].strip();
-            if (tmpLine.isEmpty() || tmpLine.startsWith(SimpleSmartsPatternListProperty.COMMENT_LINE_PREFIX)) {
+            if (tmpLine.isEmpty() || tmpLine.startsWith(SimplePatternListProperty.COMMENT_LINE_PREFIX)) {
                 continue;
             }
             String[] tmpParts = tmpLine.split("\\s+", 2);
-            String tmpSmarts = tmpParts[0];
+            String tmpPattern = tmpParts[0];
             String tmpName = tmpParts.length > 1 ? tmpParts[1].strip() : "";
-            String tmpError = SimpleSmartsPatternListProperty.validateSmarts(tmpSmarts);
+            String tmpError = aSyntax.validatePattern(tmpPattern);
             if (Objects.isNull(tmpError)) {
-                tmpParsedLines.add(new ParsedLine(i + 1, tmpLine, new SmartsPatternEntry(tmpSmarts, tmpName), null));
+                tmpParsedLines.add(new ParsedLine(i + 1, tmpLine, new PatternEntry(tmpPattern, tmpName), null));
             } else {
                 tmpParsedLines.add(new ParsedLine(i + 1, tmpLine, null, tmpError));
             }
@@ -242,12 +261,13 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      * Returns the valid entries of the given text in their order; invalid lines are skipped.
      *
      * @param aText the pattern list text
+     * @param aSyntax the syntax of the patterns
      * @return list of valid entries
-     * @throws NullPointerException if the given text is null
+     * @throws NullPointerException if the given text or syntax is null
      */
-    public static List<SmartsPatternEntry> parseEntries(String aText) throws NullPointerException {
-        List<ParsedLine> tmpParsedLines = SimpleSmartsPatternListProperty.parseLines(aText);
-        List<SmartsPatternEntry> tmpEntries = new ArrayList<>(tmpParsedLines.size());
+    public static List<PatternEntry> parseEntries(String aText, PatternListSyntax aSyntax) throws NullPointerException {
+        List<ParsedLine> tmpParsedLines = SimplePatternListProperty.parseLines(aText, aSyntax);
+        List<PatternEntry> tmpEntries = new ArrayList<>(tmpParsedLines.size());
         for (ParsedLine tmpParsedLine : tmpParsedLines) {
             if (tmpParsedLine.isValid()) {
                 tmpEntries.add(tmpParsedLine.entry());
@@ -260,11 +280,12 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      * Validates the given text and returns its invalid lines with the reasons.
      *
      * @param aText the pattern list text
+     * @param aSyntax the syntax of the patterns
      * @return invalid lines, empty if the text is valid
-     * @throws NullPointerException if the given text is null
+     * @throws NullPointerException if the given text or syntax is null
      */
-    public static List<ParsedLine> validate(String aText) throws NullPointerException {
-        List<ParsedLine> tmpParsedLines = SimpleSmartsPatternListProperty.parseLines(aText);
+    public static List<ParsedLine> validate(String aText, PatternListSyntax aSyntax) throws NullPointerException {
+        List<ParsedLine> tmpParsedLines = SimplePatternListProperty.parseLines(aText, aSyntax);
         List<ParsedLine> tmpInvalidLines = new ArrayList<>(0);
         for (ParsedLine tmpParsedLine : tmpParsedLines) {
             if (!tmpParsedLine.isValid()) {
@@ -276,7 +297,7 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
 
     /**
      * Counts the entries of the given text, i.e. its lines that are neither blank nor comments, without validating
-     * them. For a valid text, this is the number of SMARTS patterns.
+     * them. For a valid text, this is the number of patterns.
      *
      * @param aText the pattern list text
      * @return number of entries
@@ -285,9 +306,9 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
     public static int countEntries(String aText) throws NullPointerException {
         Objects.requireNonNull(aText, "Given text is null.");
         int tmpCount = 0;
-        for (String tmpLine : SimpleSmartsPatternListProperty.removeByteOrderMark(aText).split("\\R")) {
+        for (String tmpLine : SimplePatternListProperty.removeByteOrderMark(aText).split("\\R")) {
             String tmpStrippedLine = tmpLine.strip();
-            if (!tmpStrippedLine.isEmpty() && !tmpStrippedLine.startsWith(SimpleSmartsPatternListProperty.COMMENT_LINE_PREFIX)) {
+            if (!tmpStrippedLine.isEmpty() && !tmpStrippedLine.startsWith(SimplePatternListProperty.COMMENT_LINE_PREFIX)) {
                 tmpCount++;
             }
         }
@@ -301,56 +322,13 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      * @return pattern list text, an empty string if no entries are given
      * @throws NullPointerException if the given list or an entry is null
      */
-    public static String toText(List<SmartsPatternEntry> anEntryList) throws NullPointerException {
+    public static String toText(List<PatternEntry> anEntryList) throws NullPointerException {
         Objects.requireNonNull(anEntryList, "Given entry list is null.");
         List<String> tmpLines = new ArrayList<>(anEntryList.size());
-        for (SmartsPatternEntry tmpEntry : anEntryList) {
+        for (PatternEntry tmpEntry : anEntryList) {
             tmpLines.add(Objects.requireNonNull(tmpEntry, "Given entry is null.").toLine());
         }
-        return String.join(SimpleSmartsPatternListProperty.LINE_SEPARATOR, tmpLines);
-    }
-
-    /**
-     * Validates a single SMARTS pattern with the CDK SMARTS parser.
-     *
-     * @param aSmarts the SMARTS pattern
-     * @return null if the SMARTS pattern is valid, otherwise a language-specific description of the problem,
-     * including the message of the CDK SMARTS parser if it rejects the pattern
-     * @throws NullPointerException if the given SMARTS pattern is null
-     */
-    public static String validateSmarts(String aSmarts) throws NullPointerException {
-        Objects.requireNonNull(aSmarts, "Given SMARTS pattern is null.");
-        if (aSmarts.isEmpty()) {
-            return Message.get("SimpleSmartsPatternListProperty.Error.missingSmarts");
-        }
-        for (int i = 0; i < aSmarts.length(); i++) {
-            if (Character.isWhitespace(aSmarts.charAt(i))) {
-                return Message.get("SimpleSmartsPatternListProperty.Error.whitespaceInSmarts");
-            }
-        }
-        if (aSmarts.indexOf('>') >= 0) {
-            //the parser accepts reaction SMARTS, whose role-specific atoms do not match molecules as expected
-            return Message.get("SimpleSmartsPatternListProperty.Error.reactionSmarts");
-        }
-        SmartsResult tmpResult;
-        try {
-            //thread-safe variant of Smarts.parse(), whose error message is stored in a static variable
-            tmpResult = Smarts.parseToResult(new QueryAtomContainer(SilentChemObjectBuilder.getInstance()), aSmarts);
-        } catch (RuntimeException anException) {
-            //the parser throws instead of reporting an error for some incomplete patterns, e.g. "["
-            return String.format(Message.get("SimpleSmartsPatternListProperty.Error.parserException"), anException.toString());
-        }
-        if (!tmpResult.ok()) {
-            return String.format(Message.get("SimpleSmartsPatternListProperty.Error.invalidSmarts"),
-                    tmpResult.getPosition(), tmpResult.getMessage());
-        }
-        try {
-            //the fragmenter compiles the patterns like this, so make sure that it works
-            SmartsPattern.create(aSmarts, SilentChemObjectBuilder.getInstance());
-        } catch (RuntimeException anException) {
-            return String.format(Message.get("SimpleSmartsPatternListProperty.Error.notCompilable"), anException.getMessage());
-        }
-        return null;
+        return String.join(SimplePatternListProperty.LINE_SEPARATOR, tmpLines);
     }
 
     /**
@@ -363,7 +341,7 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
     public static String validateName(String aName) throws NullPointerException {
         Objects.requireNonNull(aName, "Given name is null.");
         if (aName.indexOf('\n') >= 0 || aName.indexOf('\r') >= 0) {
-            return Message.get("SimpleSmartsPatternListProperty.Error.lineBreakInName");
+            return Message.get("SimplePatternListProperty.Error.lineBreakInName");
         }
         return null;
     }
@@ -371,7 +349,7 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
     /**
      * Creates a language-specific description of the given invalid lines, one line per invalid line.
      *
-     * @param anInvalidLineList invalid lines, e.g. as returned by {@link #validate(String)}
+     * @param anInvalidLineList invalid lines, e.g. as returned by {@link #validate(String, PatternListSyntax)}
      * @return description of the invalid lines
      * @throws NullPointerException if the given list is null
      */
@@ -379,10 +357,31 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
         Objects.requireNonNull(anInvalidLineList, "Given list is null.");
         List<String> tmpDescriptions = new ArrayList<>(anInvalidLineList.size());
         for (ParsedLine tmpInvalidLine : anInvalidLineList) {
-            tmpDescriptions.add(String.format(Message.get("SimpleSmartsPatternListProperty.invalidLine"),
+            tmpDescriptions.add(String.format(Message.get("SimplePatternListProperty.invalidLine"),
                     tmpInvalidLine.lineNumber(), tmpInvalidLine.line(), tmpInvalidLine.errorMessage()));
         }
-        return String.join(SimpleSmartsPatternListProperty.LINE_SEPARATOR, tmpDescriptions);
+        return String.join(SimplePatternListProperty.LINE_SEPARATOR, tmpDescriptions);
+    }
+
+    /**
+     * Checks that the given text is not null and contains no invalid lines.
+     *
+     * @param aText the pattern list text to check
+     * @param aSyntax the syntax of the patterns
+     * @return the given text
+     * @throws NullPointerException if the given text or syntax is null
+     * @throws IllegalArgumentException if the given text contains invalid lines
+     */
+    public static String checkText(String aText, PatternListSyntax aSyntax) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aText, "Given pattern list text is null.");
+        Objects.requireNonNull(aSyntax, "Given syntax is null.");
+        List<ParsedLine> tmpInvalidLines = SimplePatternListProperty.validate(aText, aSyntax);
+        if (!tmpInvalidLines.isEmpty()) {
+            throw new IllegalArgumentException("The given " + aSyntax.name() + " pattern list contains invalid lines:"
+                    + SimplePatternListProperty.LINE_SEPARATOR
+                    + SimplePatternListProperty.describeInvalidLines(tmpInvalidLines));
+        }
+        return aText;
     }
     //</editor-fold>
     //
@@ -394,27 +393,8 @@ public class SimpleSmartsPatternListProperty extends SimpleStringProperty {
      * @return the text without a leading byte order mark
      */
     private static String removeByteOrderMark(String aText) {
-        return aText.startsWith(SimpleSmartsPatternListProperty.BYTE_ORDER_MARK)
-                ? aText.substring(SimpleSmartsPatternListProperty.BYTE_ORDER_MARK.length()) : aText;
-    }
-
-    /**
-     * Checks that the given text is not null and contains no invalid lines.
-     *
-     * @param aText the pattern list text to check
-     * @return the given text
-     * @throws NullPointerException if the given text is null
-     * @throws IllegalArgumentException if the given text contains invalid lines
-     */
-    private static String checkText(String aText) throws NullPointerException, IllegalArgumentException {
-        Objects.requireNonNull(aText, "Given pattern list text is null.");
-        List<ParsedLine> tmpInvalidLines = SimpleSmartsPatternListProperty.validate(aText);
-        if (!tmpInvalidLines.isEmpty()) {
-            throw new IllegalArgumentException("The given SMARTS pattern list contains invalid lines:"
-                    + SimpleSmartsPatternListProperty.LINE_SEPARATOR
-                    + SimpleSmartsPatternListProperty.describeInvalidLines(tmpInvalidLines));
-        }
-        return aText;
+        return aText.startsWith(SimplePatternListProperty.BYTE_ORDER_MARK)
+                ? aText.substring(SimplePatternListProperty.BYTE_ORDER_MARK.length()) : aText;
     }
     //</editor-fold>
 }

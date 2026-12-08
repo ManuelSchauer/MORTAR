@@ -28,7 +28,9 @@ package de.unijena.cheminf.mortar.preference;
 import de.unijena.cheminf.mortar.configuration.Configuration;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.IMoleculeFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.SmartsFragmenter;
-import de.unijena.cheminf.mortar.model.util.SimpleSmartsPatternListProperty;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.SmirksFragmenter;
+import de.unijena.cheminf.mortar.model.util.PatternListSyntax;
+import de.unijena.cheminf.mortar.model.util.SimplePatternListProperty;
 
 import javafx.beans.property.Property;
 
@@ -45,7 +47,8 @@ import java.util.Locale;
 
 /**
  * Test class for the {@link PreferenceUtil} translation between JavaFX properties and preferences, here for the
- * SMARTS pattern list property, whose text contains characters that preferences do not allow.
+ * pattern list property with SMARTS patterns and SMIRKS rules, whose text contains characters that preferences do not
+ * allow.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -65,6 +68,18 @@ public class PreferenceUtilTest {
             "C=,#C\tdouble or triple \u00e4\u00f6\u00fc \u00df \u20ac",
             "[CH2]~[NH2+] trailing whitespace   ",
             "C/C=C/C");
+    //
+    /**
+     * Rule list text with SMIRKS special characters, non-ASCII characters in names, comments, blank lines, and
+     * trailing whitespace.
+     */
+    private static final String SPECIAL_CHARACTERS_RULE_LIST = String.join("\n",
+            "# rules with > = # $ ! & @ + * ~ % / \\ and ; , characters",
+            "[C;$(C=O);!$(C(~[#7])~[#7]):1]-!@[#7;+0:2]>>[*:1]-[1*].[*:2]-[1*] amide (RECAP 1)",
+            "[CH3:1][CH:2]=[CH:3][CH3:4]>>[CH3:1]/[CH:2]=[CH:3]\\[CH3:4] to Z \u00e4\u00f6\u00fc \u00df \u20ac",
+            "",
+            "[C:1](=[O:2])[OH:3]>[Na+]>[C:1](=[O:2])[O-:3]\twith agent   ",
+            "([OH:1]).([OH:2])>>[O:1][O:2]");
     //
     /**
      * Constructor to initialise locale and configuration.
@@ -120,7 +135,7 @@ public class PreferenceUtilTest {
      */
     @Test
     public void invalidPersistedSmartsPatternListTest(@TempDir Path aTempDir) {
-        SimpleSmartsPatternListProperty tmpProperty = new SimpleSmartsPatternListProperty(this, "SMARTS patterns setting");
+        SimplePatternListProperty tmpProperty = new SimplePatternListProperty(this, "SMARTS patterns setting", PatternListSyntax.SMARTS);
         List<Property<?>> tmpProperties = List.of(tmpProperty);
         PreferenceContainer tmpContainer = new PreferenceContainer(aTempDir.resolve("Invalid.txt").toFile().getPath());
         String tmpPersistedText = "[OH] hydroxyl\nC(C broken\nC=O carbonyl";
@@ -138,5 +153,66 @@ public class PreferenceUtilTest {
         tmpInvalidBase64Container.add(new SingleTermPreference(tmpProperty.getName(), "base64:a"));
         PreferenceUtil.updatePropertiesFromPreferences(tmpProperties, tmpInvalidBase64Container);
         Assertions.assertEquals("[OH] hydroxyl\nC=O carbonyl", tmpProperty.get());
+    }
+    //
+    /**
+     * Tests that a SMIRKS rule list with special characters and an empty rule list survive the translation into a
+     * preference container, writing it to a file, reading it again, and updating fresh fragmenter settings from it.
+     *
+     * @param aTempDir temporary directory for the preference container file
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void smirksRuleListRoundTripTest(@TempDir Path aTempDir) throws Exception {
+        for (String tmpText : new String[] {PreferenceUtilTest.SPECIAL_CHARACTERS_RULE_LIST, ""}) {
+            SmirksFragmenter tmpFragmenter = new SmirksFragmenter();
+            tmpFragmenter.setRulesSetting(tmpText);
+            tmpFragmenter.setApplyRulesRepeatedlySetting(false);
+            tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+            Assertions.assertDoesNotThrow(() -> PreferenceUtil.checkPropertiesForPreferenceRestrictions(tmpFragmenter.settingsProperties()));
+            File tmpFile = aTempDir.resolve("SmirksFragmenter" + (tmpText.isEmpty() ? "Empty" : "") + ".txt").toFile();
+            PreferenceContainer tmpContainer = PreferenceUtil.translateJavaFxPropertiesToPreferences(
+                    tmpFragmenter.settingsProperties(), tmpFile.getPath());
+            Assertions.assertEquals(tmpFragmenter.settingsProperties().size(), tmpContainer.getSize());
+            String tmpContent = tmpContainer.getPreferences(tmpFragmenter.rulesSettingProperty().getName())[0].getContentRepresentative();
+            Assertions.assertTrue(SingleTermPreference.isValidContent(tmpContent), tmpContent);
+            tmpContainer.writeRepresentation();
+            PreferenceContainer tmpReloadedContainer = new PreferenceContainer(tmpFile);
+            SmirksFragmenter tmpReloadedFragmenter = new SmirksFragmenter();
+            //a value different from the persisted one, which must be overwritten
+            tmpReloadedFragmenter.setRulesSetting("[C:1][O:2]>>[C:1].[O:2]");
+            PreferenceUtil.updatePropertiesFromPreferences(tmpReloadedFragmenter.settingsProperties(), tmpReloadedContainer);
+            Assertions.assertEquals(tmpText, tmpReloadedFragmenter.getRulesSetting());
+            Assertions.assertFalse(tmpReloadedFragmenter.getApplyRulesRepeatedlySetting());
+            Assertions.assertEquals(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION,
+                    tmpReloadedFragmenter.getFragmentSaturationSetting());
+        }
+    }
+    //
+    /**
+     * Tests that a persisted rule list with an invalid SMIRKS rule is restored without the invalid line, that the
+     * validation uses the syntax of the property (a valid SMARTS pattern is no valid SMIRKS rule), and that a
+     * persisted value that cannot be decoded leaves the setting unchanged.
+     *
+     * @param aTempDir temporary directory for the preference container file
+     */
+    @Test
+    public void invalidPersistedSmirksRuleListTest(@TempDir Path aTempDir) {
+        SimplePatternListProperty tmpProperty = new SimplePatternListProperty(this, "SMIRKS rules setting", PatternListSyntax.SMIRKS);
+        List<Property<?>> tmpProperties = List.of(tmpProperty);
+        PreferenceContainer tmpContainer = new PreferenceContainer(aTempDir.resolve("Invalid.txt").toFile().getPath());
+        String tmpPersistedText = "[C:1][O:2]>>[C:1].[O:2] ether\nC(=O)O plain SMARTS\n[C:1]>>[C:1\n[N:1]>>[O:1] N to O";
+        tmpContainer.add(new SingleTermPreference(tmpProperty.getName(), "base64:"
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(tmpPersistedText.getBytes(StandardCharsets.UTF_8))));
+        PreferenceUtil.updatePropertiesFromPreferences(tmpProperties, tmpContainer);
+        Assertions.assertEquals("[C:1][O:2]>>[C:1].[O:2] ether\n[N:1]>>[O:1] N to O", tmpProperty.get());
+        //content without the expected prefix, invalid Base64 code, and bytes that are no UTF-8 text (0xFF 0xFF 0xFF):
+        // the setting remains unchanged
+        for (String tmpBrokenContent : new String[] {"plain text without prefix", "base64:a", "base64:____"}) {
+            PreferenceContainer tmpBrokenContainer = new PreferenceContainer(aTempDir.resolve("Broken.txt").toFile().getPath());
+            tmpBrokenContainer.add(new SingleTermPreference(tmpProperty.getName(), tmpBrokenContent));
+            PreferenceUtil.updatePropertiesFromPreferences(tmpProperties, tmpBrokenContainer);
+            Assertions.assertEquals("[C:1][O:2]>>[C:1].[O:2] ether\n[N:1]>>[O:1] N to O", tmpProperty.get(), tmpBrokenContent);
+        }
     }
 }

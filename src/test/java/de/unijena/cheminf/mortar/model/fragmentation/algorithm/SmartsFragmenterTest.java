@@ -34,7 +34,6 @@ import javafx.beans.property.Property;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.openscience.cdk.exception.CDKException;
 import org.openscience.cdk.graph.ConnectivityChecker;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
@@ -42,11 +41,7 @@ import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.interfaces.IDoubleBondStereochemistry;
 import org.openscience.cdk.interfaces.IStereoElement;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
-import org.openscience.cdk.smarts.SmartsPattern;
-import org.openscience.cdk.smiles.SmiFlavor;
-import org.openscience.cdk.smiles.SmilesGenerator;
 import org.openscience.cdk.smiles.SmilesParser;
-import org.openscience.cdk.tools.manipulator.AtomContainerManipulator;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -138,29 +133,29 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setPatternsSetting("[CX3](=O)[OX2H1] carboxylic acid\n[NX3;H2]");
         //4-aminobutanoic acid (GABA)
         IAtomContainer tmpMolecule = this.smilesParser.parseSmiles("NCCCC(=O)O");
-        String tmpSmilesBefore = this.createSmiles(tmpMolecule);
+        String tmpSmilesBefore = FragmenterTestUtil.createSmiles(tmpMolecule);
         List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(tmpMolecule);
-        Assertions.assertEquals(this.normalisedSmiles("OC=O", "N", "CCC"), this.fragmentSmiles(tmpFragments));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("OC=O", "N", "CCC"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
         Map<String, String> tmpSmilesToCategory = new HashMap<>();
         for (IAtomContainer tmpFragment : tmpFragments) {
-            tmpSmilesToCategory.put(this.createSmiles(tmpFragment),
+            tmpSmilesToCategory.put(FragmenterTestUtil.createSmiles(tmpFragment),
                     tmpFragment.getProperty(IMoleculeFragmenter.FRAGMENT_CATEGORY_PROPERTY_KEY));
         }
-        Assertions.assertEquals("carboxylic acid", tmpSmilesToCategory.get(this.normalisedSmiles("OC=O").getFirst()));
+        Assertions.assertEquals("carboxylic acid", tmpSmilesToCategory.get(FragmenterTestUtil.normalisedSmiles("OC=O").getFirst()));
         //unnamed pattern, category is the SMARTS pattern
-        Assertions.assertEquals("[NX3;H2]", tmpSmilesToCategory.get(this.normalisedSmiles("N").getFirst()));
+        Assertions.assertEquals("[NX3;H2]", tmpSmilesToCategory.get(FragmenterTestUtil.normalisedSmiles("N").getFirst()));
         Assertions.assertEquals(SmartsFragmenter.FRAGMENT_CATEGORY_REMAINDER_VALUE,
-                tmpSmilesToCategory.get(this.normalisedSmiles("CCC").getFirst()));
+                tmpSmilesToCategory.get(FragmenterTestUtil.normalisedSmiles("CCC").getFirst()));
         //the input molecule is not altered
-        Assertions.assertEquals(tmpSmilesBefore, this.createSmiles(tmpMolecule));
+        Assertions.assertEquals(tmpSmilesBefore, FragmenterTestUtil.createSmiles(tmpMolecule));
         //only matches
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES);
-        Assertions.assertEquals(this.normalisedSmiles("OC=O", "N"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("OC=O", "N"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
         //no match at all
         IAtomContainer tmpPropane = this.smilesParser.parseSmiles("CCC");
         Assertions.assertTrue(tmpFragmenter.fragmentMolecule(tmpPropane).isEmpty());
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES_AND_REMAINDER);
-        Assertions.assertEquals(this.normalisedSmiles("CCC"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPropane)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CCC"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPropane)));
     }
     //
     /**
@@ -175,19 +170,19 @@ public class SmartsFragmenterTest {
         IAtomContainer tmpMolecule = this.smilesParser.parseSmiles("CC(O)C(=O)O");
         SmartsFragmenter tmpFragmenter = new SmartsFragmenter();
         tmpFragmenter.setPatternsSetting("[CX3](=O)[OX2H1] acid\n[OX2H1] hydroxyl");
-        Assertions.assertEquals(this.normalisedSmiles("OC=O", "O", "CC"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("OC=O", "O", "CC"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
         //reversed priority, the acid cannot match anymore because its OH group is taken
         tmpFragmenter.setPatternsSetting("[OX2H1] hydroxyl\n[CX3](=O)[OX2H1] acid");
-        Assertions.assertEquals(this.normalisedSmiles("O", "O", "CCC=O"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("O", "O", "CCC=O"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
         //without the filter, both patterns match independently, the remainder are the atoms of no match
         tmpFragmenter.setFilterOverlappingMatchesSetting(false);
-        Assertions.assertEquals(this.normalisedSmiles("O", "O", "OC=O", "CC"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("O", "O", "OC=O", "CC"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
         //matches of the same pattern
         IAtomContainer tmpButane = this.smilesParser.parseSmiles("CCCC");
         tmpFragmenter.setPatternsSetting("CC");
-        Assertions.assertEquals(this.normalisedSmiles("CC", "CC", "CC"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpButane)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CC", "CC", "CC"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpButane)));
         tmpFragmenter.setFilterOverlappingMatchesSetting(true);
-        Assertions.assertEquals(this.normalisedSmiles("CC", "CC"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpButane)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CC", "CC"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpButane)));
     }
     //
     /**
@@ -219,10 +214,10 @@ public class SmartsFragmenterTest {
             tmpFragmenter.setFilterOverlappingMatchesSetting(tmpIsFiltered);
             for (String tmpSmiles : tmpSmilesCodes) {
                 IAtomContainer tmpMolecule = this.smilesParser.parseSmiles(tmpSmiles);
-                List<String> tmpExpected = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule));
+                List<String> tmpExpected = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule));
                 for (int i = 0; i < 20; i++) {
-                    IAtomContainer tmpPermutedMolecule = SmartsFragmenterTest.permuteAtoms(tmpMolecule, tmpRandom);
-                    Assertions.assertEquals(tmpExpected, this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedMolecule)),
+                    IAtomContainer tmpPermutedMolecule = FragmenterTestUtil.permuteAtoms(tmpMolecule, tmpRandom);
+                    Assertions.assertEquals(tmpExpected, FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedMolecule)),
                             "Permutation " + i + " of " + tmpSmiles + ", overlap filter " + tmpIsFiltered);
                 }
             }
@@ -230,9 +225,9 @@ public class SmartsFragmenterTest {
         //the case that motivates the canonical order
         tmpFragmenter.setPatternsSetting("CC");
         tmpFragmenter.setFilterOverlappingMatchesSetting(true);
-        List<String> tmpIsopentaneResult = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CC(C)CC")));
-        Assertions.assertTrue(tmpIsopentaneResult.equals(this.normalisedSmiles("CC", "CC", "C"))
-                || tmpIsopentaneResult.equals(this.normalisedSmiles("CC", "C", "C")), tmpIsopentaneResult.toString());
+        List<String> tmpIsopentaneResult = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CC(C)CC")));
+        Assertions.assertTrue(tmpIsopentaneResult.equals(FragmenterTestUtil.normalisedSmiles("CC", "CC", "C"))
+                || tmpIsopentaneResult.equals(FragmenterTestUtil.normalisedSmiles("CC", "C", "C")), tmpIsopentaneResult.toString());
     }
     //
     /**
@@ -248,25 +243,25 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES);
         List<IAtomContainer> tmpSaturatedFragments = tmpFragmenter.fragmentMolecule(tmpMolecule);
         Assertions.assertEquals(1, tmpSaturatedFragments.size());
-        Assertions.assertEquals(2, this.getTotalHydrogenCount(tmpSaturatedFragments.getFirst()));
+        Assertions.assertEquals(2, FragmenterTestUtil.getTotalHydrogenCount(tmpSaturatedFragments.getFirst()));
         tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
         List<IAtomContainer> tmpUnsaturatedFragments = tmpFragmenter.fragmentMolecule(tmpMolecule);
-        Assertions.assertEquals(1, this.getTotalHydrogenCount(tmpUnsaturatedFragments.getFirst()));
+        Assertions.assertEquals(1, FragmenterTestUtil.getTotalHydrogenCount(tmpUnsaturatedFragments.getFirst()));
         //aromatic ring of biphenyl: bond orders and aromaticity are the same with and without saturation
         IAtomContainer tmpBiphenyl = this.smilesParser.parseSmiles("c1ccccc1-c1ccccc1");
         tmpFragmenter.setPatternsSetting("c1ccccc1");
         List<IAtomContainer> tmpPhenylFragments = tmpFragmenter.fragmentMolecule(tmpBiphenyl);
         Assertions.assertEquals(2, tmpPhenylFragments.size());
         for (IAtomContainer tmpFragment : tmpPhenylFragments) {
-            Assertions.assertEquals(5, this.getTotalHydrogenCount(tmpFragment));
+            Assertions.assertEquals(5, FragmenterTestUtil.getTotalHydrogenCount(tmpFragment));
             for (IAtom tmpAtom : tmpFragment.atoms()) {
                 Assertions.assertTrue(tmpAtom.isAromatic());
             }
-            Assertions.assertNotNull(this.createSmiles(tmpFragment));
+            Assertions.assertNotNull(FragmenterTestUtil.createSmiles(tmpFragment));
         }
-        Assertions.assertEquals(this.createSmiles(tmpPhenylFragments.get(0)), this.createSmiles(tmpPhenylFragments.get(1)));
+        Assertions.assertEquals(FragmenterTestUtil.createSmiles(tmpPhenylFragments.get(0)), FragmenterTestUtil.createSmiles(tmpPhenylFragments.get(1)));
         tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
-        Assertions.assertEquals(this.normalisedSmiles("c1ccccc1", "c1ccccc1"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpBiphenyl)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("c1ccccc1", "c1ccccc1"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpBiphenyl)));
     }
     //
     /**
@@ -281,7 +276,7 @@ public class SmartsFragmenterTest {
         SmartsFragmenter tmpFragmenter = new SmartsFragmenter();
         tmpFragmenter.setPatternsSetting("[OX2H].[OX2H] two hydroxyl groups");
         List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(tmpMolecule);
-        Assertions.assertEquals(this.normalisedSmiles("O.O", "CC"), this.fragmentSmiles(tmpFragments));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("O.O", "CC"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
         for (IAtomContainer tmpFragment : tmpFragments) {
             if ("two hydroxyl groups".equals(tmpFragment.getProperty(IMoleculeFragmenter.FRAGMENT_CATEGORY_PROPERTY_KEY))) {
                 //one fragment of two unconnected parts
@@ -291,13 +286,13 @@ public class SmartsFragmenterTest {
         }
         //component-level grouping: both oxygen atoms have to be in different components
         tmpFragmenter.setPatternsSetting("([OX2H]).([OX2H])");
-        Assertions.assertEquals(this.normalisedSmiles("OCCO"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
-        Assertions.assertEquals(this.normalisedSmiles("O.O", "C", "C"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CO.OC"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("OCCO"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("O.O", "C", "C"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CO.OC"))));
         //recursive SMARTS: carbonyl carbon atoms of carboxylic acids only
         tmpFragmenter.setPatternsSetting("[C;$(C(=O)[OH])] acid carbon");
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES);
-        Assertions.assertEquals(this.normalisedSmiles("C"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CCC(=O)O"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CCC(=O)O"))));
         Assertions.assertTrue(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CCC(=O)C")).isEmpty());
         Assertions.assertTrue(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CCC(=O)OC")).isEmpty());
     }
@@ -317,19 +312,19 @@ public class SmartsFragmenterTest {
         List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("N[C@@H](C)C(=O)O"));
         Assertions.assertEquals(1, tmpFragments.size());
         Assertions.assertTrue(tmpFragments.getFirst().stereoElements().iterator().hasNext());
-        Assertions.assertEquals(this.normalisedSmiles("N[C@@H](C)C=O"), this.fragmentSmiles(tmpFragments));
-        Assertions.assertNotEquals(this.normalisedSmiles("N[C@H](C)C=O"), this.fragmentSmiles(tmpFragments));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("N[C@@H](C)C=O"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
+        Assertions.assertNotEquals(FragmenterTestUtil.normalisedSmiles("N[C@H](C)C=O"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
         //E double bond in the remainder whose neighbouring bond to the carboxyl group is cut
         tmpFragmenter.setPatternsSetting("C(=O)[OH]");
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES_AND_REMAINDER);
-        List<String> tmpSmiles = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C/CC(=O)O")));
-        Assertions.assertEquals(this.normalisedSmiles("C/C=C/C", "OC=O"), tmpSmiles);
-        Assertions.assertNotEquals(this.normalisedSmiles("C/C=C\\C", "OC=O"), tmpSmiles);
-        tmpSmiles = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C\\CC(=O)O")));
-        Assertions.assertEquals(this.normalisedSmiles("C/C=C\\C", "OC=O"), tmpSmiles);
+        List<String> tmpSmiles = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C/CC(=O)O")));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C/C=C/C", "OC=O"), tmpSmiles);
+        Assertions.assertNotEquals(FragmenterTestUtil.normalisedSmiles("C/C=C\\C", "OC=O"), tmpSmiles);
+        tmpSmiles = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C\\CC(=O)O")));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C/C=C\\C", "OC=O"), tmpSmiles);
         //stereocentre at the border of a fragment that lost one neighbour, see borderStereocentreTest()
-        Assertions.assertEquals(this.normalisedSmiles("C[C@](O)(CC)[H]", "OC=O"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@](O)(CC)C(=O)O"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@](O)(CC)[H]", "OC=O"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@](O)(CC)C(=O)O"))));
     }
     //
     /**
@@ -343,18 +338,18 @@ public class SmartsFragmenterTest {
     @Test
     public void borderStereocentreTest() throws Exception {
         //cross-check of the expected SMILES codes: an explicit hydrogen atom at the position of the third ligand
-        Assertions.assertEquals(this.normalisedSmiles("C[C@H](O)CC"), this.normalisedSmiles("C[C@](O)(CC)[H]"));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@H](O)CC"), FragmenterTestUtil.normalisedSmiles("C[C@](O)(CC)[H]"));
         SmartsFragmenter tmpFragmenter = new SmartsFragmenter();
         tmpFragmenter.setPatternsSetting("C(=O)[OH] carboxylic acid");
         //2-hydroxy-2-methylbutanoic acid, the remainder is butan-2-ol
         List<String> tmpRemainderOfS = this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@](O)(CC)C(=O)O")));
         List<String> tmpRemainderOfR = this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@@](O)(CC)C(=O)O")));
-        Assertions.assertEquals(this.normalisedSmiles("C[C@](O)(CC)[H]"), tmpRemainderOfS);
-        Assertions.assertEquals(this.normalisedSmiles("C[C@@](O)(CC)[H]"), tmpRemainderOfR);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@](O)(CC)[H]"), tmpRemainderOfS);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@@](O)(CC)[H]"), tmpRemainderOfR);
         Assertions.assertNotEquals(tmpRemainderOfS, tmpRemainderOfR);
-        Assertions.assertNotEquals(this.normalisedSmiles("CC(O)CC"), tmpRemainderOfS);
+        Assertions.assertNotEquals(FragmenterTestUtil.normalisedSmiles("CC(O)CC"), tmpRemainderOfS);
         //the cut neighbour written at another position of the parent SMILES code
-        Assertions.assertEquals(this.normalisedSmiles("OC(=O)[C@@](O)(C)CC".replace("OC(=O)", "[H]")),
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("OC(=O)[C@@](O)(C)CC".replace("OC(=O)", "[H]")),
                 this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("OC(=O)[C@@](O)(C)CC"))));
         //without saturation, the centre has an open valence and loses its configuration
         tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
@@ -367,7 +362,7 @@ public class SmartsFragmenterTest {
         List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@H](O)CCC(=O)O"));
         Assertions.assertEquals(1, tmpFragments.size());
         Assertions.assertTrue(tmpFragments.getFirst().stereoElements().iterator().hasNext());
-        this.assertRoundTrip(tmpFragments);
+        FragmenterTestUtil.assertRoundTrip(tmpFragments);
     }
     //
     /**
@@ -396,24 +391,24 @@ public class SmartsFragmenterTest {
             List<IAtomContainer> tmpFragmentsOfFirst = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpCase[0]));
             List<IAtomContainer> tmpFragmentsOfSecond = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpCase[1]));
             Assertions.assertEquals(this.remainderSmiles(tmpFragmentsOfFirst), this.remainderSmiles(tmpFragmentsOfSecond), tmpCase[0]);
-            Assertions.assertEquals(this.normalisedSmiles(tmpCase[2]), this.remainderSmiles(tmpFragmentsOfFirst), tmpCase[0]);
+            Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles(tmpCase[2]), this.remainderSmiles(tmpFragmentsOfFirst), tmpCase[0]);
             for (IAtomContainer tmpFragment : tmpFragmentsOfFirst) {
                 Assertions.assertFalse(tmpFragment.stereoElements().iterator().hasNext(), tmpCase[0]);
             }
         }
         //pentane-2,3,4-triol (no match, whole molecule): the pseudo-asymmetric middle carbon atom is kept, the two
         // diastereomers that differ only in its configuration give different fragments
-        List<String> tmpFirst = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@H](O)[C@H](O)[C@H](O)C")));
-        List<String> tmpSecond = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@H](O)[C@@H](O)[C@H](O)C")));
+        List<String> tmpFirst = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@H](O)[C@H](O)[C@H](O)C")));
+        List<String> tmpSecond = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@H](O)[C@@H](O)[C@H](O)C")));
         Assertions.assertNotEquals(tmpFirst, tmpSecond);
-        Assertions.assertEquals(this.normalisedSmiles("C[C@H](O)[C@H](O)[C@H](O)C"), tmpFirst);
-        Assertions.assertEquals(this.normalisedSmiles("C[C@H](O)[C@@H](O)[C@H](O)C"), tmpSecond);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@H](O)[C@H](O)[C@H](O)C"), tmpFirst);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@H](O)[C@@H](O)[C@H](O)C"), tmpSecond);
         //the same with a cut: both outer carbon atoms are border centres, the middle one stays pseudo-asymmetric
         tmpFirst = this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@](O)(C(=O)O)[C@H](O)[C@](O)(C(=O)O)C")));
         tmpSecond = this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[C@](O)(C(=O)O)[C@@H](O)[C@](O)(C(=O)O)C")));
         Assertions.assertNotEquals(tmpFirst, tmpSecond);
-        Assertions.assertEquals(this.normalisedSmiles("C[C@](O)([H])[C@H](O)[C@](O)([H])C"), tmpFirst);
-        Assertions.assertEquals(this.normalisedSmiles("C[C@](O)([H])[C@@H](O)[C@](O)([H])C"), tmpSecond);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@](O)([H])[C@H](O)[C@](O)([H])C"), tmpFirst);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@](O)([H])[C@@H](O)[C@](O)([H])C"), tmpSecond);
     }
     //
     /**
@@ -428,12 +423,12 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setPatternsSetting("C(=O)[OH] carboxylic acid\n[NX3;H2] amine");
         //isovaline: two neighbours of the centre are cut
         List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("N[C@@](CC)(C)C(=O)O"));
-        Assertions.assertEquals(this.normalisedSmiles("CCCC", "N", "OC=O"), this.fragmentSmiles(tmpFragments));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CCCC", "N", "OC=O"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
         //alanine: the centre had a hydrogen atom
         tmpFragmenter.setPatternsSetting("C(=O)[OH] carboxylic acid");
         tmpFragments.addAll(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("N[C@@H](C)C(=O)O")));
-        Assertions.assertEquals(this.normalisedSmiles("CCN", "OC=O"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("N[C@@H](C)C(=O)O"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CCN", "OC=O"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("N[C@@H](C)C(=O)O"))));
         for (IAtomContainer tmpFragment : tmpFragments) {
             Assertions.assertFalse(tmpFragment.stereoElements().iterator().hasNext());
         }
@@ -461,16 +456,16 @@ public class SmartsFragmenterTest {
             Assertions.assertTrue(tmpIsCarboxylReferenced, "precondition: the carboxyl carbon atom is referenced");
             List<String> tmpRemainder = this.remainderSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule));
             //the parent SMILES code with the carboxyl group replaced by a hydrogen atom at the same position
-            Assertions.assertEquals(this.normalisedSmiles(tmpSmiles.replace("C(=O)O", "[H]")), tmpRemainder, tmpSmiles);
+            Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles(tmpSmiles.replace("C(=O)O", "[H]")), tmpRemainder, tmpSmiles);
         }
         //cross-check: the carboxyl group trans to the methyl group of the other end means cis-but-2-ene
-        Assertions.assertEquals(this.normalisedSmiles("C/C=C\\C"),
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C/C=C\\C"),
                 this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C(/C(=O)O)C"))));
-        Assertions.assertEquals(this.normalisedSmiles("C/C=C/C"),
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C/C=C/C"),
                 this.remainderSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C(\\C(=O)O)C"))));
         //crotonic acid: the end becomes =CH2, the element is dropped
         List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C/C=C/C(=O)O"));
-        Assertions.assertEquals(this.normalisedSmiles("C=CC", "OC=O"), this.fragmentSmiles(tmpFragments));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C=CC", "OC=O"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
         for (IAtomContainer tmpFragment : tmpFragments) {
             Assertions.assertFalse(tmpFragment.stereoElements().iterator().hasNext());
         }
@@ -497,15 +492,15 @@ public class SmartsFragmenterTest {
                 List<String> tmpButanol = new ArrayList<>();
                 for (IAtomContainer tmpFragment : tmpFragments) {
                     if ("sec-butanol".equals(tmpFragment.getProperty(IMoleculeFragmenter.FRAGMENT_CATEGORY_PROPERTY_KEY))) {
-                        tmpButanol.add(this.createSmiles(tmpFragment));
+                        tmpButanol.add(FragmenterTestUtil.createSmiles(tmpFragment));
                     }
                 }
-                Assertions.assertEquals(this.normalisedSmiles(tmpSmiles.replace("C(=O)O", "[H]")), tmpButanol);
+                Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles(tmpSmiles.replace("C(=O)O", "[H]")), tmpButanol);
                 //with the filter, the second pattern cannot match because its alpha carbon atom is taken, the rest of
                 // the acid is the remainder; without the filter, the alpha carbon atom of the acid loses three neighbours
-                Assertions.assertEquals(this.normalisedSmiles(tmpSmiles.replace("C(=O)O", "[H]"), tmpIsFiltered ? "OC=O" : "CC(=O)O"),
-                        this.fragmentSmiles(tmpFragments), tmpSmiles + ", overlap filter " + tmpIsFiltered);
-                this.assertRoundTrip(tmpFragments);
+                Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles(tmpSmiles.replace("C(=O)O", "[H]"), tmpIsFiltered ? "OC=O" : "CC(=O)O"),
+                        FragmenterTestUtil.fragmentSmiles(tmpFragments), tmpSmiles + ", overlap filter " + tmpIsFiltered);
+                FragmenterTestUtil.assertRoundTrip(tmpFragments);
             }
         }
     }
@@ -537,11 +532,11 @@ public class SmartsFragmenterTest {
             for (String tmpSmiles : tmpSmilesCodes) {
                 IAtomContainer tmpMolecule = this.smilesParser.parseSmiles(tmpSmiles);
                 List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(tmpMolecule);
-                this.assertRoundTrip(tmpFragments);
-                List<String> tmpExpected = this.fragmentSmiles(tmpFragments);
+                FragmenterTestUtil.assertRoundTrip(tmpFragments);
+                List<String> tmpExpected = FragmenterTestUtil.fragmentSmiles(tmpFragments);
                 for (int i = 0; i < 20; i++) {
-                    IAtomContainer tmpPermutedMolecule = SmartsFragmenterTest.permuteAtoms(tmpMolecule, tmpRandom);
-                    Assertions.assertEquals(tmpExpected, this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedMolecule)),
+                    IAtomContainer tmpPermutedMolecule = FragmenterTestUtil.permuteAtoms(tmpMolecule, tmpRandom);
+                    Assertions.assertEquals(tmpExpected, FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedMolecule)),
                             "Permutation " + i + " of " + tmpSmiles + ", overlap filter " + tmpIsFiltered);
                 }
             }
@@ -558,22 +553,22 @@ public class SmartsFragmenterTest {
     public void aromaticityTest() throws Exception {
         SmartsFragmenter tmpFragmenter = new SmartsFragmenter();
         tmpFragmenter.setPatternsSetting("c1ccccc1 benzene ring\n[OX2H] hydroxyl");
-        List<String> tmpExpected = this.normalisedSmiles("c1ccccc1", "O", "CC");
+        List<String> tmpExpected = FragmenterTestUtil.normalisedSmiles("c1ccccc1", "O", "CC");
         //Kekulé form without aromaticity flags
         SmilesParser tmpKekuleParser = new SmilesParser(SilentChemObjectBuilder.getInstance());
         IAtomContainer tmpKekule = tmpKekuleParser.parseSmiles("OC1=CC=C(CC)C=C1");
         for (IAtom tmpAtom : tmpKekule.atoms()) {
             Assertions.assertFalse(tmpAtom.isAromatic());
         }
-        Assertions.assertEquals(tmpExpected, this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpKekule)));
+        Assertions.assertEquals(tmpExpected, FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpKekule)));
         //aromatic SMILES, Kekulé structure and aromaticity flags
-        Assertions.assertEquals(tmpExpected, this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("Oc1ccc(CC)cc1"))));
+        Assertions.assertEquals(tmpExpected, FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("Oc1ccc(CC)cc1"))));
         //aromatic SMILES with unset bond orders
         SmilesParser tmpNonKekulisingParser = new SmilesParser(SilentChemObjectBuilder.getInstance());
         tmpNonKekulisingParser.kekulise(false);
         IAtomContainer tmpUnsetBondOrders = tmpNonKekulisingParser.parseSmiles("Oc1ccc(CC)cc1");
         Assertions.assertTrue(tmpFragmenter.canBeFragmented(tmpUnsetBondOrders));
-        Assertions.assertEquals(tmpExpected, this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpUnsetBondOrders)));
+        Assertions.assertEquals(tmpExpected, FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpUnsetBondOrders)));
         //the input with unset bond orders is not altered
         for (IBond tmpBond : tmpUnsetBondOrders.bonds()) {
             if (tmpBond.isAromatic()) {
@@ -581,12 +576,12 @@ public class SmartsFragmenterTest {
             }
         }
         //fused ring system: one benzene ring is matched, the rest of the other ring gets a Kekulé structure
-        Assertions.assertEquals(this.normalisedSmiles("c1ccccc1", "C=CC=C"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccc2ccccc2c1"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("c1ccccc1", "C=CC=C"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccc2ccccc2c1"))));
         //pyrrole ring of indole stays aromatic
         tmpFragmenter.setPatternsSetting("c1cc[nH]c1");
-        Assertions.assertEquals(this.normalisedSmiles("c1cc[nH]c1", "C=CC=C"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccc2[nH]ccc2c1"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("c1cc[nH]c1", "C=CC=C"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccc2[nH]ccc2c1"))));
         //aliphatic SMARTS atoms do not match aromatic atoms
         tmpFragmenter.setPatternsSetting("C=C");
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES);
@@ -631,10 +626,10 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setPatternsSetting("# only a comment\n\n");
         IAtomContainer tmpMolecule = this.smilesParser.parseSmiles("C[C@@H](N)C(=O)O");
         Assertions.assertTrue(tmpFragmenter.canBeFragmented(tmpMolecule));
-        Assertions.assertEquals(this.normalisedSmiles("C[C@@H](N)C(=O)O"), this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C@@H](N)C(=O)O"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule)));
         //unconnected parts are split
-        Assertions.assertEquals(this.normalisedSmiles("CC(=O)[O-]", "[Na+]"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CC(=O)[O-].[Na+]"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CC(=O)[O-]", "[Na+]"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("CC(=O)[O-].[Na+]"))));
         tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES);
         Assertions.assertTrue(tmpFragmenter.fragmentMolecule(tmpMolecule).isEmpty());
     }
@@ -666,18 +661,18 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setFilterOverlappingMatchesSetting(false);
         tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
         IAtomContainer tmpMolecule = this.smilesParser.parseSmiles("OCC(=O)CO");
-        List<String> tmpOriginalResult = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule));
+        List<String> tmpOriginalResult = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule));
         SmartsFragmenter tmpCopy = (SmartsFragmenter) tmpFragmenter.copy();
         Assertions.assertEquals(tmpFragmenter.getPatternsSetting(), tmpCopy.getPatternsSetting());
         Assertions.assertEquals(tmpFragmenter.getReturnedFragmentsSetting(), tmpCopy.getReturnedFragmentsSetting());
         Assertions.assertEquals(tmpFragmenter.getFilterOverlappingMatchesSetting(), tmpCopy.getFilterOverlappingMatchesSetting());
         Assertions.assertEquals(tmpFragmenter.getFragmentSaturationSetting(), tmpCopy.getFragmentSaturationSetting());
-        Assertions.assertEquals(tmpOriginalResult, this.fragmentSmiles(tmpCopy.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(tmpOriginalResult, FragmenterTestUtil.fragmentSmiles(tmpCopy.fragmentMolecule(tmpMolecule)));
         //changing the original does not change the copy, and the original compiles its changed patterns
         tmpFragmenter.setPatternsSetting("C=O carbonyl");
         Assertions.assertEquals(1, tmpFragmenter.fragmentMolecule(tmpMolecule).size());
         Assertions.assertEquals("[OX2H] hydroxyl\nC=O carbonyl", tmpCopy.getPatternsSetting());
-        Assertions.assertEquals(tmpOriginalResult, this.fragmentSmiles(tmpCopy.fragmentMolecule(tmpMolecule)));
+        Assertions.assertEquals(tmpOriginalResult, FragmenterTestUtil.fragmentSmiles(tmpCopy.fragmentMolecule(tmpMolecule)));
     }
     //
     /**
@@ -734,22 +729,22 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setFilterOverlappingMatchesSetting(false);
         //the two matches in pyridine are mirror images of each other, they must not yield two tautomers
         tmpFragmenter.setPatternsSetting("ncc");
-        List<String> tmpPyridineFragments = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccncc1")));
+        List<String> tmpPyridineFragments = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccncc1")));
         Assertions.assertEquals(2, tmpPyridineFragments.size());
         Assertions.assertEquals(tmpPyridineFragments.get(0), tmpPyridineFragments.get(1));
         //the double bond stays at the nitrogen atom, the carbon atom at the cut gets the additional hydrogen atom
-        Assertions.assertEquals(this.normalisedSmiles("CC=N").getFirst(), tmpPyridineFragments.getFirst());
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CC=N").getFirst(), tmpPyridineFragments.getFirst());
         //odd numbers of atoms of a benzene ring: as many double bonds as possible, the atom without one is at a cut
         tmpFragmenter.setPatternsSetting("ccc");
-        List<String> tmpBenzeneFragments = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1")));
-        Assertions.assertEquals(Collections.nCopies(6, this.normalisedSmiles("C=CC").getFirst()), tmpBenzeneFragments);
+        List<String> tmpBenzeneFragments = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1")));
+        Assertions.assertEquals(Collections.nCopies(6, FragmenterTestUtil.normalisedSmiles("C=CC").getFirst()), tmpBenzeneFragments);
         tmpFragmenter.setPatternsSetting("ccccc");
-        tmpBenzeneFragments = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1")));
-        Assertions.assertEquals(Collections.nCopies(6, this.normalisedSmiles("C=CC=CC").getFirst()), tmpBenzeneFragments);
+        tmpBenzeneFragments = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1")));
+        Assertions.assertEquals(Collections.nCopies(6, FragmenterTestUtil.normalisedSmiles("C=CC=CC").getFirst()), tmpBenzeneFragments);
         //the bond between the rings of biphenyl is a single bond, it does not become a double bond
         tmpFragmenter.setPatternsSetting("c-c");
-        Assertions.assertEquals(this.normalisedSmiles("CC"),
-                this.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1-c1ccccc1"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CC"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1-c1ccccc1"))));
         //two Kekulé structures of 3-methylpyridine and of 2-methylquinoline, with the same atom order
         String[][] tmpKekuleStructurePairs = new String[][] {
                 {"CC1=CC=CN=C1", "CC=1C=CC=NC1"},
@@ -759,7 +754,7 @@ public class SmartsFragmenterTest {
             IAtomContainer tmpFirstStructure = this.smilesParser.parseSmiles(tmpKekuleStructurePair[0]);
             IAtomContainer tmpSecondStructure = this.smilesParser.parseSmiles(tmpKekuleStructurePair[1]);
             //sanity check: the same molecule with different bond orders
-            Assertions.assertEquals(this.normalisedSmiles(tmpKekuleStructurePair[0]), this.normalisedSmiles(tmpKekuleStructurePair[1]));
+            Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles(tmpKekuleStructurePair[0]), FragmenterTestUtil.normalisedSmiles(tmpKekuleStructurePair[1]));
             boolean tmpHasDifferentBondOrders = false;
             for (int i = 0; i < tmpFirstStructure.getBondCount(); i++) {
                 IBond tmpBond = tmpFirstStructure.getBond(i);
@@ -773,8 +768,8 @@ public class SmartsFragmenterTest {
             Random tmpRandom = new Random(42L);
             List<IAtomContainer> tmpPermutedStructures = new ArrayList<>(10);
             for (int i = 0; i < 5; i++) {
-                tmpPermutedStructures.add(SmartsFragmenterTest.permuteAtoms(tmpFirstStructure, tmpRandom));
-                tmpPermutedStructures.add(SmartsFragmenterTest.permuteAtoms(tmpSecondStructure, tmpRandom));
+                tmpPermutedStructures.add(FragmenterTestUtil.permuteAtoms(tmpFirstStructure, tmpRandom));
+                tmpPermutedStructures.add(FragmenterTestUtil.permuteAtoms(tmpSecondStructure, tmpRandom));
             }
             for (String tmpPattern : tmpPatterns) {
                 tmpFragmenter.setPatternsSetting(tmpPattern);
@@ -787,12 +782,12 @@ public class SmartsFragmenterTest {
                             tmpFragmenter.setReturnedFragmentsSetting(tmpReturnedFragments);
                             String tmpCase = tmpKekuleStructurePair[0] + " " + tmpPattern + " " + tmpIsOverlapFiltered + " "
                                     + tmpSaturation + " " + tmpReturnedFragments;
-                            List<String> tmpExpectedFragments = this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpFirstStructure));
+                            List<String> tmpExpectedFragments = FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpFirstStructure));
                             Assertions.assertEquals(tmpExpectedFragments,
-                                    this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpSecondStructure)), tmpCase);
+                                    FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpSecondStructure)), tmpCase);
                             for (IAtomContainer tmpPermutedStructure : tmpPermutedStructures) {
                                 Assertions.assertEquals(tmpExpectedFragments,
-                                        this.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedStructure)), tmpCase);
+                                        FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedStructure)), tmpCase);
                             }
                         }
                     }
@@ -839,7 +834,7 @@ public class SmartsFragmenterTest {
         tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
         //without the carboxyl groups, both fluorinated carbon atoms carry two methyl groups, so the two ligands of the
         // central carbon atom are identical and achiral
-        List<String> tmpExpectedRemainder = this.normalisedSmiles("CC(O)(C(F)(C)C)C(F)(C)C");
+        List<String> tmpExpectedRemainder = FragmenterTestUtil.normalisedSmiles("CC(O)(C(F)(C)C)C(F)(C)C");
         for (String tmpSmiles : new String[] {
                 "C[C@](O)([C@](F)(C)CC(=O)O)[C@@](F)(C)CC(=O)O",
                 "C[C@@](O)([C@](F)(C)CC(=O)O)[C@@](F)(C)CC(=O)O",
@@ -860,31 +855,6 @@ public class SmartsFragmenterTest {
     //
     //<editor-fold desc="Private methods">
     /**
-     * Creates the unique SMILES code with stereochemistry that MORTAR uses to identify fragments.
-     *
-     * @param aMolecule the molecule
-     * @return unique SMILES code
-     */
-    private String createSmiles(IAtomContainer aMolecule) {
-        return ChemUtil.createUniqueSmiles(aMolecule, true);
-    }
-    //
-    /**
-     * Returns the sorted unique SMILES codes of the given fragments.
-     *
-     * @param aFragmentList fragments
-     * @return sorted SMILES codes
-     */
-    private List<String> fragmentSmiles(List<IAtomContainer> aFragmentList) {
-        List<String> tmpSmilesList = new ArrayList<>(aFragmentList.size());
-        for (IAtomContainer tmpFragment : aFragmentList) {
-            tmpSmilesList.add(this.createSmiles(tmpFragment));
-        }
-        Collections.sort(tmpSmilesList);
-        return tmpSmilesList;
-    }
-    //
-    /**
      * Returns the sorted unique SMILES codes of the remainder fragments among the given fragments.
      *
      * @param aFragmentList fragments
@@ -898,102 +868,7 @@ public class SmartsFragmenterTest {
                 tmpRemainderFragments.add(tmpFragment);
             }
         }
-        return this.fragmentSmiles(tmpRemainderFragments);
-    }
-    //
-    /**
-     * Asserts that the unique SMILES code of every given fragment is parsed again to an atom container with the same
-     * unique SMILES code, as the fragment data model does it in MORTAR, e.g. for the next step of a pipeline.
-     *
-     * @param aFragmentList fragments
-     * @throws Exception if a SMILES code cannot be parsed
-     */
-    private void assertRoundTrip(List<IAtomContainer> aFragmentList) throws Exception {
-        for (IAtomContainer tmpFragment : aFragmentList) {
-            String tmpSmiles = this.createSmiles(tmpFragment);
-            Assertions.assertNotNull(tmpSmiles);
-            IAtomContainer tmpParsedFragment;
-            try {
-                tmpParsedFragment = ChemUtil.parseSmilesToAtomContainer(tmpSmiles, true, true);
-            } catch (CDKException anException) {
-                tmpParsedFragment = ChemUtil.parseSmilesToAtomContainer(tmpSmiles, false, false);
-            }
-            Assertions.assertEquals(tmpSmiles, this.createSmiles(tmpParsedFragment), tmpSmiles);
-        }
-    }
-    //
-    /**
-     * Parses the given SMILES codes, makes explicit hydrogen atoms implicit, applies the Daylight aromaticity model as
-     * the fragmenter does, and returns their sorted unique SMILES codes.
-     *
-     * @param aSmilesCodes SMILES codes
-     * @return sorted unique SMILES codes
-     * @throws Exception if a SMILES code cannot be parsed
-     */
-    private List<String> normalisedSmiles(String... aSmilesCodes) throws Exception {
-        List<String> tmpSmilesList = new ArrayList<>(aSmilesCodes.length);
-        for (String tmpSmiles : aSmilesCodes) {
-            //explicit hydrogen atoms become implicit ones, the CDK adapts the stereo elements accordingly
-            IAtomContainer tmpMolecule = AtomContainerManipulator.suppressHydrogens(this.smilesParser.parseSmiles(tmpSmiles));
-            SmartsPattern.prepare(tmpMolecule);
-            tmpSmilesList.add(this.createSmiles(tmpMolecule));
-        }
-        Collections.sort(tmpSmilesList);
-        return tmpSmilesList;
-    }
-    //
-    /**
-     * Returns the number of implicit hydrogen atoms of the given molecule.
-     *
-     * @param aMolecule the molecule
-     * @return sum of the implicit hydrogen counts
-     */
-    private int getTotalHydrogenCount(IAtomContainer aMolecule) {
-        int tmpCount = 0;
-        for (IAtom tmpAtom : aMolecule.atoms()) {
-            tmpCount += tmpAtom.getImplicitHydrogenCount();
-        }
-        return tmpCount;
-    }
-    //
-    /**
-     * Returns a copy of the given molecule with randomly permuted atoms and bonds, including its stereo elements.
-     *
-     * @param aMolecule the molecule
-     * @param aRandom random number generator
-     * @return permuted copy
-     * @throws Exception if an atom cannot be cloned
-     */
-    private static IAtomContainer permuteAtoms(IAtomContainer aMolecule, Random aRandom) throws Exception {
-        List<Integer> tmpAtomOrder = new ArrayList<>();
-        for (int i = 0; i < aMolecule.getAtomCount(); i++) {
-            tmpAtomOrder.add(i);
-        }
-        Collections.shuffle(tmpAtomOrder, aRandom);
-        IAtomContainer tmpPermuted = aMolecule.getBuilder().newAtomContainer();
-        Map<IAtom, IAtom> tmpAtomMap = new HashMap<>();
-        for (int tmpIndex : tmpAtomOrder) {
-            tmpPermuted.addAtom(aMolecule.getAtom(tmpIndex).clone());
-            tmpAtomMap.put(aMolecule.getAtom(tmpIndex), tmpPermuted.getAtom(tmpPermuted.getAtomCount() - 1));
-        }
-        List<IBond> tmpBonds = new ArrayList<>();
-        aMolecule.bonds().forEach(tmpBonds::add);
-        Collections.shuffle(tmpBonds, aRandom);
-        Map<IBond, IBond> tmpBondMap = new HashMap<>();
-        for (IBond tmpBond : tmpBonds) {
-            IBond tmpNewBond = aMolecule.getBuilder().newInstance(IBond.class,
-                    tmpAtomMap.get(tmpBond.getBegin()), tmpAtomMap.get(tmpBond.getEnd()), tmpBond.getOrder());
-            tmpNewBond.setIsAromatic(tmpBond.isAromatic());
-            tmpPermuted.addBond(tmpNewBond);
-            tmpBondMap.put(tmpBond, tmpPermuted.getBond(tmpPermuted.getBondCount() - 1));
-        }
-        for (IStereoElement tmpStereoElement : aMolecule.stereoElements()) {
-            tmpPermuted.addStereoElement(tmpStereoElement.map(tmpAtomMap, tmpBondMap));
-        }
-        //sanity check
-        Assertions.assertEquals(new SmilesGenerator(SmiFlavor.Absolute).create(aMolecule),
-                new SmilesGenerator(SmiFlavor.Absolute).create(tmpPermuted));
-        return tmpPermuted;
+        return FragmenterTestUtil.fragmentSmiles(tmpRemainderFragments);
     }
     //</editor-fold>
 }

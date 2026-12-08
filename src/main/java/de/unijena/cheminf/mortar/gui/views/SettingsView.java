@@ -32,7 +32,7 @@ import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.util.IDisplayEnum;
 import de.unijena.cheminf.mortar.model.util.SimpleEnumConstantNameProperty;
 import de.unijena.cheminf.mortar.model.util.SimpleIDisplayEnumConstantProperty;
-import de.unijena.cheminf.mortar.model.util.SimpleSmartsPatternListProperty;
+import de.unijena.cheminf.mortar.model.util.SimplePatternListProperty;
 
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.Property;
@@ -339,22 +339,23 @@ public class SettingsView extends AnchorPane {
                     aGridPane.add(tmpEnumComboBox, 1, tmpRowIndex++);
                     GridPane.setMargin(tmpEnumComboBox, new Insets(GuiDefinitions.GUI_INSETS_VALUE));
                 }
-                case SimpleSmartsPatternListProperty tmpSmartsPatternListProperty -> {
+                case SimplePatternListProperty tmpPatternListProperty -> {
                     //must be checked before SimpleStringProperty, which it extends
                     Button tmpEditButton = new Button();
                     tmpEditButton.textProperty().bind(Bindings.createStringBinding(
-                            () -> String.format(Message.get("SettingsView.smartsPatternListButton.text"),
-                                    SimpleSmartsPatternListProperty.countEntries(tmpSmartsPatternListProperty.get())),
-                            tmpSmartsPatternListProperty));
+                            () -> String.format(Message.get("SettingsView.patternListButton.text"),
+                                    SimplePatternListProperty.countEntries(tmpPatternListProperty.get())),
+                            tmpPatternListProperty));
                     tmpEditButton.setTooltip(tmpTooltip);
                     tmpEditButton.setOnAction(anEvent -> {
-                        SmartsPatternListEditorView tmpEditor = new SmartsPatternListEditorView(
+                        PatternListEditorView tmpEditor = new PatternListEditorView(
                                 tmpEditButton.getScene().getWindow(),
-                                tmpSmartsPatternListProperty.get(),
+                                tmpPatternListProperty.get(),
+                                tmpPatternListProperty.getSyntax(),
                                 this.recentDirectoryPathProperty);
                         tmpEditor.showAndWait().ifPresent(aPatternListText -> {
                             try {
-                                tmpSmartsPatternListProperty.set(aPatternListText);
+                                tmpPatternListProperty.set(aPatternListText);
                             } catch (IllegalArgumentException anException) {
                                 //should not happen because the editor only returns valid text; the setting reports it
                                 SettingsView.LOGGER.log(Level.WARNING, anException.toString(), anException);
@@ -432,7 +433,7 @@ public class SettingsView extends AnchorPane {
     //
     /**
      * Sets the recent directory path setting of the application, which file choosers opened from setting controls,
-     * e.g. for importing SMARTS patterns, start in and update.
+     * e.g. for importing patterns, start in and update.
      *
      * @param aRecentDirectoryPathProperty recent directory path setting; may be null, then the user home directory is
      *                                     used

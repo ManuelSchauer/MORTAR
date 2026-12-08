@@ -31,7 +31,8 @@ import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
-import de.unijena.cheminf.mortar.model.util.SimpleSmartsPatternListProperty;
+import de.unijena.cheminf.mortar.model.util.PatternListSyntax;
+import de.unijena.cheminf.mortar.model.util.SimplePatternListProperty;
 
 import javafx.beans.InvalidationListener;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -81,10 +82,12 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Modal dialog for editing a SMARTS pattern list (see {@link SimpleSmartsPatternListProperty}), e.g. the patterns of
- * the custom SMARTS fragmenter. Every pattern is shown in a row with a field for the SMARTS pattern, a field for its
- * optional name, and buttons to move or remove it. Invalid SMARTS patterns are highlighted while typing, with the
- * message of the CDK SMARTS parser as tooltip, and the changes can only be applied while all non-empty rows are valid.
+ * Modal dialog for editing a pattern list (see {@link SimplePatternListProperty}), e.g. the SMARTS patterns of the
+ * custom SMARTS fragmenter. The dialog is the same for all pattern syntaxes; the syntax (see {@link PatternListSyntax})
+ * defines how a pattern is validated, the texts that describe the patterns, and the file name patterns offered for
+ * import and export. Every pattern is shown in a row with a field for the pattern, a field for its optional name, and
+ * buttons to move or remove it. Invalid patterns are highlighted while typing, with the message of the respective CDK
+ * parser as tooltip, and the changes can only be applied while all non-empty rows are valid.
  * The return key in a field moves on to the next row and appends a new one after the last row. Only the visible rows
  * have controls, so that long pattern lists, e.g. imported from a file, do not slow down the dialog.
  * Patterns can be appended from a text file in the format of the property, and the patterns can be exported in this
@@ -94,12 +97,12 @@ import java.util.logging.Logger;
  * @author Manuel Schauer
  * @version 1.0.0.0
  */
-public class SmartsPatternListEditorView extends Dialog<String> {
+public class PatternListEditorView extends Dialog<String> {
     //<editor-fold desc="Private static final constants">
     /**
      * Logger of this class.
      */
-    private static final Logger LOGGER = Logger.getLogger(SmartsPatternListEditorView.class.getName());
+    private static final Logger LOGGER = Logger.getLogger(PatternListEditorView.class.getName());
 
     /**
      * Style of a text field with an invalid entry.
@@ -107,9 +110,9 @@ public class SmartsPatternListEditorView extends Dialog<String> {
     private static final String INVALID_FIELD_STYLE = "-fx-text-box-border: red; -fx-focus-color: red; -fx-control-inner-background: #ffecec;";
 
     /**
-     * Preferred width of the SMARTS fields.
+     * Preferred width of the pattern fields.
      */
-    private static final double SMARTS_FIELD_PREF_WIDTH = 380.0;
+    private static final double PATTERN_FIELD_PREF_WIDTH = 380.0;
 
     /**
      * Preferred width of the name fields.
@@ -130,11 +133,6 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      * Preferred height of the dialog content.
      */
     private static final double CONTENT_PREF_HEIGHT = 480.0;
-
-    /**
-     * File name patterns of the text files offered for import and export.
-     */
-    private static final String[] TEXT_FILE_PATTERNS = new String[] {"*.txt", "*.smarts", "*.sma"};
 
     /**
      * Maximum number of layout passes of the list view that are done to find the cell of a row that should get the
@@ -164,6 +162,11 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      * Recent directory path setting of the application used for the file choosers, may be null.
      */
     private final StringProperty recentDirectoryPathProperty;
+
+    /**
+     * Syntax of the patterns, which defines their validation and the syntax-dependent texts of the dialog.
+     */
+    private final PatternListSyntax syntax;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor">
@@ -173,14 +176,16 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      *
      * @param anOwner owner window of the dialog, may be null
      * @param aPatternListText the current pattern list text
+     * @param aSyntax the syntax of the patterns
      * @param aRecentDirectoryPathProperty recent directory path setting that the file choosers start in and update; may
      *                                     be null, then the user home directory is used
-     * @throws NullPointerException if the given pattern list text is null
+     * @throws NullPointerException if the given pattern list text or syntax is null
      */
-    public SmartsPatternListEditorView(Window anOwner, String aPatternListText, StringProperty aRecentDirectoryPathProperty)
-            throws NullPointerException {
+    public PatternListEditorView(Window anOwner, String aPatternListText, PatternListSyntax aSyntax,
+                                 StringProperty aRecentDirectoryPathProperty) throws NullPointerException {
         super();
         Objects.requireNonNull(aPatternListText, "Given pattern list text is null.");
+        this.syntax = Objects.requireNonNull(aSyntax, "Given syntax is null.");
         this.recentDirectoryPathProperty = aRecentDirectoryPathProperty;
         this.hasInvalidRows = new SimpleBooleanProperty(false);
         if (!Objects.isNull(anOwner)) {
@@ -188,8 +193,8 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         }
         this.initModality(Modality.WINDOW_MODAL);
         this.setResizable(true);
-        this.setTitle(Message.get("SmartsPatternListEditorView.title"));
-        this.setHeaderText(Message.get("SmartsPatternListEditorView.headerText"));
+        this.setTitle(this.syntax.getText("Editor.title"));
+        this.setHeaderText(this.syntax.getText("Editor.headerText"));
         DialogPane tmpDialogPane = this.getDialogPane();
         //rows
         this.rows = FXCollections.observableArrayList();
@@ -198,21 +203,21 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         //the list itself is no control to work with, only the fields and buttons of its rows are
         this.rowsListView.setFocusTraversable(false);
         //column headers, aligned with the fields of the rows
-        Label tmpSmartsHeader = new Label(Message.get("SmartsPatternListEditorView.smartsColumn.text"));
-        tmpSmartsHeader.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(tmpSmartsHeader, Priority.ALWAYS);
-        Label tmpNameHeader = new Label(Message.get("SmartsPatternListEditorView.nameColumn.text"));
-        tmpNameHeader.setPrefWidth(SmartsPatternListEditorView.NAME_FIELD_PREF_WIDTH);
-        tmpNameHeader.setMinWidth(SmartsPatternListEditorView.NAME_FIELD_PREF_WIDTH);
+        Label tmpPatternHeader = new Label(this.syntax.getText("Editor.patternColumn"));
+        tmpPatternHeader.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(tmpPatternHeader, Priority.ALWAYS);
+        Label tmpNameHeader = new Label(Message.get("PatternListEditorView.nameColumn.text"));
+        tmpNameHeader.setPrefWidth(PatternListEditorView.NAME_FIELD_PREF_WIDTH);
+        tmpNameHeader.setMinWidth(PatternListEditorView.NAME_FIELD_PREF_WIDTH);
         Region tmpButtonsSpacer = new Region();
-        tmpButtonsSpacer.setMinWidth(3 * SmartsPatternListEditorView.ROW_BUTTON_WIDTH + 3 * GuiDefinitions.GUI_SPACING_VALUE);
-        HBox tmpHeaderBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpSmartsHeader, tmpNameHeader, tmpButtonsSpacer);
+        tmpButtonsSpacer.setMinWidth(3 * PatternListEditorView.ROW_BUTTON_WIDTH + 3 * GuiDefinitions.GUI_SPACING_VALUE);
+        HBox tmpHeaderBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpPatternHeader, tmpNameHeader, tmpButtonsSpacer);
         //padding of the cells and border of the list view
         tmpHeaderBox.setPadding(new Insets(0, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_SPACING_VALUE,
                 GuiDefinitions.GUI_SPACING_VALUE + 1));
         //tool buttons
-        Button tmpAddRowButton = new Button(Message.get("SmartsPatternListEditorView.addRowButton.text"));
-        tmpAddRowButton.setTooltip(GuiUtil.createTooltip(Message.get("SmartsPatternListEditorView.addRowButton.tooltip")));
+        Button tmpAddRowButton = new Button(Message.get("PatternListEditorView.addRowButton.text"));
+        tmpAddRowButton.setTooltip(GuiUtil.createTooltip(this.syntax.getText("Editor.addRowButton.tooltip")));
         tmpAddRowButton.setStyle("-fx-font-weight: bold");
         tmpAddRowButton.setMinWidth(GuiDefinitions.GUI_PIPELINE_SETTINGS_VIEW_BUTTON_WIDTH_VALUE);
         tmpAddRowButton.setOnAction(anEvent -> {
@@ -220,15 +225,15 @@ public class SmartsPatternListEditorView extends Dialog<String> {
             this.updateValidity();
             this.focusRow(tmpRow);
         });
-        Button tmpImportButton = new Button(Message.get("SmartsPatternListEditorView.importButton.text"));
-        tmpImportButton.setTooltip(GuiUtil.createTooltip(Message.get("SmartsPatternListEditorView.importButton.tooltip")));
+        Button tmpImportButton = new Button(Message.get("PatternListEditorView.importButton.text"));
+        tmpImportButton.setTooltip(GuiUtil.createTooltip(this.syntax.getText("Editor.importButton.tooltip")));
         tmpImportButton.setOnAction(anEvent -> this.importPatterns());
-        Button tmpExportButton = new Button(Message.get("SmartsPatternListEditorView.exportButton.text"));
-        tmpExportButton.setTooltip(GuiUtil.createTooltip(Message.get("SmartsPatternListEditorView.exportButton.tooltip")));
+        Button tmpExportButton = new Button(Message.get("PatternListEditorView.exportButton.text"));
+        tmpExportButton.setTooltip(GuiUtil.createTooltip(this.syntax.getText("Editor.exportButton.tooltip")));
         tmpExportButton.setOnAction(anEvent -> this.exportPatterns());
         tmpExportButton.disableProperty().bind(this.hasInvalidRows);
-        Button tmpRemoveAllButton = new Button(Message.get("SmartsPatternListEditorView.removeAllButton.text"));
-        tmpRemoveAllButton.setTooltip(GuiUtil.createTooltip(Message.get("SmartsPatternListEditorView.removeAllButton.tooltip")));
+        Button tmpRemoveAllButton = new Button(Message.get("PatternListEditorView.removeAllButton.text"));
+        tmpRemoveAllButton.setTooltip(GuiUtil.createTooltip(this.syntax.getText("Editor.removeAllButton.tooltip")));
         tmpRemoveAllButton.setOnAction(anEvent -> {
             this.rows.clear();
             this.updateValidity();
@@ -236,29 +241,29 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         HBox tmpToolBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpAddRowButton, tmpImportButton, tmpExportButton,
                 tmpRemoveAllButton);
         tmpToolBox.setAlignment(Pos.CENTER_LEFT);
-        Label tmpInvalidRowsHint = new Label(Message.get("SmartsPatternListEditorView.invalidRowsHint.text"));
+        Label tmpInvalidRowsHint = new Label(this.syntax.getText("Editor.invalidRowsHint"));
         tmpInvalidRowsHint.setStyle("-fx-text-fill: red;");
         tmpInvalidRowsHint.visibleProperty().bind(this.hasInvalidRows);
         tmpInvalidRowsHint.managedProperty().bind(this.hasInvalidRows);
         VBox tmpBottomBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, tmpToolBox, tmpInvalidRowsHint);
         tmpBottomBox.setPadding(new Insets(GuiDefinitions.GUI_SPACING_VALUE, 0, 0, 0));
         BorderPane tmpContentPane = new BorderPane(this.rowsListView, tmpHeaderBox, null, tmpBottomBox, null);
-        tmpContentPane.setPrefSize(SmartsPatternListEditorView.CONTENT_PREF_WIDTH, SmartsPatternListEditorView.CONTENT_PREF_HEIGHT);
+        tmpContentPane.setPrefSize(PatternListEditorView.CONTENT_PREF_WIDTH, PatternListEditorView.CONTENT_PREF_HEIGHT);
         tmpDialogPane.setContent(tmpContentPane);
         //apply and cancel buttons
-        ButtonType tmpApplyButtonType = new ButtonType(Message.get("SmartsPatternListEditorView.applyButton.text"),
+        ButtonType tmpApplyButtonType = new ButtonType(Message.get("PatternListEditorView.applyButton.text"),
                 ButtonBar.ButtonData.OK_DONE);
-        ButtonType tmpCancelButtonType = new ButtonType(Message.get("SmartsPatternListEditorView.cancelButton.text"),
+        ButtonType tmpCancelButtonType = new ButtonType(Message.get("PatternListEditorView.cancelButton.text"),
                 ButtonBar.ButtonData.CANCEL_CLOSE);
         tmpDialogPane.getButtonTypes().addAll(tmpApplyButtonType, tmpCancelButtonType);
         tmpDialogPane.lookupButton(tmpApplyButtonType).disableProperty().bind(this.hasInvalidRows);
         this.setResultConverter(aButtonType -> aButtonType == tmpApplyButtonType ? this.getPatternListText() : null);
-        SmartsPatternListEditorView.addIcon((Stage) tmpDialogPane.getScene().getWindow());
+        PatternListEditorView.addIcon((Stage) tmpDialogPane.getScene().getWindow());
         //initial rows
-        List<SimpleSmartsPatternListProperty.SmartsPatternEntry> tmpEntries = SimpleSmartsPatternListProperty.parseEntries(aPatternListText);
+        List<SimplePatternListProperty.PatternEntry> tmpEntries = SimplePatternListProperty.parseEntries(aPatternListText, this.syntax);
         List<PatternRow> tmpInitialRows = new ArrayList<>(tmpEntries.size());
-        for (SimpleSmartsPatternListProperty.SmartsPatternEntry tmpEntry : tmpEntries) {
-            tmpInitialRows.add(new PatternRow(tmpEntry.smarts(), tmpEntry.name()));
+        for (SimplePatternListProperty.PatternEntry tmpEntry : tmpEntries) {
+            tmpInitialRows.add(new PatternRow(tmpEntry.pattern(), tmpEntry.name()));
         }
         this.rows.addAll(tmpInitialRows);
         if (this.rows.isEmpty()) {
@@ -270,14 +275,14 @@ public class SmartsPatternListEditorView extends Dialog<String> {
     //
     //<editor-fold desc="Private methods">
     /**
-     * Appends a row with the given SMARTS pattern and name.
+     * Appends a row with the given pattern and name.
      *
-     * @param aSmarts SMARTS pattern, may be empty
+     * @param aPattern pattern, may be empty
      * @param aName name, may be empty
      * @return the new row
      */
-    private PatternRow addRow(String aSmarts, String aName) {
-        PatternRow tmpRow = new PatternRow(aSmarts, aName);
+    private PatternRow addRow(String aPattern, String aName) {
+        PatternRow tmpRow = new PatternRow(aPattern, aName);
         this.rows.add(tmpRow);
         return tmpRow;
     }
@@ -299,7 +304,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
     }
 
     /**
-     * Moves the input focus from the given row to the SMARTS field of the next row. If the given row is the last one,
+     * Moves the input focus from the given row to the pattern field of the next row. If the given row is the last one,
      * a new empty row is appended for this, unless the given row is empty itself.
      *
      * @param aRow the row whose field the return key was pressed in, may be null
@@ -319,7 +324,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
     }
 
     /**
-     * Sets the input focus to the SMARTS field of the given row and scrolls the list to the row if it is not shown.
+     * Sets the input focus to the pattern field of the given row and scrolls the list to the row if it is not shown.
      *
      * @param aRow the row to focus
      */
@@ -333,7 +338,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         // shows the row in two passes in a row, so that the focus does not go to a cell that is exchanged afterwards
         PatternRowCell tmpCell = null;
         boolean tmpIsScrolled = false;
-        for (int i = 0; i < SmartsPatternListEditorView.MAXIMUM_NUMBER_OF_LAYOUT_PASSES; i++) {
+        for (int i = 0; i < PatternListEditorView.MAXIMUM_NUMBER_OF_LAYOUT_PASSES; i++) {
             this.rowsListView.applyCss();
             this.rowsListView.layout();
             PatternRowCell tmpCellOfPass = this.getShownCell(aRow);
@@ -346,7 +351,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
             tmpCell = tmpCellOfPass;
         }
         if (!Objects.isNull(tmpCell)) {
-            tmpCell.smartsField.requestFocus();
+            tmpCell.patternField.requestFocus();
         }
     }
 
@@ -360,7 +365,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         Bounds tmpListBounds = this.rowsListView.localToScene(this.rowsListView.getBoundsInLocal());
         for (Node tmpNode : this.rowsListView.lookupAll(".list-cell")) {
             if (tmpNode instanceof PatternRowCell tmpCell && tmpCell.boundRow == aRow
-                    && SmartsPatternListEditorView.isShown(tmpCell)) {
+                    && PatternListEditorView.isShown(tmpCell)) {
                 Bounds tmpCellBounds = tmpCell.localToScene(tmpCell.getBoundsInLocal());
                 if (tmpCellBounds.getMinY() >= tmpListBounds.getMinY() && tmpCellBounds.getMaxY() <= tmpListBounds.getMaxY()) {
                     return tmpCell;
@@ -390,13 +395,13 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      * @return pattern list text
      */
     private String getPatternListText() {
-        List<SimpleSmartsPatternListProperty.SmartsPatternEntry> tmpEntries = new ArrayList<>(this.rows.size());
+        List<SimplePatternListProperty.PatternEntry> tmpEntries = new ArrayList<>(this.rows.size());
         for (PatternRow tmpRow : this.rows) {
             if (!tmpRow.isEmpty()) {
-                tmpEntries.add(new SimpleSmartsPatternListProperty.SmartsPatternEntry(tmpRow.getSmarts(), tmpRow.getName()));
+                tmpEntries.add(new SimplePatternListProperty.PatternEntry(tmpRow.getPattern(), tmpRow.getName()));
             }
         }
-        return SimpleSmartsPatternListProperty.toText(tmpEntries);
+        return SimplePatternListProperty.toText(tmpEntries);
     }
 
     /**
@@ -404,7 +409,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      * summary lists every skipped line with its line number and the reason.
      */
     private void importPatterns() {
-        FileChooser tmpFileChooser = this.createFileChooser(Message.get("SmartsPatternListEditorView.fileChooser.importTitle"));
+        FileChooser tmpFileChooser = this.createFileChooser(this.syntax.getText("Editor.importTitle"));
         File tmpFile = tmpFileChooser.showOpenDialog(this.getDialogPane().getScene().getWindow());
         if (Objects.isNull(tmpFile)) {
             return;
@@ -412,32 +417,32 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         this.updateRecentDirectory(tmpFile);
         String tmpText;
         try {
-            tmpText = SmartsPatternListEditorView.readTextFile(tmpFile);
+            tmpText = PatternListEditorView.readTextFile(tmpFile);
         } catch (IOException | SecurityException anException) {
-            SmartsPatternListEditorView.LOGGER.log(Level.WARNING, anException.toString(), anException);
+            PatternListEditorView.LOGGER.log(Level.WARNING, anException.toString(), anException);
             GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
-                    Message.get("SmartsPatternListEditorView.importError.header"),
+                    Message.get("PatternListEditorView.importError.header"),
                     anException.toString(),
                     anException);
             return;
         }
         //empty rows would end up between the existing and the imported patterns
         this.rows.removeIf(PatternRow::isEmpty);
-        Set<String> tmpSmartsInList = new HashSet<>();
+        Set<String> tmpPatternsInList = new HashSet<>();
         for (PatternRow tmpRow : this.rows) {
-            tmpSmartsInList.add(tmpRow.getSmarts());
+            tmpPatternsInList.add(tmpRow.getPattern());
         }
         List<PatternRow> tmpImportedRows = new ArrayList<>();
-        List<SimpleSmartsPatternListProperty.ParsedLine> tmpSkippedLines = new ArrayList<>(0);
+        List<SimplePatternListProperty.ParsedLine> tmpSkippedLines = new ArrayList<>(0);
         int tmpImportedCount = 0;
-        for (SimpleSmartsPatternListProperty.ParsedLine tmpLine : SimpleSmartsPatternListProperty.parseLines(tmpText)) {
+        for (SimplePatternListProperty.ParsedLine tmpLine : SimplePatternListProperty.parseLines(tmpText, this.syntax)) {
             if (!tmpLine.isValid()) {
                 tmpSkippedLines.add(tmpLine);
-            } else if (!tmpSmartsInList.add(tmpLine.entry().smarts())) {
-                tmpSkippedLines.add(new SimpleSmartsPatternListProperty.ParsedLine(tmpLine.lineNumber(), tmpLine.line(),
-                        null, Message.get("SmartsPatternListEditorView.importSummary.duplicate")));
+            } else if (!tmpPatternsInList.add(tmpLine.entry().pattern())) {
+                tmpSkippedLines.add(new SimplePatternListProperty.ParsedLine(tmpLine.lineNumber(), tmpLine.line(),
+                        null, this.syntax.getText("Editor.importSummary.duplicate")));
             } else {
-                tmpImportedRows.add(new PatternRow(tmpLine.entry().smarts(), tmpLine.entry().name()));
+                tmpImportedRows.add(new PatternRow(tmpLine.entry().pattern(), tmpLine.entry().name()));
                 tmpImportedCount++;
             }
         }
@@ -447,8 +452,8 @@ public class SmartsPatternListEditorView extends Dialog<String> {
             this.addRow("", "");
         }
         this.updateValidity();
-        SmartsPatternListEditorView.LOGGER.log(Level.INFO, "Imported {0} SMARTS patterns from {1}, {2} lines skipped.",
-                new Object[] {tmpImportedCount, tmpFile.getAbsolutePath(), tmpSkippedLines.size()});
+        PatternListEditorView.LOGGER.log(Level.INFO, "Imported {0} {1} patterns from {2}, {3} lines skipped.",
+                new Object[] {tmpImportedCount, this.syntax.name(), tmpFile.getAbsolutePath(), tmpSkippedLines.size()});
         this.showImportSummary(tmpFile.getName(), tmpImportedCount, tmpSkippedLines);
     }
 
@@ -459,25 +464,25 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      * @param anImportedCount number of imported patterns
      * @param aSkippedLineList skipped lines with the reasons
      */
-    private void showImportSummary(String aFileName, int anImportedCount, List<SimpleSmartsPatternListProperty.ParsedLine> aSkippedLineList) {
+    private void showImportSummary(String aFileName, int anImportedCount, List<SimplePatternListProperty.ParsedLine> aSkippedLineList) {
         Alert tmpAlert = new Alert(aSkippedLineList.isEmpty() ? Alert.AlertType.INFORMATION : Alert.AlertType.WARNING);
         tmpAlert.initOwner(this.getDialogPane().getScene().getWindow());
-        tmpAlert.setTitle(Message.get("SmartsPatternListEditorView.importSummary.title"));
-        tmpAlert.setHeaderText(String.format(Message.get("SmartsPatternListEditorView.importSummary.header"),
+        tmpAlert.setTitle(this.syntax.getText("Editor.importSummary.title"));
+        tmpAlert.setHeaderText(String.format(this.syntax.getText("Editor.importSummary.header"),
                 anImportedCount, aFileName));
         if (aSkippedLineList.isEmpty()) {
-            tmpAlert.setContentText(Message.get("SmartsPatternListEditorView.importSummary.allImported"));
+            tmpAlert.setContentText(this.syntax.getText("Editor.importSummary.allImported"));
         } else {
-            tmpAlert.setContentText(String.format(Message.get("SmartsPatternListEditorView.importSummary.linesSkipped"),
+            tmpAlert.setContentText(String.format(Message.get("PatternListEditorView.importSummary.linesSkipped"),
                     aSkippedLineList.size()));
-            TextArea tmpTextArea = new TextArea(SimpleSmartsPatternListProperty.describeInvalidLines(aSkippedLineList));
+            TextArea tmpTextArea = new TextArea(SimplePatternListProperty.describeInvalidLines(aSkippedLineList));
             tmpTextArea.setEditable(false);
             tmpTextArea.setWrapText(false);
             tmpTextArea.setMaxWidth(Double.MAX_VALUE);
             tmpTextArea.setMaxHeight(Double.MAX_VALUE);
             VBox.setVgrow(tmpTextArea, Priority.ALWAYS);
             VBox tmpDetailsBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE,
-                    new Label(Message.get("SmartsPatternListEditorView.importSummary.detailsLabel")), tmpTextArea);
+                    new Label(Message.get("PatternListEditorView.importSummary.detailsLabel")), tmpTextArea);
             tmpDetailsBox.setMaxWidth(Double.MAX_VALUE);
             tmpAlert.getDialogPane().setExpandableContent(tmpDetailsBox);
             tmpAlert.getDialogPane().setExpanded(true);
@@ -485,7 +490,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         }
         tmpAlert.getDialogPane().setMinHeight(Region.USE_PREF_SIZE);
         tmpAlert.getDialogPane().setMinWidth(Region.USE_PREF_SIZE);
-        SmartsPatternListEditorView.addIcon((Stage) tmpAlert.getDialogPane().getScene().getWindow());
+        PatternListEditorView.addIcon((Stage) tmpAlert.getDialogPane().getScene().getWindow());
         tmpAlert.showAndWait();
     }
 
@@ -493,31 +498,32 @@ public class SmartsPatternListEditorView extends Dialog<String> {
      * Lets the user choose a file and writes the patterns into it, preceded by a comment line that describes the format.
      */
     private void exportPatterns() {
-        FileChooser tmpFileChooser = this.createFileChooser(Message.get("SmartsPatternListEditorView.fileChooser.exportTitle"));
-        tmpFileChooser.setInitialFileName(Message.get("SmartsPatternListEditorView.exportFile.defaultName"));
+        FileChooser tmpFileChooser = this.createFileChooser(this.syntax.getText("Editor.exportTitle"));
+        tmpFileChooser.setInitialFileName(this.syntax.getText("Editor.exportFile.defaultName"));
         File tmpFile = tmpFileChooser.showSaveDialog(this.getDialogPane().getScene().getWindow());
         if (Objects.isNull(tmpFile)) {
             return;
         }
         this.updateRecentDirectory(tmpFile);
-        String tmpContent = SimpleSmartsPatternListProperty.COMMENT_LINE_PREFIX + " "
-                + Message.get("SmartsPatternListEditorView.exportFile.header")
-                + SimpleSmartsPatternListProperty.LINE_SEPARATOR
+        String tmpContent = SimplePatternListProperty.COMMENT_LINE_PREFIX + " "
+                + this.syntax.getText("Editor.exportFile.header")
+                + SimplePatternListProperty.LINE_SEPARATOR
                 + this.getPatternListText()
-                + SimpleSmartsPatternListProperty.LINE_SEPARATOR;
+                + SimplePatternListProperty.LINE_SEPARATOR;
         try {
             Files.writeString(tmpFile.toPath(), tmpContent, StandardCharsets.UTF_8);
         } catch (IOException | SecurityException anException) {
-            SmartsPatternListEditorView.LOGGER.log(Level.WARNING, anException.toString(), anException);
+            PatternListEditorView.LOGGER.log(Level.WARNING, anException.toString(), anException);
             GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
-                    Message.get("SmartsPatternListEditorView.exportError.header"),
+                    Message.get("PatternListEditorView.exportError.header"),
                     anException.toString(),
                     anException);
         }
     }
 
     /**
-     * Creates a file chooser for text files that starts in the recent directory.
+     * Creates a file chooser for text files that starts in the recent directory and offers the file name patterns of
+     * the syntax.
      *
      * @param aTitle title of the file chooser
      * @return file chooser
@@ -526,9 +532,9 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         FileChooser tmpFileChooser = new FileChooser();
         tmpFileChooser.setTitle(aTitle);
         tmpFileChooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter(Message.get("SmartsPatternListEditorView.fileChooser.textFilesDescription"),
-                        SmartsPatternListEditorView.TEXT_FILE_PATTERNS),
-                new FileChooser.ExtensionFilter(Message.get("SmartsPatternListEditorView.fileChooser.allFilesDescription"),
+                new FileChooser.ExtensionFilter(Message.get("PatternListEditorView.fileChooser.textFilesDescription"),
+                        this.syntax.getFileNamePatterns()),
+                new FileChooser.ExtensionFilter(Message.get("PatternListEditorView.fileChooser.allFilesDescription"),
                         "*.*"));
         File tmpDirectory = null;
         if (!Objects.isNull(this.recentDirectoryPathProperty) && !Objects.isNull(this.recentDirectoryPathProperty.get())) {
@@ -557,7 +563,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
             this.recentDirectoryPathProperty.set(aFile.getParent() + File.separator);
         } catch (IllegalArgumentException anException) {
             //the setting rejects some paths, e.g. with characters that cannot be persisted; it is logged by the setting
-            SmartsPatternListEditorView.LOGGER.log(Level.FINE, anException.toString(), anException);
+            PatternListEditorView.LOGGER.log(Level.FINE, anException.toString(), anException);
         }
     }
     //</editor-fold>
@@ -591,7 +597,7 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         try {
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(tmpBytes)).toString();
         } catch (CharacterCodingException anException) {
-            SmartsPatternListEditorView.LOGGER.log(Level.INFO, "File {0} is no valid UTF-8 text and is read as ISO-8859-1.",
+            PatternListEditorView.LOGGER.log(Level.INFO, "File {0} is no valid UTF-8 text and is read as ISO-8859-1.",
                     aFile.getAbsolutePath());
             return new String(tmpBytes, StandardCharsets.ISO_8859_1);
         }
@@ -605,35 +611,35 @@ public class SmartsPatternListEditorView extends Dialog<String> {
     private static void addIcon(Stage aStage) {
         try {
             IConfiguration tmpConfiguration = Configuration.getInstance();
-            String tmpIconURL = SmartsPatternListEditorView.class.getClassLoader().getResource(
+            String tmpIconURL = PatternListEditorView.class.getClassLoader().getResource(
                     tmpConfiguration.getProperty("mortar.imagesFolder")
                             + tmpConfiguration.getProperty("mortar.logo.icon.name")).toExternalForm();
             aStage.getIcons().add(new Image(tmpIconURL));
         } catch (IOException | NullPointerException anException) {
-            SmartsPatternListEditorView.LOGGER.log(Level.WARNING, anException.toString(), anException);
+            PatternListEditorView.LOGGER.log(Level.WARNING, anException.toString(), anException);
         }
     }
     //</editor-fold>
     //
     //<editor-fold desc="Class PatternRow">
     /**
-     * One pattern of the list, i.e. the content of one row of the dialog: the SMARTS pattern and the name as the user
+     * One pattern of the list, i.e. the content of one row of the dialog: the pattern and the name as the user
      * typed them, and the problems found in them. The row is validated whenever its content changes. It holds no
      * controls, these belong to the cell that currently shows the row (see {@link PatternRowCell}).
      */
     private final class PatternRow {
         /**
-         * The SMARTS pattern as typed.
+         * The pattern as typed.
          */
-        private final SimpleStringProperty smarts;
+        private final SimpleStringProperty pattern;
         /**
          * The optional name as typed.
          */
         private final SimpleStringProperty name;
         /**
-         * Description of the problem of the SMARTS pattern, null if it is valid or the row is empty.
+         * Description of the problem of the pattern, null if it is valid or the row is empty.
          */
-        private final SimpleStringProperty smartsError;
+        private final SimpleStringProperty patternError;
         /**
          * Description of the problem of the name, null if it is valid.
          */
@@ -641,32 +647,32 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         /**
          * Constructor.
          *
-         * @param aSmarts SMARTS pattern, may be empty
+         * @param aPattern pattern, may be empty
          * @param aName name, may be empty
          */
-        private PatternRow(String aSmarts, String aName) {
-            this.smarts = new SimpleStringProperty(aSmarts);
+        private PatternRow(String aPattern, String aName) {
+            this.pattern = new SimpleStringProperty(aPattern);
             this.name = new SimpleStringProperty(aName);
-            this.smartsError = new SimpleStringProperty(null);
+            this.patternError = new SimpleStringProperty(null);
             this.nameError = new SimpleStringProperty(null);
-            this.smarts.addListener((anObservable, anOldValue, aNewValue) -> {
+            this.pattern.addListener((anObservable, anOldValue, aNewValue) -> {
                 this.validate();
-                SmartsPatternListEditorView.this.updateValidity();
+                PatternListEditorView.this.updateValidity();
             });
             this.name.addListener((anObservable, anOldValue, aNewValue) -> {
                 this.validate();
-                SmartsPatternListEditorView.this.updateValidity();
+                PatternListEditorView.this.updateValidity();
             });
             this.validate();
         }
         //
         /**
-         * Returns the SMARTS pattern without leading and trailing whitespace.
+         * Returns the pattern without leading and trailing whitespace.
          *
-         * @return SMARTS pattern, may be empty
+         * @return pattern, may be empty
          */
-        private String getSmarts() {
-            return Objects.requireNonNullElse(this.smarts.get(), "").strip();
+        private String getPattern() {
+            return Objects.requireNonNullElse(this.pattern.get(), "").strip();
         }
         //
         /**
@@ -679,12 +685,12 @@ public class SmartsPatternListEditorView extends Dialog<String> {
         }
         //
         /**
-         * Returns whether both the SMARTS pattern and the name are empty.
+         * Returns whether both the pattern and the name are empty.
          *
          * @return true if the row is empty
          */
         private boolean isEmpty() {
-            return this.getSmarts().isEmpty() && this.getName().isEmpty();
+            return this.getPattern().isEmpty() && this.getName().isEmpty();
         }
         //
         /**
@@ -693,31 +699,31 @@ public class SmartsPatternListEditorView extends Dialog<String> {
          * @return true if the row has no problem
          */
         private boolean isValid() {
-            return Objects.isNull(this.smartsError.get()) && Objects.isNull(this.nameError.get());
+            return Objects.isNull(this.patternError.get()) && Objects.isNull(this.nameError.get());
         }
         //
         /**
-         * Validates the SMARTS pattern and the name and stores the descriptions of their problems.
+         * Validates the pattern with the syntax of the dialog and the name and stores the descriptions of their problems.
          */
         private void validate() {
-            this.smartsError.set(this.isEmpty() ? null : SimpleSmartsPatternListProperty.validateSmarts(this.getSmarts()));
-            this.nameError.set(SimpleSmartsPatternListProperty.validateName(Objects.requireNonNullElse(this.name.get(), "")));
+            this.patternError.set(this.isEmpty() ? null : PatternListEditorView.this.syntax.validatePattern(this.getPattern()));
+            this.nameError.set(SimplePatternListProperty.validateName(Objects.requireNonNullElse(this.name.get(), "")));
         }
     }
     //</editor-fold>
     //
     //<editor-fold desc="Class PatternRowCell">
     /**
-     * Cell of the list view that shows one row, with fields for the SMARTS pattern and the name and buttons to move the
+     * Cell of the list view that shows one row, with fields for the pattern and the name and buttons to move the
      * row up or down and to remove it. The list view creates cells only for the visible rows and reuses them while
      * scrolling, so a cell is bound to the row it currently shows. Invalid fields are marked with a style and a tooltip
      * that describes the problem. The return key in a field moves on to the next row instead of applying the dialog.
      */
     private final class PatternRowCell extends ListCell<PatternRow> {
         /**
-         * Field for the SMARTS pattern.
+         * Field for the pattern.
          */
-        private final TextField smartsField;
+        private final TextField patternField;
         /**
          * Field for the optional name.
          */
@@ -739,28 +745,28 @@ public class SmartsPatternListEditorView extends Dialog<String> {
          */
         private PatternRowCell() {
             super();
-            this.smartsField = new TextField();
-            this.smartsField.setPromptText(Message.get("SmartsPatternListEditorView.smartsField.promptText"));
-            this.smartsField.setPrefWidth(SmartsPatternListEditorView.SMARTS_FIELD_PREF_WIDTH);
-            HBox.setHgrow(this.smartsField, Priority.ALWAYS);
+            this.patternField = new TextField();
+            this.patternField.setPromptText(PatternListEditorView.this.syntax.getText("Editor.patternField.promptText"));
+            this.patternField.setPrefWidth(PatternListEditorView.PATTERN_FIELD_PREF_WIDTH);
+            HBox.setHgrow(this.patternField, Priority.ALWAYS);
             this.nameField = new TextField();
-            this.nameField.setPromptText(Message.get("SmartsPatternListEditorView.nameField.promptText"));
-            this.nameField.setPrefWidth(SmartsPatternListEditorView.NAME_FIELD_PREF_WIDTH);
-            this.nameField.setMinWidth(SmartsPatternListEditorView.NAME_FIELD_PREF_WIDTH);
+            this.nameField.setPromptText(Message.get("PatternListEditorView.nameField.promptText"));
+            this.nameField.setPrefWidth(PatternListEditorView.NAME_FIELD_PREF_WIDTH);
+            this.nameField.setMinWidth(PatternListEditorView.NAME_FIELD_PREF_WIDTH);
             //a field with an action handler consumes the return key, which would trigger the apply button otherwise
-            this.smartsField.setOnAction(anEvent -> SmartsPatternListEditorView.this.goToNextRow(this.boundRow));
-            this.nameField.setOnAction(anEvent -> SmartsPatternListEditorView.this.goToNextRow(this.boundRow));
-            Button tmpMoveUpButton = this.createButton("SmartsPatternListEditorView.moveUpButton");
-            tmpMoveUpButton.setOnAction(anEvent -> SmartsPatternListEditorView.this.moveRow(this.boundRow, -1));
-            Button tmpMoveDownButton = this.createButton("SmartsPatternListEditorView.moveDownButton");
-            tmpMoveDownButton.setOnAction(anEvent -> SmartsPatternListEditorView.this.moveRow(this.boundRow, 1));
-            Button tmpRemoveButton = this.createButton("SmartsPatternListEditorView.removeRowButton");
+            this.patternField.setOnAction(anEvent -> PatternListEditorView.this.goToNextRow(this.boundRow));
+            this.nameField.setOnAction(anEvent -> PatternListEditorView.this.goToNextRow(this.boundRow));
+            Button tmpMoveUpButton = this.createButton("moveUpButton");
+            tmpMoveUpButton.setOnAction(anEvent -> PatternListEditorView.this.moveRow(this.boundRow, -1));
+            Button tmpMoveDownButton = this.createButton("moveDownButton");
+            tmpMoveDownButton.setOnAction(anEvent -> PatternListEditorView.this.moveRow(this.boundRow, 1));
+            Button tmpRemoveButton = this.createButton("removeRowButton");
             tmpRemoveButton.setStyle("-fx-font-weight: bold");
             tmpRemoveButton.setOnAction(anEvent -> {
-                SmartsPatternListEditorView.this.rows.remove(this.boundRow);
-                SmartsPatternListEditorView.this.updateValidity();
+                PatternListEditorView.this.rows.remove(this.boundRow);
+                PatternListEditorView.this.updateValidity();
             });
-            this.controlsBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, this.smartsField, this.nameField,
+            this.controlsBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, this.patternField, this.nameField,
                     tmpMoveUpButton, tmpMoveDownButton, tmpRemoveButton);
             this.controlsBox.setAlignment(Pos.CENTER_LEFT);
             this.errorListener = anObservable -> this.showErrors();
@@ -776,17 +782,17 @@ public class SmartsPatternListEditorView extends Dialog<String> {
             PatternRow tmpRow = isEmpty ? null : aRow;
             if (tmpRow != this.boundRow) {
                 if (!Objects.isNull(this.boundRow)) {
-                    this.smartsField.textProperty().unbindBidirectional(this.boundRow.smarts);
+                    this.patternField.textProperty().unbindBidirectional(this.boundRow.pattern);
                     this.nameField.textProperty().unbindBidirectional(this.boundRow.name);
-                    this.boundRow.smartsError.removeListener(this.errorListener);
+                    this.boundRow.patternError.removeListener(this.errorListener);
                     this.boundRow.nameError.removeListener(this.errorListener);
                 }
                 this.boundRow = tmpRow;
                 if (!Objects.isNull(tmpRow)) {
                     //the fields take over the content of the row
-                    this.smartsField.textProperty().bindBidirectional(tmpRow.smarts);
+                    this.patternField.textProperty().bindBidirectional(tmpRow.pattern);
                     this.nameField.textProperty().bindBidirectional(tmpRow.name);
-                    tmpRow.smartsError.addListener(this.errorListener);
+                    tmpRow.patternError.addListener(this.errorListener);
                     tmpRow.nameError.addListener(this.errorListener);
                     this.showErrors();
                 }
@@ -808,27 +814,28 @@ public class SmartsPatternListEditorView extends Dialog<String> {
             if (Objects.isNull(this.boundRow)) {
                 return;
             }
-            String tmpSmartsError = this.boundRow.smartsError.get();
+            String tmpPatternError = this.boundRow.patternError.get();
             String tmpNameError = this.boundRow.nameError.get();
-            this.smartsField.setStyle(Objects.isNull(tmpSmartsError) ? "" : SmartsPatternListEditorView.INVALID_FIELD_STYLE);
-            this.smartsField.setTooltip(Objects.isNull(tmpSmartsError) ? null : GuiUtil.createTooltip(tmpSmartsError));
-            this.nameField.setStyle(Objects.isNull(tmpNameError) ? "" : SmartsPatternListEditorView.INVALID_FIELD_STYLE);
+            this.patternField.setStyle(Objects.isNull(tmpPatternError) ? "" : PatternListEditorView.INVALID_FIELD_STYLE);
+            this.patternField.setTooltip(Objects.isNull(tmpPatternError) ? null : GuiUtil.createTooltip(tmpPatternError));
+            this.nameField.setStyle(Objects.isNull(tmpNameError) ? "" : PatternListEditorView.INVALID_FIELD_STYLE);
             this.nameField.setTooltip(GuiUtil.createTooltip(Objects.isNull(tmpNameError)
-                    ? Message.get("SmartsPatternListEditorView.nameField.tooltip") : tmpNameError));
+                    ? PatternListEditorView.this.syntax.getText("Editor.nameField.tooltip") : tmpNameError));
         }
         //
         /**
-         * Creates a small button of the cell with the text and tooltip of the given message key prefix.
+         * Creates a small button of the cell with the text of the given key in the messages of the dialog and the
+         * tooltip of the given key in the texts of the syntax.
          *
-         * @param aMessageKeyPrefix message key without ".text" and ".tooltip"
+         * @param aKey key of the button, e.g. "moveUpButton", without the prefix and without ".text" and ".tooltip"
          * @return the button
          */
-        private Button createButton(String aMessageKeyPrefix) {
-            Button tmpButton = new Button(Message.get(aMessageKeyPrefix + ".text"));
-            tmpButton.setTooltip(GuiUtil.createTooltip(Message.get(aMessageKeyPrefix + ".tooltip")));
-            tmpButton.setMinWidth(SmartsPatternListEditorView.ROW_BUTTON_WIDTH);
-            tmpButton.setPrefWidth(SmartsPatternListEditorView.ROW_BUTTON_WIDTH);
-            tmpButton.setMaxWidth(SmartsPatternListEditorView.ROW_BUTTON_WIDTH);
+        private Button createButton(String aKey) {
+            Button tmpButton = new Button(Message.get("PatternListEditorView." + aKey + ".text"));
+            tmpButton.setTooltip(GuiUtil.createTooltip(PatternListEditorView.this.syntax.getText("Editor." + aKey + ".tooltip")));
+            tmpButton.setMinWidth(PatternListEditorView.ROW_BUTTON_WIDTH);
+            tmpButton.setPrefWidth(PatternListEditorView.ROW_BUTTON_WIDTH);
+            tmpButton.setMaxWidth(PatternListEditorView.ROW_BUTTON_WIDTH);
             return tmpButton;
         }
     }

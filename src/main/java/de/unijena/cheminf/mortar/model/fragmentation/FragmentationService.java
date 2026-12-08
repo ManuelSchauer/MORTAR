@@ -36,6 +36,7 @@ import de.unijena.cheminf.mortar.model.fragmentation.algorithm.IMoleculeFragment
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.MolWURCSFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ScaffoldGeneratorFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.SmartsFragmenter;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.SmirksFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.SugarRemovalUtilityFragmenter;
 import de.unijena.cheminf.mortar.model.util.BasicDefinitions;
 import de.unijena.cheminf.mortar.model.util.ChemUtil;
@@ -218,6 +219,11 @@ public class FragmentationService {
     private final IMoleculeFragmenter smartsF;
     //
     /**
+     * Custom SMIRKS fragmenter.
+     */
+    private final IMoleculeFragmenter smirksF;
+    //
+    /**
      * Property of display name of selected fragmenter.
      */
     private final SimpleStringProperty selectedFragmenterDisplayNameProperty;
@@ -229,7 +235,7 @@ public class FragmentationService {
      */
     public FragmentationService() {
         //Note: Every fragmenter class should only be added once to the array or there will be problems with setting persistence!
-        this.fragmenters = new IMoleculeFragmenter[7];
+        this.fragmenters = new IMoleculeFragmenter[8];
         this.ertlFGF = new ErtlFunctionalGroupsFinderFragmenter();
         this.fragmenters[0] = this.ertlFGF;
         this.sugarRUF = new SugarRemovalUtilityFragmenter();
@@ -244,6 +250,8 @@ public class FragmentationService {
         this.fragmenters[5] = this.cdkEF;
         this.smartsF = new SmartsFragmenter();
         this.fragmenters[6] = this.smartsF;
+        this.smirksF = new SmirksFragmenter();
+        this.fragmenters[7] = this.smirksF;
         //
         this.selectedFragmenterDisplayNameProperty = new SimpleStringProperty();
         try {
