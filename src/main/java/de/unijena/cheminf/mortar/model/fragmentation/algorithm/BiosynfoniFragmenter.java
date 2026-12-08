@@ -203,9 +203,9 @@ import java.util.logging.Logger;
  *   <li><b>Patterns that match more than their name describes</b>: the open-chain sugar patterns also match sugar rings
  *   ({@link BiosynfoniKey#S_OPENPYR_C6O6}, {@link BiosynfoniKey#S_OPENFUR_C5O5}); the non-standard amino acid
  *   pattern lists the standard side chains instead of a generic one ({@link BiosynfoniKey#NON_STD_AMINOS}); the
- *   phenethylamine pattern matches the pyrrole ring of indoles (its variant excludes all chains that form a
- *   five-membered ring with the benzene ring, e.g. also 2-aminoindane, and allows any bond order in the chain, e.g.
- *   benzyl cyanide; {@link BiosynfoniKey#D_PHENYL_C2N}); the hydroxyl
+ *   phenethylamine pattern matches the pyrrole ring of indoles (its variant excludes all chains whose first carbon atom
+ *   belongs to a five-membered ring fused to the benzene ring, e.g. also 2-aminoindane and gramine, and allows any bond
+ *   order in the chain, e.g. benzyl cyanide; {@link BiosynfoniKey#D_PHENYL_C2N}); the hydroxyl
  *   pattern ignores hemiacetal hydroxyl groups and matches the oxygen atoms of nitro groups and N-oxides depending on
  *   their notation ({@link BiosynfoniKey#O_HYDROXYL}); the phosphate and sulfonate patterns count every
  *   phosphorus-oxygen and sulfur-oxygen bond instead of every group ({@link BiosynfoniKey#PHOSPHATE},
@@ -369,13 +369,15 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
          * Phenethylamine, benzene ring connected to a two-carbon chain ending in a nitrogen atom. In the original
          * pattern, the chain is written without bond symbols, i.e. with single or aromatic bonds, and may form a
          * five-membered ring with the benzene ring, so that the pyrrole ring of every indole (C3a-C3-C2-N1) is matched
-         * as phenethylamine unit. In the variant pattern set, the chain must not form a five-membered ring with the
-         * benzene ring, i.e. the benzene ring atom that carries the chain must not be part of a five-membered ring,
-         * which also excludes e.g. 2-aminoindane, and the chain is written with any-bond expressions, so that e.g.
-         * benzyl cyanide is matched as well. Like the ring condition of the phenyl patterns (see {@link #D_PHENYL_C3}),
-         * the condition refers to the benzene ring, but only to five-membered rings, so that isoquinolines, whose
-         * phenethylamine unit forms a six-membered ring with the benzene ring, are still matched, as are chains in
-         * five-membered rings that are not fused to the benzene ring, e.g. in 3-phenylpyrrolidine.
+         * as phenethylamine unit. In the variant pattern set, the benzene ring atom that carries the chain must not be
+         * part of a five-membered ring, i.e. the first chain carbon atom must not belong to a five-membered ring fused
+         * to the benzene ring. This excludes the pyrrole ring of indoles and e.g. 2-aminoindane, but also chains that
+         * leave such a ring after the first carbon atom, e.g. the side chain of gramine or of indan-1-ylmethanamine.
+         * The chain is written with any-bond expressions, so that e.g. benzyl cyanide is matched as well. Like the ring
+         * condition of the phenyl patterns (see {@link #D_PHENYL_C3}), the condition refers to the benzene ring, but
+         * only to five-membered rings, so that isoquinolines, whose phenethylamine unit forms a six-membered ring with
+         * the benzene ring, are still matched, as are chains in five-membered rings that are not fused to the benzene
+         * ring, e.g. in 3-phenylpyrrolidine.
          */
         D_PHENYL_C2N("d_phenylC2N_9",
                 BiosynfoniVariant.PHENETHYLAMINE,
@@ -880,8 +882,9 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
          */
         OPEN_CHAIN_SUGARS("Open-chain sugar pattern variants setting"),
         /**
-         * Phenethylamine pattern whose chain must not form a five-membered ring with the benzene ring, e.g. the pyrrole
-         * ring of indoles, and whose chain can have any bond orders ({@link BiosynfoniKey#D_PHENYL_C2N}).
+         * Phenethylamine pattern whose first chain carbon atom must not belong to a five-membered ring fused to the
+         * benzene ring, e.g. the pyrrole ring of indoles, and whose chain can have any bond orders
+         * ({@link BiosynfoniKey#D_PHENYL_C2N}).
          */
         PHENETHYLAMINE("Phenethylamine pattern variant setting"),
         /**

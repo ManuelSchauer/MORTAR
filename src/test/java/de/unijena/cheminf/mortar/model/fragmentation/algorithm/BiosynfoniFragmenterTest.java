@@ -566,9 +566,12 @@ class BiosynfoniFragmenterTest {
                 {"D_PHENYL_C2N", "c1ccc2cnccc2c1", "1", "1"},
                 {"D_PHENYL_C2N", "c1ccc2[nH]ccc2c1", "1", "0"},
                 {"D_PHENYL_C2N", "NCCc1c[nH]c2ccccc12", "1", "0"},
-                //chains that form a five-membered ring with the benzene ring (2-aminoindane) are no phenethylamine
-                // units, chains in five-membered rings that are not fused to the benzene ring are
+                //chains whose first carbon atom belongs to a five-membered ring fused to the benzene ring
+                // (2-aminoindane, gramine, indan-1-ylmethanamine) are no phenethylamine units, chains in five-membered
+                // rings that are not fused to the benzene ring are
                 {"D_PHENYL_C2N", "NC1Cc2ccccc2C1", "2", "0"},
+                {"D_PHENYL_C2N", "CN(C)Cc1c[nH]c2ccccc12", "2", "0"},
+                {"D_PHENYL_C2N", "NCC1CCc2ccccc12", "1", "0"},
                 {"D_PHENYL_C2N", "c1ccccc1C1CCNC1", "1", "1"},
                 {"D_PHENYL_C2N", "NC1CCCC1c1ccccc1", "1", "1"},
                 //phenyl units: aromatic rings only, side chain in no six-membered ring

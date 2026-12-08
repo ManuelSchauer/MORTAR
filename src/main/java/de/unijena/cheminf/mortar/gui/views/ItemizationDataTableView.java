@@ -142,6 +142,11 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
      * and {@link Graphics2D} on every cell render.
      */
     private final FontMetrics cachedFontMetrics;
+    /**
+     * Contents of the fragment cells per molecule of the current page (see {@link #getFragmentCells(MoleculeDataModel)}),
+     * so that they are determined only once per molecule and not for every cell; cleared when a page is created.
+     */
+    private final Map<MoleculeDataModel, List<FragmentCell>> fragmentCellsCache = new HashMap<>();
     //</editor-fold>
     //
     /**
@@ -223,6 +228,7 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
         int fromIndex = aPageIndex * tmpRowsPerPage;
         int toIndex = Math.min(fromIndex + tmpRowsPerPage, this.itemsList.size());
         List<MoleculeDataModel> tmpList = this.itemsList.subList(fromIndex, toIndex);
+        this.fragmentCellsCache.clear();
         boolean tmpHasLabelledFragments = this.hasLabelledFragments(tmpList);
         //a fragment produced with several display labels in a molecule takes one column per label
         int tmpItemAmount = tmpHasLabelledFragments ? this.getLargestNumberOfFragmentCells(tmpList)
@@ -281,33 +287,49 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
      * per fragment with the frequency of the fragment in the molecule, but one cell per display label for a fragment
      * that was produced with several display labels in this molecule (see
      * {@link FragmentDataModel#getDisplayLabelFrequencies(MoleculeDataModel)}), e.g. the fragment "C1CO1"
-     * matched by different Biosynfoni substructures, each with the frequency of the fragment with this label. In this
-     * case, the cells are ordered by the first occurrence of their display label, so that the cells with the same
-     * label are neighbours and form one group; otherwise, the order of the fragments is kept.
+     * matched by different Biosynfoni substructures, each with the frequency of the fragment with this label. If
+     * display labels are present, the cells are ordered by the first occurrence of their display label, so that the
+     * cells with the same label are neighbours and form one group, independent of the order in which the fragmenter
+     * returned the fragments; otherwise, the order of the fragments is kept. The cells are determined once per molecule
+     * of the current page and cached.
      *
      * @param aMolecule molecule that has undergone the fragmentation of this view
      * @return contents of the fragment cells
      */
     private List<FragmentCell> getFragmentCells(MoleculeDataModel aMolecule) {
+        return this.fragmentCellsCache.computeIfAbsent(aMolecule, this::determineFragmentCells);
+    }
+    //
+    /**
+     * Determines the contents of the fragment cells of the given molecule, see
+     * {@link #getFragmentCells(MoleculeDataModel)}.
+     *
+     * @param aMolecule molecule that has undergone the fragmentation of this view
+     * @return contents of the fragment cells
+     */
+    private List<FragmentCell> determineFragmentCells(MoleculeDataModel aMolecule) {
         List<FragmentDataModel> tmpFragmentList = aMolecule.getFragmentsOfSpecificFragmentation(this.fragmentationName);
         Map<String, Integer> tmpFrequencyMap = aMolecule.getFragmentFrequencyOfSpecificFragmentation(this.fragmentationName);
         List<FragmentCell> tmpCellList = new ArrayList<>(tmpFragmentList.size());
-        boolean tmpHasSplitFragments = false;
+        boolean tmpHasDisplayLabels = false;
         for (FragmentDataModel tmpFragment : tmpFragmentList) {
             Map<String, Integer> tmpLabelToFrequencyMap = tmpFragment.getDisplayLabelFrequencies(aMolecule);
             if (tmpLabelToFrequencyMap == null) {
-                tmpCellList.add(new FragmentCell(tmpFragment, tmpFragment.getDisplayLabelText(aMolecule),
+                String tmpDisplayLabel = tmpFragment.getDisplayLabelText(aMolecule);
+                tmpHasDisplayLabels = tmpHasDisplayLabels || tmpDisplayLabel != null;
+                tmpCellList.add(new FragmentCell(tmpFragment, tmpDisplayLabel,
                         tmpFrequencyMap.get(tmpFragment.getUniqueSmiles())));
             } else {
-                tmpHasSplitFragments = true;
+                tmpHasDisplayLabels = true;
                 for (Map.Entry<String, Integer> tmpEntry : tmpLabelToFrequencyMap.entrySet()) {
                     tmpCellList.add(new FragmentCell(tmpFragment, tmpEntry.getKey(), tmpEntry.getValue()));
                 }
             }
         }
-        if (tmpHasSplitFragments) {
-            //the cells of a split fragment are placed at the position of the fragment, which can separate them from the
-            // other cells with the same label; the sort is stable, so the order within a group is kept
+        if (tmpHasDisplayLabels) {
+            //the cells of a split fragment are placed at the position of the fragment, and a fragmenter may return the
+            // fragments of one label not one after the other, both of which can separate cells with the same label; the
+            // sort is stable, so the order within a group is kept
             Map<String, Integer> tmpLabelToGroupIndexMap = new HashMap<>();
             for (FragmentCell tmpCell : tmpCellList) {
                 tmpLabelToGroupIndexMap.putIfAbsent(tmpCell.displayLabel(), tmpLabelToGroupIndexMap.size());
@@ -355,19 +377,22 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
                 if (!cellData.getValue().hasMoleculeUndergoneSpecificFragmentation(this.fragmentationName)) {
                     return null;
                 }
+                if (!aHasLabelledFragments) {
+                    //without display labels, every cell shows a fragment of the molecule in the order of the fragments
+                    if (tmpIndex >= cellData.getValue().getFragmentsOfSpecificFragmentation(this.fragmentationName).size()) {
+                        return null;
+                    }
+                    FragmentDataModel tmpFragment = cellData.getValue().getFragmentsOfSpecificFragmentation(this.fragmentationName).get(tmpIndex);
+                    int tmpFrequency = cellData.getValue().getFragmentFrequencyOfSpecificFragmentation(this.fragmentationName).get(tmpFragment.getUniqueSmiles());
+                    return tmpFragment.getStructureWithText(this.getFrequencyText(tmpFragment, tmpFrequency));
+                }
                 List<FragmentCell> tmpCellList = this.getFragmentCells(cellData.getValue());
                 if (tmpIndex >= tmpCellList.size()) {
                     return null;
                 }
                 FragmentCell tmpCell = tmpCellList.get(tmpIndex);
                 FragmentDataModel tmpFragment = tmpCell.fragment();
-                int tmpFrequency = tmpCell.frequency();
-                String tmpFrequencyString = String.valueOf(tmpFrequency);
-                // just a precaution; it is highly unlikely that we get that many fragments of the same type for one(!) molecule
-                // cachedFontMetrics is reused here to avoid allocating a BufferedImage/Graphics2D per cell render
-                if (!DepictionUtil.isTextNarrowerThanImage(tmpFragment.getStructureImageWidth(), tmpFrequencyString, this.cachedFontMetrics)) {
-                    tmpFrequencyString = DepictionUtil.fitIntegerDisplayToImageWidth(tmpFragment.getStructureImageWidth(), tmpFrequency, this.cachedFontMetrics);
-                }
+                String tmpFrequencyString = this.getFrequencyText(tmpFragment, tmpCell.frequency());
                 // fragments with display labels, e.g. the name of the substructure pattern that produced them, are
                 // grouped by a header bar with the label above them; the frequency is displayed below the structure;
                 // the labels are those with which the fragment was produced in this molecule
@@ -379,6 +404,24 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
             tmpColumn.setMinWidth(300);
             this.fragmentStructureColumn.getColumns().add(tmpColumn);
         }
+    }
+    //
+    /**
+     * Returns the text of the given frequency displayed below the structure of the given fragment, shortened if it is
+     * wider than the depiction.
+     *
+     * @param aFragment fragment of the cell
+     * @param aFrequency frequency displayed below the structure
+     * @return frequency text
+     */
+    private String getFrequencyText(FragmentDataModel aFragment, int aFrequency) {
+        String tmpFrequencyString = String.valueOf(aFrequency);
+        // just a precaution; it is highly unlikely that we get that many fragments of the same type for one(!) molecule
+        // cachedFontMetrics is reused here to avoid allocating a BufferedImage/Graphics2D per cell render
+        if (!DepictionUtil.isTextNarrowerThanImage(aFragment.getStructureImageWidth(), tmpFrequencyString, this.cachedFontMetrics)) {
+            tmpFrequencyString = DepictionUtil.fitIntegerDisplayToImageWidth(aFragment.getStructureImageWidth(), aFrequency, this.cachedFontMetrics);
+        }
+        return tmpFrequencyString;
     }
     //
     /**
