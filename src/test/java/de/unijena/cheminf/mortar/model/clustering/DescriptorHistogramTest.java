@@ -439,8 +439,8 @@ class DescriptorHistogramTest {
                 "All molecules absolute frequency", "All molecules relative frequency (%)"), tmpHistogram.getTableHeader());
         List<List<Object>> tmpRows = tmpHistogram.getTableRows(false);
         Assertions.assertEquals(2, tmpRows.size());
-        Assertions.assertEquals(List.of("0.50 - 1.00", "0.50", "1.00", 1, 100.0, 1, 100.0 * (1.0 / 3.0)), tmpRows.get(0));
-        Assertions.assertEquals(List.of("1.00 - 1.50", "1.00", "1.50", 0, 0.0, 2, 100.0 * (2.0 / 3.0)), tmpRows.get(1));
+        Assertions.assertEquals(List.of("0.50 - 1.00", "0.50", "1.00", 1, "100.00", 1, "33.33"), tmpRows.get(0));
+        Assertions.assertEquals(List.of("1.00 - 1.50", "1.00", "1.50", 0, "0.00", 2, "66.67"), tmpRows.get(1));
         List<List<Object>> tmpRowsWithMissing = tmpHistogram.getTableRows(true);
         Assertions.assertEquals(3, tmpRowsWithMissing.size());
         Assertions.assertEquals(Arrays.asList("Missing values", null, null, 1, null, 1, null), tmpRowsWithMissing.get(2));
@@ -448,7 +448,7 @@ class DescriptorHistogramTest {
         new CsvTableWriter(',').write(tmpWriter, tmpHistogram.getTableHeader(), tmpRowsWithMissing);
         String[] tmpLines = tmpWriter.toString().split(System.lineSeparator());
         Assertions.assertEquals(4, tmpLines.length);
-        Assertions.assertEquals("1.00 - 1.50,1.00,1.50,0,0,2,66.66666666666666", tmpLines[2]);
+        Assertions.assertEquals("1.00 - 1.50,1.00,1.50,0,0.00,2,66.67", tmpLines[2]);
         Assertions.assertEquals("Missing values,,,1,,1,", tmpLines[3]);
         Assertions.assertTrue(tmpHistogram.toString().contains("c0"));
     }

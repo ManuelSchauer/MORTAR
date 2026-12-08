@@ -39,6 +39,7 @@ import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfWriter;
 
 import de.unijena.cheminf.mortar.controller.TabNames;
+import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
@@ -52,6 +53,7 @@ import de.unijena.cheminf.mortar.model.util.MiscUtil;
 
 import javafx.collections.ObservableList;
 import javafx.embed.swing.SwingFXUtils;
+import javafx.scene.control.ButtonType;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
@@ -365,11 +367,12 @@ public class Exporter {
     //
     /**
      * Opens a file chooser to choose the destination of a CSV export, with the conventions of the other exports (recent
-     * directory, proposed file name that does not exist yet, ".csv" appended if missing).
+     * directory, proposed file name that does not exist yet, ".csv" appended if missing). If ".csv" is appended and a file
+     * of that name exists, which the file chooser did not ask about, the user is asked whether to replace it.
      *
      * @param aParentStage stage of the file chooser dialog
      * @param aFileName proposed file name without extension, e.g. "Descriptors"
-     * @return the chosen file or null if the user cancelled the dialog
+     * @return the chosen file or null if the user cancelled the dialog or did not confirm the replacement
      * @throws NullPointerException if a parameter is null
      */
     public File openFileChooserForCsvFile(Stage aParentStage, String aFileName) throws NullPointerException {
@@ -377,6 +380,12 @@ public class Exporter {
         File tmpFile = this.chooseFile(aParentStage, "CSV", FileExtension.CSV.toString(), aFileName.replaceAll("\\s+", "_").trim());
         if (tmpFile != null && !tmpFile.getName().toLowerCase(Locale.ROOT).endsWith(FileExtension.CSV.extension.toLowerCase(Locale.ROOT))) {
             tmpFile = new File(tmpFile.getAbsolutePath() + FileExtension.CSV);
+            //the file chooser asked about the name without the extension only
+            if (tmpFile.exists() && GuiUtil.guiConfirmationAlert(Message.get("Exporter.csvFileExists.title"),
+                    String.format(Message.get("Exporter.csvFileExists.header"), tmpFile.getName()),
+                    Message.get("Exporter.csvFileExists.content")) != ButtonType.OK) {
+                return null;
+            }
         }
         return tmpFile;
     }

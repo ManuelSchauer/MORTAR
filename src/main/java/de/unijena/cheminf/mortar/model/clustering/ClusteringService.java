@@ -35,7 +35,6 @@ import de.unijena.cheminf.mortar.model.clustering.feature.ContinuousTransformati
 import de.unijena.cheminf.mortar.model.clustering.feature.CorrelationMethodOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.CountTransformationOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorMatrixCache;
-import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSource;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
@@ -289,13 +288,6 @@ public class ClusteringService {
     private final SequencedMap<String, IClusteringAlgorithm> algorithmMap;
     //</editor-fold>
     //
-    //<editor-fold desc="private variables" defaultstate="collapsed">
-    /**
-     * Priority table of the correlation filter, loaded on first use.
-     */
-    private volatile DescriptorPriorityTable descriptorPriorityTable;
-    //</editor-fold>
-    //
     //<editor-fold desc="Constructors" defaultstate="collapsed">
     /**
      * Constructor, creates all settings with their default values. The settings are persisted in the subfolder
@@ -389,7 +381,6 @@ public class ClusteringService {
             }
         };
         this.registerSetting(this.clusteringSettings, this.selectedAlgorithmNameSetting, "selectedAlgorithmSetting");
-        this.descriptorPriorityTable = null;
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.settings);
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.descriptorSelection.settingsProperties());
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.featureSettings);
@@ -602,8 +593,8 @@ public class ClusteringService {
     }
     //
     /**
-     * Creates the preprocessing settings of the current feature settings (transformations and feature filter with the
-     * default descriptor priority table); a snapshot that is not affected by later changes of the settings.
+     * Creates the preprocessing settings of the current feature settings (transformations and feature filter); a
+     * snapshot that is not affected by later changes of the settings.
      *
      * @return preprocessing settings
      */
@@ -614,8 +605,7 @@ public class ClusteringService {
                 this.maximumNaNFractionSetting.get(),
                 this.correlationFilterSetting.get(),
                 this.correlationThresholdSetting.get(),
-                ((CorrelationMethodOption) this.correlationMethodSetting.get()).getMethod(),
-                this.getDescriptorPriorityTable());
+                ((CorrelationMethodOption) this.correlationMethodSetting.get()).getMethod());
     }
     //
     /**
@@ -908,28 +898,6 @@ public class ClusteringService {
     }
     //
     /**
-     * Returns the priority table of the correlation filter, loaded from its resource on first use; if it cannot be
-     * loaded, the problem is logged and a table without entries is used (the filter then keeps the first column of a
-     * correlated pair).
-     *
-     * @return descriptor priority table
-     */
-    public DescriptorPriorityTable getDescriptorPriorityTable() {
-        DescriptorPriorityTable tmpTable = this.descriptorPriorityTable;
-        if (tmpTable == null) {
-            try {
-                tmpTable = DescriptorPriorityTable.loadDefaultTable();
-            } catch (IOException | IllegalArgumentException anException) {
-                ClusteringService.LOGGER.log(Level.WARNING, String.format("Descriptor priority table could not be loaded: %s",
-                        anException.toString()), anException);
-                tmpTable = DescriptorPriorityTable.empty();
-            }
-            this.descriptorPriorityTable = tmpTable;
-        }
-        return tmpTable;
-    }
-    //
-    /**
      * Creates a task that calculates the features of the given molecules with the current settings, to be run in a
      * background thread.
      *
@@ -953,7 +921,7 @@ public class ClusteringService {
      * @throws NullPointerException if a parameter or a molecule is null
      * @throws CancellationException if the calculation was cancelled
      */
-    public FeatureMatrix calculateFeatures(List<MoleculeDataModel> aMoleculeList, boolean anIsParallelCalculation,
+    FeatureMatrix calculateFeatures(List<MoleculeDataModel> aMoleculeList, boolean anIsParallelCalculation,
                                            BooleanSupplier anIsCancelledSupplier) throws NullPointerException, CancellationException {
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
         List<IFeatureSource> tmpSources = this.createFeatureSources(anIsParallelCalculation);
@@ -969,7 +937,7 @@ public class ClusteringService {
      *
      * @return descriptor cache
      */
-    public DescriptorMatrixCache getDescriptorMatrixCache() {
+    DescriptorMatrixCache getDescriptorMatrixCache() {
         return this.descriptorMatrixCache;
     }
     //

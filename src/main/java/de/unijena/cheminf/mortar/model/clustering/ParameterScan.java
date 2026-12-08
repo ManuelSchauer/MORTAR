@@ -27,6 +27,7 @@ package de.unijena.cheminf.mortar.model.clustering;
 
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.ResolutionScale;
+import de.unijena.cheminf.mortar.model.io.CsvTableWriter;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -460,7 +461,7 @@ public final class ParameterScan {
         Objects.requireNonNull(aScale, "Given scale is null.");
         Objects.requireNonNull(anEntry, "Given entry is null.");
         return List.of(aScale.formatValue(anEntry.resolution()), anEntry.numberOfClusters(), anEntry.numberOfSingletons(),
-                anEntry.largestClusterSize(), 100.0 * anEntry.largestClusterShare(), anEntry.numberOfUnclusteredRows(),
+                anEntry.largestClusterSize(), CsvTableWriter.formatPercentage(100.0 * anEntry.largestClusterShare()), anEntry.numberOfUnclusteredRows(),
                 anEntry.numberOfEpochs(), ParameterScan.formatFlag(anEntry.isConverged()),
                 ParameterScan.formatFlag(anEntry.isClusterLimitReached()));
     }

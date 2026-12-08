@@ -139,7 +139,7 @@ class FeatureTransformerTest {
         Assertions.assertTrue(tmpNone.untransformedColumns().isEmpty());
         //the preprocessing records the untransformed column
         FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.LOG1P, FeatureTransformation.WINSORIZE, 0.5,
-                false, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                false, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         FeaturePreprocessing.Result tmpPrepared = tmpPreprocessing.apply(tmpMatrix);
         Assertions.assertEquals(List.of(tmpMatrix.getColumn(0)), tmpPrepared.untransformedColumns());
         Assertions.assertEquals(3, tmpPrepared.filteredMatrix().getColumnCount());

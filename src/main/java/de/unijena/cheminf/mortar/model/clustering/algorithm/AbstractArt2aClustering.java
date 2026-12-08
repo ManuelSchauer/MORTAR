@@ -56,10 +56,13 @@ import java.util.logging.Logger;
  * maximum number of epochs, the convergence threshold (whose meaning and default depend on the kernel), the learning
  * parameter, the offset of the contrast enhancement and the random seed, with the default values of the kernels.
  * <p>
- * The kernels are called as in the previous MORTAR clustering: with their own data preprocessing (min-max scaling of
- * every column to [0,1] and contrast enhancement), without column weights, with the parallel calculation of the
- * winner cluster (which gives the same result as the sequential one) and with the vigilance converted to float. Rows
- * whose vector has the length zero after the scaling (all values at the minimum of their columns) are ignored by the
+ * The kernels are called with their own data preprocessing (min-max scaling of every column to [0,1] and contrast
+ * enhancement), without column weights, with the sequential search of the winner cluster (which gives the same result
+ * as the parallel one and is faster unless there are very many clusters, also because the scans run several
+ * clusterings in parallel) and with the vigilance converted to float. The preprocessing does not depend on the
+ * vigilance; {@link #prepare(FeatureMatrix)} does it once for all vigilance values of a run and creates a new kernel of
+ * the preprocessed data for every clustering, which gives the same results as a kernel of the raw data. Rows whose
+ * vector has the length zero after the scaling (all values at the minimum of their columns) are ignored by the
  * kernels and get the label {@link ClusteringResult#UNCLUSTERED_LABEL}. The kernels can be cancelled after every
  * epoch and then return the result of the completed epochs.
  *
@@ -84,6 +87,28 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     }
     //</editor-fold>
     //
+    //<editor-fold desc="Interface KernelRunner" defaultstate="collapsed">
+    /**
+     * Runs the kernel of an algorithm on data that was preprocessed once, see {@link #createKernelRunner(float[][])};
+     * must allow concurrent calls.
+     */
+    @FunctionalInterface
+    protected interface KernelRunner {
+        /**
+         * Runs a new kernel of the preprocessed data with the given vigilance.
+         *
+         * @param aVigilance vigilance in (0,1)
+         * @param anIsParallelWinnerCalculation true: the winner cluster is searched in parallel
+         * @param anIsCancelledSupplier queried at the end of every epoch (and before the start)
+         * @return kernel result
+         * @throws CancellationException if the clustering was cancelled before it started
+         * @throws Exception if the kernel fails
+         */
+        KernelResult run(float aVigilance, boolean anIsParallelWinnerCalculation, BooleanSupplier anIsCancelledSupplier)
+                throws CancellationException, Exception;
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="public static final class constants" defaultstate="collapsed">
     /**
      * Default maximum number of clusters.
@@ -102,6 +127,11 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
      */
     public static final double OFFSET_FOR_CONTRAST_ENHANCEMENT_DEFAULT = 1.0;
     /**
+     * Smallest offset of the contrast enhancement threshold; a smaller positive offset can make the cosine kernel fail
+     * (e.g. 1e-7 with three bit columns and a row of ones gives an index of -1 in the kernel).
+     */
+    public static final double MINIMUM_OFFSET_FOR_CONTRAST_ENHANCEMENT = 0.001;
+    /**
      * Default seed of the random number generator that shuffles the order of the rows in every epoch.
      */
     public static final int RANDOM_SEED_DEFAULT = 1;
@@ -117,9 +147,10 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
      */
     private static final Logger LOGGER = Logger.getLogger(AbstractArt2aClustering.class.getName());
     /**
-     * True: the winner cluster is searched in parallel; the result is the same as with the sequential search.
+     * True: the winner cluster is searched in parallel; the result is the same as with the sequential search, which is
+     * faster unless there are about a thousand clusters, and much faster inside the parallel scans.
      */
-    private static final boolean IS_PARALLEL_WINNER_CALCULATION = true;
+    private static final boolean IS_PARALLEL_WINNER_CALCULATION = false;
     //</editor-fold>
     //
     //<editor-fold desc="private final variables" defaultstate="collapsed">
@@ -188,11 +219,25 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
         this.learningParameterSetting = this.createDoubleSetting("Learning parameter setting", AbstractArt2aClustering.LEARNING_PARAMETER_DEFAULT,
                 aValue -> (float) aValue > 0.0f && (float) aValue < 1.0f, "Art2aClustering.learningParameterSetting");
         this.offsetForContrastEnhancementSetting = this.createDoubleSetting("Offset for contrast enhancement setting",
-                AbstractArt2aClustering.OFFSET_FOR_CONTRAST_ENHANCEMENT_DEFAULT, aValue -> (float) aValue > 0.0f && Float.isFinite((float) aValue),
+                AbstractArt2aClustering.OFFSET_FOR_CONTRAST_ENHANCEMENT_DEFAULT, AbstractArt2aClustering::isValidOffsetForContrastEnhancement,
                 "Art2aClustering.offsetForContrastEnhancementSetting");
         this.randomSeedSetting = this.createIntegerSetting("Random seed setting", AbstractArt2aClustering.RANDOM_SEED_DEFAULT, 1,
                 "Art2aClustering.randomSeedSetting");
         this.resolutionScale = this.createResolutionScale();
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public static methods" defaultstate="collapsed">
+    /**
+     * Returns whether the given value is a valid offset of the contrast enhancement (checked as float, as the kernels
+     * get it): finite and at least {@link #MINIMUM_OFFSET_FOR_CONTRAST_ENHANCEMENT}.
+     *
+     * @param aValue offset
+     * @return true if valid
+     */
+    public static boolean isValidOffsetForContrastEnhancement(double aValue) {
+        float tmpValue = (float) aValue;
+        return Float.isFinite(tmpValue) && tmpValue >= (float) AbstractArt2aClustering.MINIMUM_OFFSET_FOR_CONTRAST_ENHANCEMENT;
     }
     //</editor-fold>
     //
@@ -277,10 +322,28 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
             throws NullPointerException, IllegalArgumentException, ClusteringInputException, CancellationException, Exception {
         Objects.requireNonNull(aPreparedMatrix, "Given prepared matrix is null.");
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
-        float tmpVigilance = (float) aResolution;
-        if (!(tmpVigilance > 0.0f && tmpVigilance < 1.0f)) {
-            throw new IllegalArgumentException("The vigilance must be in (0,1), but is " + aResolution + ".");
-        }
+        AbstractArt2aClustering.toVigilance(aResolution);
+        return this.prepare(aPreparedMatrix).cluster(aResolution, anIsCancelledSupplier);
+    }
+    //
+    /**
+     * Prepares the clustering of the rows of the given prepared matrix with the ART-2A kernel of this algorithm and its
+     * current settings for any vigilance: the data is read and preprocessed once (see the class description and
+     * {@link IClusteringAlgorithm#prepare(FeatureMatrix)}); every clustering runs a new kernel of the preprocessed data,
+     * so that concurrent clusterings are possible.
+     *
+     * @param aPreparedMatrix prepared feature matrix without missing values (IS NOT CHANGED)
+     * @return clustering of the matrix for any vigilance in (0,1); it throws an IllegalArgumentException for a vigilance
+     * outside (0,1) and a CancellationException if the clustering was cancelled before it started
+     * @throws NullPointerException if the matrix is null
+     * @throws IllegalArgumentException if the matrix has non-finite values
+     * @throws ClusteringInputException if the matrix has fewer than {@link #MINIMUM_NUMBER_OF_COLUMNS} columns or no row
+     * @throws Exception if the preprocessing fails
+     */
+    @Override
+    public PreparedClustering prepare(FeatureMatrix aPreparedMatrix)
+            throws NullPointerException, IllegalArgumentException, ClusteringInputException, Exception {
+        Objects.requireNonNull(aPreparedMatrix, "Given prepared matrix is null.");
         if (aPreparedMatrix.getColumnCount() < AbstractArt2aClustering.MINIMUM_NUMBER_OF_COLUMNS) {
             throw new ClusteringInputException(String.format(Message.get("Art2aClustering.tooFewFeatures.text"),
                     aPreparedMatrix.getColumnCount(), AbstractArt2aClustering.MINIMUM_NUMBER_OF_COLUMNS));
@@ -288,18 +351,26 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
         if (aPreparedMatrix.getRowCount() == 0) {
             throw new ClusteringInputException(Message.get("Art2aClustering.noMolecules.text"));
         }
-        if (anIsCancelledSupplier.getAsBoolean()) {
-            throw new CancellationException("The clustering was cancelled before it started.");
-        }
-        long tmpStartTime = System.nanoTime();
-        KernelResult tmpKernelResult = this.runKernel(aPreparedMatrix.getDataCopy(), tmpVigilance,
-                AbstractArt2aClustering.IS_PARALLEL_WINNER_CALCULATION, anIsCancelledSupplier);
-        AbstractArt2aClustering.LOGGER.log(Level.INFO, "{0} with vigilance {1} of {2} rows: {3} clusters, {4} epochs, {5} ms.",
-                new Object[] {this.getName(), this.resolutionScale.formatValue(aResolution), aPreparedMatrix.getRowCount(),
-                        tmpKernelResult.numberOfClusters(), tmpKernelResult.numberOfEpochs(), (System.nanoTime() - tmpStartTime) / 1000000L});
-        return ClusteringResult.create(tmpKernelResult.labels(), tmpKernelResult.numberOfClusters(), tmpKernelResult.representativeRows(),
-                aResolution, this.getName(), tmpKernelResult.numberOfEpochs(), tmpKernelResult.isConverged(), tmpKernelResult.isCancelled(),
-                tmpKernelResult.isClusterOverflow());
+        //the copy is only read by the preprocessing and released afterwards
+        KernelRunner tmpKernelRunner = this.createKernelRunner(aPreparedMatrix.getDataCopy());
+        String tmpName = this.getName();
+        int tmpRowCount = aPreparedMatrix.getRowCount();
+        return (aResolution, anIsCancelledSupplier) -> {
+            Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
+            float tmpVigilance = AbstractArt2aClustering.toVigilance(aResolution);
+            if (anIsCancelledSupplier.getAsBoolean()) {
+                throw new CancellationException("The clustering was cancelled before it started.");
+            }
+            long tmpStartTime = System.nanoTime();
+            KernelResult tmpKernelResult = tmpKernelRunner.run(tmpVigilance, AbstractArt2aClustering.IS_PARALLEL_WINNER_CALCULATION,
+                    anIsCancelledSupplier);
+            AbstractArt2aClustering.LOGGER.log(Level.INFO, "{0} with vigilance {1} of {2} rows: {3} clusters, {4} epochs, {5} ms.",
+                    new Object[] {tmpName, this.resolutionScale.formatValue(aResolution), tmpRowCount, tmpKernelResult.numberOfClusters(),
+                            tmpKernelResult.numberOfEpochs(), (System.nanoTime() - tmpStartTime) / 1000000L});
+            return ClusteringResult.create(tmpKernelResult.labels(), tmpKernelResult.numberOfClusters(), tmpKernelResult.representativeRows(),
+                    aResolution, tmpName, tmpKernelResult.numberOfEpochs(), tmpKernelResult.isConverged(), tmpKernelResult.isCancelled(),
+                    tmpKernelResult.isClusterOverflow());
+        };
     }
     //
     /**
@@ -453,18 +524,16 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     }
     //
     /**
-     * Runs the kernel with the current settings.
+     * Preprocesses the given data once with the current settings and returns a runner that clusters it with a new kernel
+     * per call and the settings of the time of this call. The data are valid if they are a non-empty matrix of finite
+     * values with equal row lengths, as the kernels require.
      *
-     * @param aData data matrix, one row per molecule, at least two finite columns; may be taken over
-     * @param aVigilance vigilance in (0,1)
-     * @param anIsParallelWinnerCalculation true: the winner cluster is searched in parallel
-     * @param anIsCancelledSupplier queried at the end of every epoch (and before the start)
-     * @return kernel result
-     * @throws CancellationException if the clustering was cancelled before it started
-     * @throws Exception if the kernel fails
+     * @param aData data matrix, one row per molecule, at least two finite columns; only read
+     * @return kernel runner, which allows concurrent calls
+     * @throws IllegalArgumentException if the data or a setting is invalid for the kernel
+     * @throws Exception if the preprocessing fails
      */
-    protected abstract KernelResult runKernel(float[][] aData, float aVigilance, boolean anIsParallelWinnerCalculation,
-                                              BooleanSupplier anIsCancelledSupplier) throws CancellationException, Exception;
+    protected abstract KernelRunner createKernelRunner(float[][] aData) throws IllegalArgumentException, Exception;
     //</editor-fold>
     //
     //<editor-fold desc="protected static methods" defaultstate="collapsed">
@@ -559,6 +628,21 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Returns the given resolution as vigilance of the kernels.
+     *
+     * @param aResolution resolution
+     * @return vigilance as float
+     * @throws IllegalArgumentException if the vigilance is not in (0,1)
+     */
+    private static float toVigilance(double aResolution) throws IllegalArgumentException {
+        float tmpVigilance = (float) aResolution;
+        if (!(tmpVigilance > 0.0f && tmpVigilance < 1.0f)) {
+            throw new IllegalArgumentException("The vigilance must be in (0,1), but is " + aResolution + ".");
+        }
+        return tmpVigilance;
+    }
+    //
     /**
      * Logs an illegal setting value and shows it to the user, as done for the fragmenter settings.
      *

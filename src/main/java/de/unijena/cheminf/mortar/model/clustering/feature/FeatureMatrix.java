@@ -337,7 +337,7 @@ public final class FeatureMatrix {
      * @throws NullPointerException if the data or a row is null
      * @throws IllegalArgumentException if the dimensions do not match
      */
-    public FeatureMatrix withData(float[][] aData) throws NullPointerException, IllegalArgumentException {
+    FeatureMatrix withData(float[][] aData) throws NullPointerException, IllegalArgumentException {
         return new FeatureMatrix(this.moleculeList, this.columnList, aData);
     }
     //

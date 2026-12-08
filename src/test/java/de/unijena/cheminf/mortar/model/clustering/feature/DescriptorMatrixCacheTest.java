@@ -39,6 +39,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Tests for {@link DescriptorMatrixCache}.
@@ -46,6 +49,12 @@ import java.util.concurrent.CancellationException;
  * @author Manuel Schauer
  */
 class DescriptorMatrixCacheTest {
+    //the static constants below need the message bundle, which needs the locale; the test classes run in one JVM in no
+    // fixed order, so the locale is set before them
+    static {
+        Locale.setDefault(Locale.of("en", "GB"));
+    }
+    //
     /**
      * Electron donation model of the tests.
      */
@@ -204,5 +213,75 @@ class DescriptorMatrixCacheTest {
         Assertions.assertFalse(DescriptorMatrixCacheTest.isCached(tmpCache, tmpOtherMolecules, Descriptor.TPSA));
         //no descriptors: an empty matrix with one row per molecule
         Assertions.assertEquals(3, DescriptorMatrixCacheTest.get(tmpCache, tmpMolecules, new Descriptor[0], tmpCalculator).getRowCount());
+    }
+    //
+    /**
+     * Tests that a matrix built while the calculation was cancelled is not cached (review finding B1): the builder,
+     * like the descriptor engine after an interrupt, returns a matrix with zeros instead of values, and the cancellation
+     * becomes visible only afterwards.
+     */
+    @Test
+    void testMatrixBuiltWhileCancelledIsNotCached() {
+        List<MoleculeDataModel> tmpMolecules = DescriptorMatrixCacheTest.createMolecules();
+        AtomicBoolean tmpIsCancelled = new AtomicBoolean(false);
+        DescriptorMatrixCache tmpCache = new DescriptorMatrixCache((aMoleculeList, aDescriptorArray, anAromaticityModel, aCalculator,
+                anIsParallel, anIsCancelledSupplier, aProgressConsumer) -> {
+            FeatureMatrix tmpMatrix = DescriptorSource.buildDescriptorMatrix(aMoleculeList, aDescriptorArray, anAromaticityModel, aCalculator,
+                    anIsParallel, () -> false, aProgressConsumer);
+            //the job is cancelled while the engine finishes the last chunk
+            tmpIsCancelled.set(true);
+            return tmpMatrix;
+        });
+        Assertions.assertThrows(CancellationException.class, () -> tmpCache.getDescriptorMatrix(tmpMolecules, new Descriptor[] {Descriptor.TPSA},
+                DescriptorMatrixCacheTest.ELECTRON_DONATION, DescriptorMatrixCacheTest.CYCLE_FINDER, DescriptorSource.getDescriptorCalculator(1024),
+                false, tmpIsCancelled::get, aProgress -> { }));
+        Assertions.assertFalse(DescriptorMatrixCacheTest.isCached(tmpCache, tmpMolecules, Descriptor.TPSA));
+    }
+    //
+    /**
+     * Tests that a parallel fingerprint calculation interrupted at its only chunk is cancelled and caches nothing
+     * (review finding B1): the interrupt can make the engine skip molecules, whose columns would stay 0, or throw; in
+     * both cases the calculation must end with a cancellation; a following uncancelled calculation gives the same
+     * values as one in a new cache.
+     */
+    @Test
+    void testInterruptedCalculationIsNotCached() {
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            tmpMolecules.add(new MoleculeDataModel(i % 2 == 0 ? "c1ccccc1" + "C".repeat(i) + "O" : "C1CCCCC1" + "N".repeat(1 + i % 3), "m" + i,
+                    new HashMap<>()));
+        }
+        DescriptorCalculator tmpCalculator = DescriptorSource.getDescriptorCalculator(1024);
+        Descriptor[] tmpDescriptors = {Descriptor.PUBCHEM_FINGERPRINTER};
+        DescriptorMatrixCache tmpCache = new DescriptorMatrixCache();
+        //the supplier is queried once per prepared molecule, then before the chunk: there, the thread is interrupted, as
+        // by cancel(true) of the job, and from then on the job counts as cancelled
+        AtomicInteger tmpCalls = new AtomicInteger();
+        int tmpInterruptCall = tmpMolecules.size() + 1;
+        BooleanSupplier tmpSupplier = () -> {
+            int tmpCall = tmpCalls.incrementAndGet();
+            if (tmpCall == tmpInterruptCall) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return tmpCall > tmpInterruptCall;
+        };
+        try {
+            Assertions.assertThrows(CancellationException.class, () -> tmpCache.getDescriptorMatrix(tmpMolecules, tmpDescriptors,
+                    DescriptorMatrixCacheTest.ELECTRON_DONATION, DescriptorMatrixCacheTest.CYCLE_FINDER, tmpCalculator, true, tmpSupplier,
+                    aProgress -> { }));
+        } finally {
+            //clears the interrupt flag of the test thread
+            Thread.interrupted();
+        }
+        Assertions.assertFalse(DescriptorMatrixCacheTest.isCached(tmpCache, tmpMolecules, Descriptor.PUBCHEM_FINGERPRINTER));
+        FeatureMatrix tmpAfterCancel = DescriptorMatrixCacheTest.get(tmpCache, tmpMolecules, tmpDescriptors, tmpCalculator);
+        FeatureMatrix tmpFresh = DescriptorMatrixCacheTest.get(new DescriptorMatrixCache(), tmpMolecules, tmpDescriptors, tmpCalculator);
+        Assertions.assertEquals(tmpFresh.getColumnCount(), tmpAfterCancel.getColumnCount());
+        for (int i = 0; i < tmpMolecules.size(); i++) {
+            for (int j = 0; j < tmpFresh.getColumnCount(); j++) {
+                Assertions.assertEquals(tmpFresh.getValue(i, j), tmpAfterCancel.getValue(i, j), "row " + i + ", column " + j);
+            }
+        }
     }
 }

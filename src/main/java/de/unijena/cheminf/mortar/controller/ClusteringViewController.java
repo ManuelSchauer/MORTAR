@@ -384,6 +384,14 @@ public class ClusteringViewController {
                 //a clustering cancelled during the kernel returns the result of the completed epochs, so the job itself
                 // is not cancelled; before the kernel, the task ends with a CancellationException
                 tmpClusteringTask.cancel();
+                if (tmpClusteringTask.getPhase() == ClusteringTask.Phase.CLUSTERING) {
+                    //the kernel stops only after its current epoch, which can take seconds
+                    Platform.runLater(() -> {
+                        if (ClusteringViewController.this.isCurrentJob(this)) {
+                            ClusteringViewController.this.statusMessageSetter.accept(Message.get("Status.cancellingAfterEpoch"));
+                        }
+                    });
+                }
                 return true;
             }
         };
@@ -517,10 +525,17 @@ public class ClusteringViewController {
                 return tmpFeatureCalculationTask.call();
             }
             //
+            /**
+             * Cancels the calculation without interrupting its thread: an interrupt can make the descriptor engine skip
+             * molecules; the calculation stops at its next check of the cancellation instead.
+             *
+             * @param anInterruptThread ignored, the thread is never interrupted
+             * @return see {@link Task#cancel(boolean)}
+             */
             @Override
             public boolean cancel(boolean anInterruptThread) {
                 tmpFeatureCalculationTask.cancel();
-                return super.cancel(anInterruptThread);
+                return super.cancel(false);
             }
         };
         tmpJob.setOnSucceeded(anEvent -> {

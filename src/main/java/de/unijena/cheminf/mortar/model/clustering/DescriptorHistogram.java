@@ -605,7 +605,7 @@ public final class DescriptorHistogram {
             tmpRow.add(tmpBin.upperBorderText());
             for (ScopeFrequencies tmpScope : this.scopeFrequenciesList) {
                 tmpRow.add(tmpScope.absoluteFrequencies[k]);
-                tmpRow.add(100.0 * tmpScope.relativeFrequencies[k]);
+                tmpRow.add(CsvTableWriter.formatPercentage(100.0 * tmpScope.relativeFrequencies[k]));
             }
             tmpRows.add(Collections.unmodifiableList(tmpRow));
         }

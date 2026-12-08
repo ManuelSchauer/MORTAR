@@ -34,8 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 /**
- * Tests the cancellation after every epoch of the ART-2a and ART-2a-Euclid kernels (the overloads of
- * getClusterResult() and getClusterResults() with a BooleanSupplier). Every test runs with both kernels.
+ * Tests the cancellation after every epoch of the ART-2a and ART-2a-Euclid kernels (the overload of getClusterResult()
+ * with a BooleanSupplier). Every test runs with both kernels.
  *
  * @author Manuel Schauer
  */
@@ -189,8 +189,7 @@ class Art2aCancellationTest {
     }
 
     /**
-     * A supplier that is true from the start causes a CancellationException (no result) for the single and the
-     * multiple clustering; a null supplier causes an IllegalArgumentException.
+     * A supplier that is true from the start causes a CancellationException (no result); a null supplier causes an IllegalArgumentException.
      *
      * @throws Exception if anything goes wrong
      */
@@ -207,20 +206,12 @@ class Art2aCancellationTest {
             Assertions.assertThrows(CancellationException.class,
                     () -> this.getClusterResult(tmpKernel, Art2aCancellationTest.VIGILANCE, false, tmpAlwaysTrue));
             Assertions.assertEquals(1, tmpCalls.get());
-            for (boolean tmpIsParallelCalculation : new boolean[] {false, true}) {
-                tmpCalls.set(0);
-                Assertions.assertThrows(CancellationException.class,
-                        () -> this.getClusterResults(tmpKernel, new float[] {0.3f, 0.6f}, tmpIsParallelCalculation, tmpAlwaysTrue));
-                Assertions.assertEquals(1, tmpCalls.get());
-            }
             if (tmpIsEuclid) {
                 Art2aEuclidKernel tmpEuclidKernel = (Art2aEuclidKernel) tmpKernel;
                 Assertions.assertThrows(IllegalArgumentException.class, () -> tmpEuclidKernel.getClusterResult(0.5f, false, null));
-                Assertions.assertThrows(IllegalArgumentException.class, () -> tmpEuclidKernel.getClusterResults(new float[] {0.5f}, false, null));
             } else {
                 Art2aKernel tmpCosineKernel = (Art2aKernel) tmpKernel;
                 Assertions.assertThrows(IllegalArgumentException.class, () -> tmpCosineKernel.getClusterResult(0.5f, false, null));
-                Assertions.assertThrows(IllegalArgumentException.class, () -> tmpCosineKernel.getClusterResults(new float[] {0.5f}, false, null));
             }
         }
     }
@@ -261,92 +252,7 @@ class Art2aCancellationTest {
         }
     }
 
-    /**
-     * Multiple vigilance parameters: without cancellation identical to the overload without supplier; with a
-     * sequential calculation, the running clustering stops after its current epoch and the clusterings not yet started
-     * perform one epoch; with a parallel calculation, every clustering returns a valid result, none is lost.
-     *
-     * @throws Exception if anything goes wrong
-     */
-    @Test
-    void testMultipleVigilanceParameters() throws Exception {
-        float[] tmpVigilances = new float[] {0.1f, 0.3f, 0.5f, 0.7f};
-        Configuration tmpConfiguration = Art2aCancellationTest.NON_CONVERGING;
-        int tmpMaximumNumberOfEpochs = tmpConfiguration.maximumNumberOfEpochs();
-        for (boolean tmpIsEuclid : new boolean[] {false, true}) {
-            Object tmpKernel = this.createKernel(tmpIsEuclid, tmpConfiguration, tmpMaximumNumberOfEpochs, true);
-            for (boolean tmpIsParallelCalculation : new boolean[] {false, true}) {
-                Object[] tmpRegularResults = this.getClusterResults(tmpKernel, tmpVigilances, tmpIsParallelCalculation, null);
-                Object[] tmpNeverCancelledResults = this.getClusterResults(tmpKernel, tmpVigilances, tmpIsParallelCalculation, () -> false);
-                Assertions.assertEquals(tmpVigilances.length, tmpNeverCancelledResults.length);
-                for (int i = 0; i < tmpVigilances.length; i++) {
-                    Assertions.assertEquals(tmpMaximumNumberOfEpochs, this.getNumberOfEpochs(tmpRegularResults[i]),
-                            "precondition: the configuration must not converge");
-                    Assertions.assertFalse(this.isCancelled(tmpNeverCancelledResults[i]));
-                    Assertions.assertEquals(this.getDigest(tmpRegularResults[i]), this.getDigest(tmpNeverCancelledResults[i]));
-                }
-            }
-            // sequential: 1 query before the start, 49 queries of the first clustering, then 10 epochs of the second one
-            AtomicInteger tmpCalls = new AtomicInteger();
-            int tmpCancellationCall = 1 + (tmpMaximumNumberOfEpochs - 1) + 10;
-            Object[] tmpSequentialResults = this.getClusterResults(tmpKernel, tmpVigilances, false,
-                    this.getSupplierTrueFromCall(tmpCancellationCall, tmpCalls));
-            Assertions.assertEquals(tmpVigilances.length, tmpSequentialResults.length);
-            Assertions.assertFalse(this.isCancelled(tmpSequentialResults[0]));
-            Assertions.assertEquals(tmpMaximumNumberOfEpochs, this.getNumberOfEpochs(tmpSequentialResults[0]));
-            Assertions.assertTrue(this.isCancelled(tmpSequentialResults[1]));
-            Assertions.assertEquals(10, this.getNumberOfEpochs(tmpSequentialResults[1]));
-            for (int i = 2; i < tmpVigilances.length; i++) {
-                Assertions.assertTrue(this.isCancelled(tmpSequentialResults[i]));
-                Assertions.assertEquals(1, this.getNumberOfEpochs(tmpSequentialResults[i]));
-            }
-            for (int i = 0; i < tmpVigilances.length; i++) {
-                this.assertValidResult(tmpSequentialResults[i], tmpConfiguration.rows(), "sequential " + i);
-                this.assertEqualsSingleCancelledClustering(tmpKernel, tmpVigilances[i], tmpSequentialResults[i]);
-            }
-            // parallel: cancellation after 20 queries in total, distributed over the threads of the common pool
-            AtomicInteger tmpParallelCalls = new AtomicInteger();
-            Object[] tmpParallelResults = this.getClusterResults(tmpKernel, tmpVigilances, true,
-                    this.getSupplierTrueFromCall(20, tmpParallelCalls));
-            Assertions.assertNotNull(tmpParallelResults);
-            Assertions.assertEquals(tmpVigilances.length, tmpParallelResults.length);
-            int tmpNumberOfCancelledResults = 0;
-            for (int i = 0; i < tmpVigilances.length; i++) {
-                Assertions.assertNotNull(tmpParallelResults[i]);
-                this.assertValidResult(tmpParallelResults[i], tmpConfiguration.rows(), "parallel " + i);
-                this.assertEqualsSingleCancelledClustering(tmpKernel, tmpVigilances[i], tmpParallelResults[i]);
-                if (this.isCancelled(tmpParallelResults[i])) {
-                    tmpNumberOfCancelledResults++;
-                    Assertions.assertTrue(this.getNumberOfEpochs(tmpParallelResults[i]) < tmpMaximumNumberOfEpochs);
-                }
-            }
-            // 20 queries cannot cover 4 x 49 epoch ends: every clustering is cancelled
-            Assertions.assertEquals(tmpVigilances.length, tmpNumberOfCancelledResults);
-        }
-    }
-
     //<editor-fold desc="Private methods">
-    /**
-     * Asserts that the given result of a multiple clustering equals the result of a single clustering with the same
-     * vigilance that is cancelled after the same number of epochs (or not cancelled, if the result is regular).
-     *
-     * @param aKernel kernel
-     * @param aVigilance vigilance parameter
-     * @param aResult result of the multiple clustering
-     * @throws Exception if anything goes wrong
-     */
-    private void assertEqualsSingleCancelledClustering(Object aKernel, float aVigilance, Object aResult) throws Exception {
-        Object tmpSingleResult;
-        if (this.isCancelled(aResult)) {
-            tmpSingleResult = this.getClusterResult(aKernel, aVigilance, false,
-                    this.getSupplierTrueFromCall(this.getNumberOfEpochs(aResult) + 1, new AtomicInteger()));
-        } else {
-            tmpSingleResult = this.getClusterResult(aKernel, aVigilance, false, null);
-        }
-        Assertions.assertEquals(this.isCancelled(aResult), this.isCancelled(tmpSingleResult));
-        Assertions.assertEquals(this.getDigest(tmpSingleResult), this.getDigest(aResult));
-    }
-
     /**
      * Returns a thread-safe supplier that counts its calls and returns true from the given call on (call 1 is the
      * query before the start, call k + 1 the query at the end of epoch k).
@@ -401,28 +307,6 @@ class Art2aCancellationTest {
         return anIsCancelledSupplier == null
                 ? tmpCosineKernel.getClusterResult(aVigilance, anIsParallelRhoWinnerCalculation)
                 : tmpCosineKernel.getClusterResult(aVigilance, anIsParallelRhoWinnerCalculation, anIsCancelledSupplier);
-    }
-
-    /**
-     * Clusters with several vigilance parameters with the given kernel.
-     *
-     * @param aKernel Art2aKernel or Art2aEuclidKernel
-     * @param aVigilances vigilance parameters
-     * @param anIsParallelCalculation parallel calculation
-     * @param anIsCancelledSupplier supplier for the cancellable overload, null: overload without supplier
-     * @return results
-     */
-    private Object[] getClusterResults(Object aKernel, float[] aVigilances, boolean anIsParallelCalculation,
-                                       BooleanSupplier anIsCancelledSupplier) {
-        if (aKernel instanceof Art2aEuclidKernel tmpEuclidKernel) {
-            return anIsCancelledSupplier == null
-                    ? tmpEuclidKernel.getClusterResults(aVigilances, anIsParallelCalculation)
-                    : tmpEuclidKernel.getClusterResults(aVigilances, anIsParallelCalculation, anIsCancelledSupplier);
-        }
-        Art2aKernel tmpCosineKernel = (Art2aKernel) aKernel;
-        return anIsCancelledSupplier == null
-                ? tmpCosineKernel.getClusterResults(aVigilances, anIsParallelCalculation)
-                : tmpCosineKernel.getClusterResults(aVigilances, anIsParallelCalculation, anIsCancelledSupplier);
     }
 
     /**

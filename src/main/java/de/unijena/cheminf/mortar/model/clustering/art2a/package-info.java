@@ -30,10 +30,12 @@
  * The classes of this package are a copy of the kernels of the library ART2a-Clustering-for-Java, release 2.0.0
  * (https://github.com/JonasSchaub/ART2a-Clustering-for-Java, tag v2.0.0), by Betuel Sevindik, Jonas Schaub, and Achim
  * Zielesny. The task wrappers Art2aTask and Art2aEuclidTask of the library are not part of this copy. Changes compared
- * to the library: the package name; overloads of the clustering methods of both kernels that take a
+ * to the library: the package name; an overload of getClusterResult() of both kernels that takes a
  * {@link java.util.function.BooleanSupplier} and can be cancelled after every epoch with a valid partial result; a flag
- * for such a result in both result classes. Everything else, including the numerical results of the clustering
- * methods without cancellation, is unchanged. The class documentation of each class names its origin.
+ * for such a result in both result classes. Everything else, including the file headers of the library and the
+ * numerical results of the clustering methods without cancellation, is unchanged; the package is therefore excluded
+ * from the licence header check of Spotless. The class documentation of each class names its origin. The copy is
+ * listed with its licence in the section "Dependencies" of the README.
  * <p>
  * The library is distributed under the following licence, which applies to the copied code:
  * <p>

@@ -30,7 +30,6 @@ import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClusterin
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClustering;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
-import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
@@ -71,7 +70,7 @@ class ClusteringRunTest {
     private static ClusteringRun createRun(IClusteringAlgorithm anAlgorithm, double aResolution) throws Exception {
         FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(60, 5, 13L);
         FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, false,
-                0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         return new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), tmpPreprocessing, anAlgorithm, null,
                 anAlgorithm.cluster(tmpMatrix, aResolution, () -> false));
     }

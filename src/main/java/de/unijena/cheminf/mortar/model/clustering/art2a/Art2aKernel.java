@@ -1,8 +1,9 @@
 /*
- * MORTAR - MOlecule fRagmenTAtion fRamework
- * Copyright (C) 2026  Felix Baensch, Jonas Schaub (felix.j.baensch@gmail.com, jonas.schaub@uni-jena.de)
+ * ART-2a Clustering for Java
+ * Copyright (C) 2025 Jonas Schaub, Betuel Sevindik, Achim Zielesny
  *
- * Source code is available at <https://github.com/FelixBaensch/MORTAR>
+ * Source code is available at
+ * <https://github.com/JonasSchaub/ART2a-Clustering-for-Java>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -120,8 +121,7 @@ import java.util.stream.IntStream;
  * (https://github.com/JonasSchaub/ART2a-Clustering-for-Java), Copyright (c) 2025 Betuel Sevindik, Jonas Schaub,
  * and Achim Zielesny, MIT License (full permission notice in the documentation of package
  * de.unijena.cheminf.mortar.model.clustering.art2a).
- * Changes: package name; overloads of getClusterResult() and getClusterResults() that can be cancelled after every
- * epoch (see there).
+ * Changes: package name; an overload of getClusterResult() that can be cancelled after every epoch (see there).
  *
  * @author Betuel Sevindik, Achim Zielesny
  */
@@ -807,71 +807,6 @@ public class Art2aKernel {
             float[] aVigilances,
             boolean anIsParallelCalculation
     ) throws IllegalArgumentException {
-        return this.calculateClusterResults(aVigilances, anIsParallelCalculation, null);
-    }
-
-    /**
-     * Performs ART-2a clustering for specified vigilance parameters and returns corresponding Art2aResult objects;
-     * the clusterings can be cancelled after every epoch. Without a cancellation request, the clusterings and their
-     * results are identical to getClusterResults(aVigilances, anIsParallelCalculation).
-     * Note: Parallelized Rho winner evaluation is disabled.
-     * <br><br>
-     * Cancellation: anIsCancelledSupplier is queried once before the clusterings start; if it returns true, a
-     * CancellationException is thrown and no result is calculated. After that, every clustering queries it at the
-     * end of each of its epochs as described for getClusterResult(float, boolean, BooleanSupplier), but not before
-     * its own start. If it returns true, every clustering that is running stops after its current epoch and every
-     * clustering that has not started yet performs one epoch only; all of them perform the regular final steps and
-     * return the valid result of their completed epochs (flagged with isCancelled() if the training was shortened).
-     * No result is lost: The returned array contains a result for every vigilance parameter. With parallel
-     * calculation, anIsCancelledSupplier is queried concurrently from the threads of the common fork-join pool and
-     * must therefore be thread-safe (e.g., read a volatile or atomic flag).
-     *
-     * @param aVigilances Vigilance parameters (must each be in interval (0,1))
-     * @param anIsParallelCalculation True: Calculations are parallelized, false: Calculations are sequential (one
-     *                                after another)
-     * @param anIsCancelledSupplier Supplier that returns true if the clusterings are to be cancelled (must not be
-     * null and must be thread-safe for parallel calculation)
-     * @return Art2aResult objects (regular ones or results of the completed epochs if cancelled, see above) or null
-     * if a clustering result could not be calculated.
-     * @throws IllegalArgumentException Thrown if argument is illegal
-     * @throws CancellationException Thrown if anIsCancelledSupplier returns true before the clusterings start
-     */
-    public Art2aResult[] getClusterResults(
-            float[] aVigilances,
-            boolean anIsParallelCalculation,
-            BooleanSupplier anIsCancelledSupplier
-    ) throws IllegalArgumentException, CancellationException {
-        //<editor-fold desc="Checks">
-        if (anIsCancelledSupplier == null) {
-            Art2aKernel.LOGGER.log(
-                Level.SEVERE,
-                "Art2aKernel.getClusterResults: anIsCancelledSupplier is null."
-            );
-            throw new IllegalArgumentException("Art2aKernel.getClusterResults: anIsCancelledSupplier is null.");
-        }
-        //</editor-fold>
-        return this.calculateClusterResults(aVigilances, anIsParallelCalculation, anIsCancelledSupplier);
-    }
-
-    /**
-     * Performs ART-2a clustering for specified vigilance parameters and returns corresponding Art2aResult objects
-     * (getClusterResults() in release 2.0.0 of the library, extended by the optional cancellation).
-     * Note: Parallelized Rho winner evaluation is disabled.
-     *
-     * @param aVigilances Vigilance parameters (must each be in interval (0,1))
-     * @param anIsParallelCalculation True: Calculations are parallelized, false: Calculations are sequential (one
-     *                                after another)
-     * @param anIsCancelledSupplier Supplier that returns true if the clusterings are to be cancelled, null: The
-     * clusterings can not be cancelled (behaviour of release 2.0.0)
-     * @return Art2aResult objects or null if clustering result could not be calculated.
-     * @throws IllegalArgumentException Thrown if argument is illegal
-     * @throws CancellationException Thrown if anIsCancelledSupplier returns true before the clusterings start
-     */
-    private Art2aResult[] calculateClusterResults(
-            float[] aVigilances,
-            boolean anIsParallelCalculation,
-            BooleanSupplier anIsCancelledSupplier
-    ) throws IllegalArgumentException, CancellationException {
         // <editor-fold desc="Checks">
         if (aVigilances == null || aVigilances.length == 0) {
             Art2aKernel.LOGGER.log(
@@ -890,9 +825,6 @@ public class Art2aKernel {
             }
         }
         //</editor-fold>
-        if (anIsCancelledSupplier != null && anIsCancelledSupplier.getAsBoolean()) {
-            throw new CancellationException("Art2aKernel.getClusterResults: The clusterings were cancelled before they started.");
-        }
 
         if (anIsParallelCalculation) {
             try {
@@ -903,7 +835,7 @@ public class Art2aKernel {
                     {
                         try {
                             // Note: Parallel Rho winner calculation is disabled: Parameter false.
-                            tmpParallelResults[i] = this.calculateClusterResult(aVigilances[i], false, anIsCancelledSupplier, false);
+                            tmpParallelResults[i] = this.getClusterResult(aVigilances[i], false);
                         } catch (Exception anException) {
                             Art2aKernel.LOGGER.log(
                                 Level.SEVERE,
@@ -937,7 +869,7 @@ public class Art2aKernel {
                 Art2aResult[] tmpSequentialResults = new Art2aResult[aVigilances.length];
                 for (int i = 0; i < aVigilances.length; i++) {
                     // Note: Parallel Rho winner evaluations is disabled: Parameter false.
-                    tmpSequentialResults[i] = this.calculateClusterResult(aVigilances[i], false, anIsCancelledSupplier, false);
+                    tmpSequentialResults[i] = this.getClusterResult(aVigilances[i], false);
                 }
                 return tmpSequentialResults;
             } catch (Exception anException) {

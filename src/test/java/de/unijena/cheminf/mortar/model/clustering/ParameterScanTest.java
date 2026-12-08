@@ -31,7 +31,6 @@ import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClusterin
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.ResolutionScale;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
-import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
@@ -97,7 +96,7 @@ class ParameterScanTest {
     private static ClusteringRun createRun(IClusteringAlgorithm anAlgorithm, int aRowCount) throws Exception {
         FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(aRowCount, 5, 17L);
         FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, false,
-                0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         return new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), tmpPreprocessing, anAlgorithm, null,
                 anAlgorithm.cluster(tmpMatrix, anAlgorithm.getResolutionScale().getBaseValue(), () -> false));
     }
@@ -633,7 +632,7 @@ class ParameterScanTest {
                 "Unclustered molecules", "Epochs", "Converged", "Cluster limit reached"), tmpCsvHeader);
         List<List<Object>> tmpRows = ParameterScan.getCsvRows(tmpScale, tmpResult.entries());
         Assertions.assertEquals(2, tmpRows.size());
-        Assertions.assertEquals(List.of("0.3", 4, 1, 395, 100.0 * 395.0 / 400.0, 0, 3, "yes", "no"), tmpRows.getFirst());
+        Assertions.assertEquals(List.of("0.3", 4, 1, 395, "98.75", 0, 3, "yes", "no"), tmpRows.getFirst());
         Assertions.assertEquals("0.45", tmpRows.get(1).getFirst());
         StringWriter tmpWriter = new StringWriter();
         new CsvTableWriter(';').write(tmpWriter, tmpCsvHeader, tmpRows);

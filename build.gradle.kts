@@ -52,6 +52,7 @@ dependencies {
     implementation(libs.cdkFragment)
     implementation(libs.cdkQsar)
     implementation(libs.cdkQsarmolecular)
+    // the descriptor engine (model/descriptor) needs the amino acid count descriptor, which ships in cdk-qsarprotein
     implementation(libs.cdkQsarprotein)
     implementation(libs.cdkFingerprint)
     // not used directly, aligns the cdk-cip version MolWURCS brings along (2.10) with the other CDK modules
@@ -200,9 +201,15 @@ distributions {
 spotless {
     java {
         toggleOffOn() // all code in between spotless:off / spotless:on will be ignored
-        // temporary copy of the descriptor engine from the CDK (LGPL header must be kept), removed once it is part of a CDK release
+        // temporary copy of the descriptor engine from the CDK (LGPL header must be kept); the exclusion is removed together
+        // with the copy once the engine is part of a CDK release that MORTAR uses
+        // copy of the ART-2A kernels of ART2a-Clustering-for-Java 2.0.0 (MIT header of the library must be kept, see the
+        // package documentation); the exclusion is removed together with the copy once a library release with the
+        // cancellable clustering is used instead
         targetExclude("src/main/java/de/unijena/cheminf/mortar/model/descriptor/**",
-                "src/test/java/de/unijena/cheminf/mortar/model/descriptor/**")
+                "src/test/java/de/unijena/cheminf/mortar/model/descriptor/**",
+                "src/main/java/de/unijena/cheminf/mortar/model/clustering/art2a/**",
+                "src/test/java/de/unijena/cheminf/mortar/model/clustering/art2a/**")
         licenseHeaderFile("License-header/License-header.txt")
         encoding("UTF-8")
         cleanthat()

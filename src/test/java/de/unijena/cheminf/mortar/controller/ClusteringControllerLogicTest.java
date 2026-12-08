@@ -32,7 +32,6 @@ import de.unijena.cheminf.mortar.model.clustering.DescriptorHistogram;
 import de.unijena.cheminf.mortar.model.clustering.ParameterScan;
 import de.unijena.cheminf.mortar.model.clustering.StubClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
-import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
@@ -112,7 +111,7 @@ public class ClusteringControllerLogicTest {
     public void tabTooltipTest() throws Exception {
         FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(40, 4, 7L);
         FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, false,
-                0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         Art2aCosineClustering tmpAlgorithm = new Art2aCosineClustering();
         ClusteringResult tmpResult = tmpAlgorithm.cluster(tmpMatrix, 0.1, () -> false);
         ClusteringRun tmpRun = new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), tmpPreprocessing, tmpAlgorithm, null, tmpResult);
@@ -243,7 +242,7 @@ public class ClusteringControllerLogicTest {
     public void singleClusterHintAndUntransformedColumnsTest() throws Exception {
         FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(20, 3, 11L);
         FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, false,
-                0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         StubClusteringAlgorithm tmpAlgorithm = new StubClusteringAlgorithm(new int[] {1, 1, 3, 4, 5, 6, 7, 8, 1}, -1);
         ClusteringRun tmpAtBase = new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), List.of(tmpMatrix.getColumn(1)), tmpPreprocessing,
                 tmpAlgorithm, null, tmpAlgorithm.cluster(tmpMatrix, 0.1, () -> false));

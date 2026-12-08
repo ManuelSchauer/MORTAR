@@ -39,7 +39,9 @@ import javafx.scene.control.ButtonType;
 import javafx.stage.Stage;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -55,8 +57,9 @@ import java.util.logging.Logger;
  * exist yet (see {@link Exporter#openFileChooserForCsvFile(Stage, String)}), the cells are separated by the character of
  * the CSV separator setting and written by the {@link CsvTableWriter}, and the status bar shows "Exporting" while the
  * export runs and the outcome afterwards. A failure is reported in an alert. A running export can be cancelled (see
- * {@link #cancel()}): the writing stops before the next row and the files of the export written so far are deleted, so
- * no partial file remains; the status bar says "Canceled" only if the export was really stopped, not if it had finished
+ * {@link #cancel()}): the writing stops before the next row; the tables are written to temporary files that replace the
+ * files of the export only when all tables are complete, so a cancelled or failed export leaves no partial file and
+ * changes no existing file; the status bar says "Canceled" only if the export was really stopped, not if it had finished
  * in the meantime.
  * <p>
  * Every table or evaluation with a "CSV" button (descriptor table, cluster table, parameter scan and descriptor
@@ -242,17 +245,22 @@ public class CsvExportRunner {
         Task<Void> tmpTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                for (int i = 0; i < tmpTables.size(); i++) {
-                    try {
-                        //the writer deletes its file if it is cancelled
-                        tmpWriter.write(tmpFiles.get(i).toPath(), tmpTables.get(i).header(), tmpTables.get(i).rows(), tmpIsCancelled::get);
-                    } catch (CancellationException anException) {
-                        //the files of the tables written before are deleted as well
-                        for (int j = 0; j < i; j++) {
-                            Files.deleteIfExists(tmpFiles.get(j).toPath());
-                        }
-                        throw anException;
+                //all tables are written to temporary files first and replace the files only when all are complete, so that a
+                // cancelled or failed export changes no existing file
+                List<Path> tmpTemporaryFiles = new ArrayList<>(tmpTables.size());
+                try {
+                    for (int i = 0; i < tmpTables.size(); i++) {
+                        tmpTemporaryFiles.add(tmpWriter.writeTemporaryFile(tmpFiles.get(i).toPath(), tmpTables.get(i).header(),
+                                tmpTables.get(i).rows(), tmpIsCancelled::get));
                     }
+                } catch (IOException | RuntimeException anException) {
+                    for (Path tmpTemporaryFile : tmpTemporaryFiles) {
+                        Files.deleteIfExists(tmpTemporaryFile);
+                    }
+                    throw anException;
+                }
+                for (int i = 0; i < tmpTables.size(); i++) {
+                    CsvTableWriter.moveIntoPlace(tmpTemporaryFiles.get(i), tmpFiles.get(i).toPath());
                 }
                 return null;
             }
@@ -269,9 +277,9 @@ public class CsvExportRunner {
             this.isRunning.set(false);
             Throwable tmpCause = tmpTask.getException();
             if (tmpCause instanceof CancellationException) {
-                //stopped by cancel(), the files of the export are deleted
+                //stopped by cancel(), the existing files are unchanged
                 this.statusBarUpdater.accept(tmpThread, Message.get("Status.canceled"));
-                CsvExportRunner.LOGGER.log(Level.INFO, "CSV export to {0} cancelled, the files were deleted.", tmpFiles);
+                CsvExportRunner.LOGGER.log(Level.INFO, "CSV export to {0} cancelled, no file was changed.", tmpFiles);
                 return;
             }
             this.statusBarUpdater.accept(tmpThread, Message.get("Status.failed"));
@@ -295,8 +303,8 @@ public class CsvExportRunner {
     }
     //
     /**
-     * Cancels a running export: the writing stops before the next row and the files of the export are deleted, see the
-     * class description. The thread is not interrupted, since an interrupt would close the file channel during a write
+     * Cancels a running export: the writing stops before the next row, its temporary files are deleted and no file of the
+     * export is changed, see the class description. The thread is not interrupted, since an interrupt would close the file channel during a write
      * and end the export with an I/O error instead.
      */
     public void cancel() {

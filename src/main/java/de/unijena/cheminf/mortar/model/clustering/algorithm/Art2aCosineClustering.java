@@ -28,9 +28,9 @@ package de.unijena.cheminf.mortar.model.clustering.algorithm;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.art2a.Art2aKernel;
 import de.unijena.cheminf.mortar.model.clustering.art2a.Art2aResult;
+import de.unijena.cheminf.mortar.model.clustering.art2a.PreprocessedArt2aData;
+import de.unijena.cheminf.mortar.model.clustering.art2a.Utils;
 
-import java.util.concurrent.CancellationException;
-import java.util.function.BooleanSupplier;
 
 /**
  * Classic ART-2A with the cosine similarity of L2-normalised, contrast-enhanced vectors (kernel {@link Art2aKernel}); for
@@ -112,30 +112,39 @@ public class Art2aCosineClustering extends AbstractArt2aClustering {
     }
     //
     /**
-     * Runs the kernel {@link Art2aKernel} with its data preprocessing and the current settings.
+     * Preprocesses the data once with the data preprocessing of the kernel {@link Art2aKernel} (min-max scaling and contrast
+     * enhancement with the current offset) and returns a runner that clusters it with a new kernel of the preprocessed
+     * data and the current settings, which gives the same result as a kernel of the raw data with its own preprocessing.
      *
-     * @param aData data matrix, one row per molecule, at least two finite columns; not changed by the kernel
-     * @param aVigilance vigilance in (0,1)
-     * @param anIsParallelWinnerCalculation true: the winner cluster is searched in parallel
-     * @param anIsCancelledSupplier queried before the start and at the end of every epoch
-     * @return kernel result
-     * @throws CancellationException if the clustering was cancelled before it started
-     * @throws Exception if the kernel fails
+     * @param aData data matrix, one row per molecule, at least two finite columns; only read
+     * @return kernel runner, which allows concurrent calls
+     * @throws IllegalArgumentException if the data are not valid for the kernel
      */
     @Override
-    protected KernelResult runKernel(float[][] aData, float aVigilance, boolean anIsParallelWinnerCalculation,
-                                     BooleanSupplier anIsCancelledSupplier) throws CancellationException, Exception {
-        Art2aKernel tmpKernel = new Art2aKernel(aData, this.getMaximumNumberOfClusters(), this.getMaximumNumberOfEpochs(),
-                this.getConvergenceThreshold(), this.getLearningParameter(), this.getOffsetForContrastEnhancement(), this.getRandomSeed(), true);
-        Art2aResult tmpResult = tmpKernel.getClusterResult(aVigilance, anIsParallelWinnerCalculation, anIsCancelledSupplier);
-        int tmpNumberOfClusters = tmpResult.getNumberOfDetectedClusters();
-        int[][] tmpMembers = new int[tmpNumberOfClusters][];
-        for (int k = 0; k < tmpNumberOfClusters; k++) {
-            tmpMembers[k] = tmpResult.getDataVectorIndicesOfCluster(k);
+    protected KernelRunner createKernelRunner(float[][] aData) throws IllegalArgumentException {
+        if (!Utils.isDataMatrixValid(aData)) {
+            throw new IllegalArgumentException("The data matrix is not valid for the kernel.");
         }
-        return new KernelResult(AbstractArt2aClustering.toLabels(aData.length, tmpMembers), tmpNumberOfClusters,
-                tmpResult.getRepresentativeIndicesOfClusters(), tmpResult.getNumberOfEpochs(), tmpResult.isConverged(),
-                tmpResult.isCancelled(), tmpResult.isClusterOverflow());
+        PreprocessedArt2aData tmpPreprocessedData = Art2aKernel.getPreprocessedArt2aData(aData, this.getOffsetForContrastEnhancement());
+        int tmpNumberOfRows = aData.length;
+        int tmpMaximumNumberOfClusters = this.getMaximumNumberOfClusters();
+        int tmpMaximumNumberOfEpochs = this.getMaximumNumberOfEpochs();
+        float tmpConvergenceThreshold = this.getConvergenceThreshold();
+        float tmpLearningParameter = this.getLearningParameter();
+        long tmpRandomSeed = this.getRandomSeed();
+        return (aVigilance, anIsParallelWinnerCalculation, anIsCancelledSupplier) -> {
+            Art2aKernel tmpKernel = new Art2aKernel(tmpPreprocessedData, tmpMaximumNumberOfClusters, tmpMaximumNumberOfEpochs,
+                    tmpConvergenceThreshold, tmpLearningParameter, tmpRandomSeed);
+            Art2aResult tmpResult = tmpKernel.getClusterResult(aVigilance, anIsParallelWinnerCalculation, anIsCancelledSupplier);
+            int tmpNumberOfClusters = tmpResult.getNumberOfDetectedClusters();
+            int[][] tmpMembers = new int[tmpNumberOfClusters][];
+            for (int k = 0; k < tmpNumberOfClusters; k++) {
+                tmpMembers[k] = tmpResult.getDataVectorIndicesOfCluster(k);
+            }
+            return new KernelResult(AbstractArt2aClustering.toLabels(tmpNumberOfRows, tmpMembers), tmpNumberOfClusters,
+                    tmpResult.getRepresentativeIndicesOfClusters(), tmpResult.getNumberOfEpochs(), tmpResult.isConverged(),
+                    tmpResult.isCancelled(), tmpResult.isClusterOverflow());
+        };
     }
     //</editor-fold>
 }

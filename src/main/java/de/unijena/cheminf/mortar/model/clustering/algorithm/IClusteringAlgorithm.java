@@ -33,6 +33,7 @@ import javafx.beans.property.Property;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
@@ -129,4 +130,53 @@ public interface IClusteringAlgorithm {
      */
     ClusteringResult cluster(FeatureMatrix aPreparedMatrix, double aResolution, BooleanSupplier anIsCancelledSupplier)
             throws NullPointerException, IllegalArgumentException, ClusteringInputException, CancellationException, Exception;
+    //
+    /**
+     * Prepares the clustering of the given prepared feature matrix with the current settings for several values of the
+     * resolution parameter, e.g. for the steps and scans of one run: whatever does not depend on the resolution (e.g.
+     * reading and scaling the data) is done once here, and the returned object clusters with a given resolution. The
+     * results must be identical to those of {@link #cluster(FeatureMatrix, double, BooleanSupplier)}, and the returned
+     * object must allow concurrent calls, since the scans cluster several values in parallel. The settings are those of
+     * the time of the preparation. The default implementation prepares nothing and calls
+     * {@link #cluster(FeatureMatrix, double, BooleanSupplier)} of a copy of this algorithm; an algorithm overrides it
+     * only to save repeated work.
+     *
+     * @param aPreparedMatrix prepared feature matrix without missing values (IS NOT CHANGED)
+     * @return clustering of the matrix for any resolution
+     * @throws NullPointerException if the matrix is null
+     * @throws IllegalArgumentException if the matrix or a setting is invalid
+     * @throws ClusteringInputException if the algorithm cannot cluster the matrix, e.g. because it has too few columns
+     * @throws Exception if the preparation fails for another reason
+     */
+    default PreparedClustering prepare(FeatureMatrix aPreparedMatrix)
+            throws NullPointerException, IllegalArgumentException, ClusteringInputException, Exception {
+        Objects.requireNonNull(aPreparedMatrix, "Given prepared matrix is null.");
+        IClusteringAlgorithm tmpSnapshot = this.copy();
+        return (aResolution, anIsCancelledSupplier) -> tmpSnapshot.cluster(aPreparedMatrix, aResolution, anIsCancelledSupplier);
+    }
+    //
+    //<editor-fold desc="Interface PreparedClustering" defaultstate="collapsed">
+    /**
+     * Clustering of one prepared feature matrix with fixed settings for any value of the resolution parameter, see
+     * {@link #prepare(FeatureMatrix)}.
+     */
+    @FunctionalInterface
+    interface PreparedClustering {
+        /**
+         * Clusters the prepared matrix with the given value of the resolution parameter, like
+         * {@link IClusteringAlgorithm#cluster(FeatureMatrix, double, BooleanSupplier)}.
+         *
+         * @param aResolution value of the resolution parameter, valid for the resolution scale
+         * @param anIsCancelledSupplier returns true if the clustering is to be cancelled; queried in the calling thread
+         * @return clustering result
+         * @throws NullPointerException if the supplier is null
+         * @throws IllegalArgumentException if the resolution is invalid
+         * @throws ClusteringInputException if the algorithm cannot cluster the matrix
+         * @throws CancellationException if the clustering was cancelled before it started
+         * @throws Exception if the clustering fails for another reason
+         */
+        ClusteringResult cluster(double aResolution, BooleanSupplier anIsCancelledSupplier)
+                throws NullPointerException, IllegalArgumentException, ClusteringInputException, CancellationException, Exception;
+    }
+    //</editor-fold>
 }

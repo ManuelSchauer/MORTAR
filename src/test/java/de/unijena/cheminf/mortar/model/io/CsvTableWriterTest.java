@@ -187,7 +187,7 @@ class CsvTableWriterTest {
     //
     /**
      * Tests the cancellation of the writing: cancelled before the start, an existing file is not touched; cancelled
-     * between two rows, the partial file is deleted; the writer variant stops after the rows written so far.
+     * between two rows, no partial file remains; the writer variant stops after the rows written so far.
      *
      * @param aTempDirectory temporary directory, provided by JUnit
      * @throws IOException if a file cannot be written or read
@@ -217,5 +217,43 @@ class CsvTableWriterTest {
         Assertions.assertThrows(CancellationException.class, () -> tmpWriter.write(tmpStringWriter, List.of("a", "b"), tmpRows,
                 () -> tmpWriterQueries.incrementAndGet() > 2));
         Assertions.assertEquals("a,b" + System.lineSeparator() + "0,0" + System.lineSeparator() + "1,2", tmpStringWriter.toString());
+    }
+    //
+    /**
+     * Tests that an existing file is replaced only by a complete table (review finding N7): cancelling or a failure while
+     * overwriting it leaves it unchanged and no temporary file behind; a complete table replaces it.
+     *
+     * @param aTempDirectory temporary directory, provided by JUnit
+     * @throws IOException if a file cannot be written or read
+     */
+    @Test
+    void testOverwriteOnlyWhenComplete(@TempDir Path aTempDirectory) throws IOException {
+        CsvTableWriter tmpWriter = new CsvTableWriter(';');
+        Path tmpExisting = aTempDirectory.resolve("existing.csv");
+        Files.writeString(tmpExisting, "old content", StandardCharsets.UTF_8);
+        List<List<Object>> tmpRows = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            tmpRows.add(List.of(i));
+        }
+        //cancelled while overwriting
+        AtomicInteger tmpQueries = new AtomicInteger();
+        Assertions.assertThrows(CancellationException.class, () -> tmpWriter.write(tmpExisting, List.of("a"), tmpRows,
+                () -> tmpQueries.incrementAndGet() > 10));
+        Assertions.assertEquals("old content", Files.readString(tmpExisting, StandardCharsets.UTF_8));
+        //failed while overwriting: a row that cannot be written
+        List<List<Object>> tmpFailingRows = new ArrayList<>(tmpRows);
+        tmpFailingRows.add(null);
+        Assertions.assertThrows(NullPointerException.class, () -> tmpWriter.write(tmpExisting, List.of("a"), tmpFailingRows, () -> false));
+        Assertions.assertEquals("old content", Files.readString(tmpExisting, StandardCharsets.UTF_8));
+        try (var tmpFiles = Files.list(aTempDirectory)) {
+            Assertions.assertEquals(List.of(tmpExisting), tmpFiles.toList(), "a temporary file was left behind");
+        }
+        //complete
+        tmpWriter.write(tmpExisting, List.of("a"), tmpRows, () -> false);
+        List<String> tmpLines = Files.readAllLines(tmpExisting, StandardCharsets.UTF_8);
+        Assertions.assertEquals(51, tmpLines.size());
+        Assertions.assertEquals("49", tmpLines.getLast());
+        Assertions.assertEquals("33.33", CsvTableWriter.formatPercentage(100.0 / 3.0));
+        Assertions.assertEquals("", CsvTableWriter.formatPercentage(Double.NaN));
     }
 }

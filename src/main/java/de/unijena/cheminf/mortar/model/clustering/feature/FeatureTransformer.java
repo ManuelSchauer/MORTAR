@@ -114,7 +114,7 @@ public final class FeatureTransformer {
      * @return new transformed feature matrix or the given matrix if no column is transformed
      * @throws NullPointerException if a parameter is null
      */
-    public static FeatureMatrix transform(FeatureMatrix aFeatureMatrix, FeatureTransformation aCountTransformation,
+    static FeatureMatrix transform(FeatureMatrix aFeatureMatrix, FeatureTransformation aCountTransformation,
                                           FeatureTransformation aContinuousTransformation) throws NullPointerException {
         return FeatureTransformer.transformWithReport(aFeatureMatrix, aCountTransformation, aContinuousTransformation).transformedMatrix();
     }

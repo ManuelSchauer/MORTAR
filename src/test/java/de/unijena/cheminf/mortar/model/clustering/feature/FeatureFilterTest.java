@@ -31,11 +31,11 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Properties;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Tests for {@link FeatureFilter}, {@link DescriptorPriorityTable} and {@link FeaturePreprocessing}, the filter tests
- * taken over from the previous MORTAR clustering.
+ * Tests for {@link FeatureFilter} and {@link FeaturePreprocessing}.
  *
  * @author Manuel Schauer
  */
@@ -58,20 +58,7 @@ class FeatureFilterTest {
         return ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS, tmpData);
     }
     //
-    /**
-     * Creates a priority table from the given key-value pairs.
-     *
-     * @param aKeyValuePairs alternating group names and priorities
-     * @return priority table
-     */
-    private static DescriptorPriorityTable createTable(String... aKeyValuePairs) {
-        Properties tmpProperties = new Properties();
-        for (int i = 0; i < aKeyValuePairs.length; i += 2) {
-            tmpProperties.setProperty(aKeyValuePairs[i], aKeyValuePairs[i + 1]);
-        }
-        return new DescriptorPriorityTable(tmpProperties);
-    }
-    //
+
     /**
      * Returns the names of the columns of the given matrix.
      *
@@ -83,36 +70,35 @@ class FeatureFilterTest {
     }
     //
     /**
-     * Tests that of two perfectly correlated columns the one with the higher priority is kept, independent of the
-     * column order, and that the removal is reported with partner and correlation.
+     * Tests that of two perfectly correlated columns the first one is kept and that the removal is reported with partner
+     * and correlation.
      */
     @Test
-    void testCorrelatedColumnWithLowerPriorityIsRemoved() {
+    void testCorrelatedColumnIsRemoved() {
         FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(new float[] {1, 2, 3, 4, 5}, new float[] {2, 4, 6, 8, 10},
                 new float[] {5, 1, 4, 2, 3});
-        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, FeatureFilterTest.createTable("g1", "10"), 0.0, 0.9,
-                FeatureFilter.CorrelationMethod.PEARSON);
-        Assertions.assertEquals(List.of("c1", "c2"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
+        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, 0.0, 0.9, FeatureFilter.CorrelationMethod.PEARSON);
+        Assertions.assertEquals(List.of("c0", "c2"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
         Assertions.assertEquals(1, tmpResult.removedFeatures().size());
         RemovedFeature tmpRemoved = tmpResult.removedFeatures().getFirst();
-        Assertions.assertEquals("c0", tmpRemoved.column().name());
+        Assertions.assertEquals("c1", tmpRemoved.column().name());
         Assertions.assertEquals(RemovedFeature.RemovalReason.CORRELATION, tmpRemoved.reason());
-        Assertions.assertEquals("c1", tmpRemoved.partnerColumn().name());
+        Assertions.assertEquals("c0", tmpRemoved.partnerColumn().name());
         Assertions.assertEquals(1.0, tmpRemoved.correlation(), 1.0e-9);
     }
     //
     /**
-     * Tests that for equal priority the first column is kept and that a negative correlation counts as well.
+     * Tests that the first column is kept and that a negative correlation counts as well.
      */
     @Test
     void testEqualPriorityKeepsFirstColumn() {
         FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(new float[] {1, 2, 3, 4, 5}, new float[] {5, 4, 3, 2, 1});
-        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, DescriptorPriorityTable.empty(), 0.0, 0.9,
+        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, 0.0, 0.9,
                 FeatureFilter.CorrelationMethod.PEARSON);
         Assertions.assertEquals(List.of("c0"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
         Assertions.assertEquals(-1.0, tmpResult.removedFeatures().getFirst().correlation(), 1.0e-9);
         //a threshold of 1 disables the correlation filter
-        Assertions.assertEquals(2, FeatureFilter.filter(tmpMatrix, DescriptorPriorityTable.empty(), 0.0, 1.0,
+        Assertions.assertEquals(2, FeatureFilter.filter(tmpMatrix, 0.0, 1.0,
                 FeatureFilter.CorrelationMethod.PEARSON).filteredMatrix().getColumnCount());
     }
     //
@@ -121,10 +107,12 @@ class FeatureFilterTest {
      */
     @Test
     void testSpearmanDetectsMonotoneDependence() {
-        float[] tmpA = new float[] {1, 2, 3, 4, 5, 6};
-        float[] tmpB = new float[] {1, 2, 3, 4, 5, 1000};
-        Assertions.assertTrue(FeatureFilter.getCorrelation(tmpA, tmpB, FeatureFilter.CorrelationMethod.PEARSON) < 0.9);
-        Assertions.assertEquals(1.0, FeatureFilter.getCorrelation(tmpA, tmpB, FeatureFilter.CorrelationMethod.SPEARMAN), 1.0e-9);
+        FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(new float[] {1, 2, 3, 4, 5, 6}, new float[] {1, 2, 3, 4, 5, 1000});
+        Assertions.assertEquals(2, FeatureFilter.filter(tmpMatrix, 0.0, 0.9, FeatureFilter.CorrelationMethod.PEARSON).filteredMatrix()
+                .getColumnCount());
+        FeatureFilter.FilterResult tmpSpearman = FeatureFilter.filter(tmpMatrix, 0.0, 0.9, FeatureFilter.CorrelationMethod.SPEARMAN);
+        Assertions.assertEquals(List.of("c0"), FeatureFilterTest.getNames(tmpSpearman.filteredMatrix()));
+        Assertions.assertEquals(1.0, tmpSpearman.removedFeatures().getFirst().correlation(), 1.0e-9);
     }
     //
     /**
@@ -138,7 +126,7 @@ class FeatureFilterTest {
                 new float[] {1, Float.NaN, 3, 10},
                 new float[] {7, 7, 7, 7},
                 new float[] {Float.NaN, Float.POSITIVE_INFINITY, Float.NaN, Float.NaN});
-        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, DescriptorPriorityTable.empty(), 0.25, 1.0,
+        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, 0.25, 1.0,
                 FeatureFilter.CorrelationMethod.PEARSON);
         Assertions.assertEquals(List.of("c1"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
         Assertions.assertEquals(4, tmpResult.filteredMatrix().getRowCount());
@@ -149,11 +137,11 @@ class FeatureFilterTest {
         Assertions.assertNull(tmpResult.removedFeatures().getFirst().partnerColumn());
         Assertions.assertTrue(Double.isNaN(tmpResult.removedFeatures().getFirst().correlation()));
         //a maximum fraction of 1 keeps the column with half of its values missing, the median is interpolated
-        FeatureFilter.FilterResult tmpAllowAll = FeatureFilter.filter(tmpMatrix, DescriptorPriorityTable.empty(), 1.0, 1.0,
+        FeatureFilter.FilterResult tmpAllowAll = FeatureFilter.filter(tmpMatrix, 1.0, 1.0,
                 FeatureFilter.CorrelationMethod.PEARSON);
         Assertions.assertEquals(List.of("c0", "c1"), FeatureFilterTest.getNames(tmpAllowAll.filteredMatrix()));
         Assertions.assertEquals(1.5f, tmpAllowAll.filteredMatrix().getValue(0, 0));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> FeatureFilter.filter(tmpMatrix, DescriptorPriorityTable.empty(),
+        Assertions.assertThrows(IllegalArgumentException.class, () -> FeatureFilter.filter(tmpMatrix,
                 1.5, 1.0, FeatureFilter.CorrelationMethod.PEARSON));
     }
     //
@@ -163,27 +151,13 @@ class FeatureFilterTest {
     @Test
     void testBitColumnsAreNotCorrelationFiltered() {
         FeatureMatrix tmpMatrix = ClusteringTestUtil.createMatrix(FeatureType.BIT, new float[] {1, 1}, new float[] {0, 0}, new float[] {1, 1});
-        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, DescriptorPriorityTable.empty(), 0.0, 0.5,
+        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(tmpMatrix, 0.0, 0.5,
                 FeatureFilter.CorrelationMethod.PEARSON);
         Assertions.assertEquals(2, tmpResult.filteredMatrix().getColumnCount());
         Assertions.assertTrue(tmpResult.removedFeatures().isEmpty());
     }
     //
-    /**
-     * Tests that the default priority table can be loaded and returns the default priority for unknown groups, and
-     * that a table with a non-integer value is rejected.
-     *
-     * @throws Exception if the table cannot be loaded
-     */
-    @Test
-    void testPriorityTable() throws Exception {
-        DescriptorPriorityTable tmpTable = DescriptorPriorityTable.loadDefaultTable();
-        Assertions.assertEquals(DescriptorPriorityTable.DEFAULT_PRIORITY, tmpTable.getPriority("UNKNOWN_GROUP"));
-        Assertions.assertEquals(0, tmpTable.getPriority("MOLECULAR_WEIGHT"));
-        Assertions.assertEquals(5, FeatureFilterTest.createTable("A", " 5 ").getPriority("A"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> FeatureFilterTest.createTable("A", "high"));
-    }
-    //
+
     /**
      * Tests the preprocessing: the transformation comes before the filter, so that a winsorized column that becomes
      * constant is removed, and the switch of the correlation filter.
@@ -200,15 +174,82 @@ class FeatureFilterTest {
         }
         FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(tmpOutlierColumn, tmpLinear, tmpDoubled);
         FeaturePreprocessing tmpWithoutCorrelationFilter = new FeaturePreprocessing(FeatureTransformation.LOG1P, FeatureTransformation.WINSORIZE,
-                0.1, false, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                0.1, false, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         FeaturePreprocessing.Result tmpResult = tmpWithoutCorrelationFilter.apply(tmpMatrix);
         //the single outlier is clipped to the 99th percentile (0), the column becomes constant
         Assertions.assertEquals(List.of("c1", "c2"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
         Assertions.assertEquals(RemovedFeature.RemovalReason.CONSTANT, tmpResult.removedFeatures().getFirst().reason());
         FeaturePreprocessing tmpWithCorrelationFilter = new FeaturePreprocessing(FeatureTransformation.LOG1P, FeatureTransformation.WINSORIZE,
-                0.1, true, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                0.1, true, 0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
         Assertions.assertEquals(List.of("c1"), FeatureFilterTest.getNames(tmpWithCorrelationFilter.apply(tmpMatrix).filteredMatrix()));
         Assertions.assertThrows(IllegalArgumentException.class, () -> new FeaturePreprocessing(FeatureTransformation.LOG1P,
-                FeatureTransformation.WINSORIZE, 0.1, true, 1.5, FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty()));
+                FeatureTransformation.WINSORIZE, 0.1, true, 1.5, FeatureFilter.CorrelationMethod.SPEARMAN));
+    }
+    //
+    /**
+     * Tests the boundary of the maximum fraction of missing values (review finding N5): 57 missing values of 100 with the
+     * maximum 0.57 keep the column, 58 remove it.
+     */
+    @Test
+    void testMaximumNaNFractionBoundary() {
+        float[] tmpKept = new float[100];
+        float[] tmpRemoved = new float[100];
+        for (int i = 0; i < 100; i++) {
+            tmpKept[i] = i < 57 ? Float.NaN : i;
+            tmpRemoved[i] = i < 58 ? Float.NaN : i;
+        }
+        FeatureFilter.FilterResult tmpResult = FeatureFilter.filter(FeatureFilterTest.createMatrix(tmpKept, tmpRemoved), 0.57, 1.0,
+                FeatureFilter.CorrelationMethod.PEARSON);
+        Assertions.assertEquals(List.of("c0"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
+        Assertions.assertEquals(RemovedFeature.RemovalReason.MISSING_VALUES, tmpResult.removedFeatures().getFirst().reason());
+    }
+    //
+    /**
+     * Tests that the filter and the preprocessing can be cancelled (review finding S7): a supplier that is true from its
+     * n-th query cancels before the corresponding column; the correlation filter queries it per column as well.
+     */
+    @Test
+    void testCancellation() {
+        float[][] tmpColumns = new float[6][50];
+        for (int j = 0; j < tmpColumns.length; j++) {
+            for (int i = 0; i < 50; i++) {
+                tmpColumns[j][i] = (float) Math.sin(i * (j + 1.0));
+            }
+        }
+        FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(tmpColumns);
+        Assertions.assertThrows(CancellationException.class, () -> FeatureFilter.filter(tmpMatrix, 0.0, 0.5,
+                FeatureFilter.CorrelationMethod.SPEARMAN, () -> true));
+        //six queries in the first two steps, then one per candidate of the correlation filter
+        AtomicInteger tmpQueries = new AtomicInteger();
+        Assertions.assertThrows(CancellationException.class, () -> FeatureFilter.filter(tmpMatrix, 0.0, 0.5,
+                FeatureFilter.CorrelationMethod.SPEARMAN, () -> tmpQueries.incrementAndGet() > 8));
+        Assertions.assertEquals(9, tmpQueries.get());
+        FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, true, 0.5,
+                FeatureFilter.CorrelationMethod.SPEARMAN);
+        Assertions.assertThrows(CancellationException.class, () -> tmpPreprocessing.apply(tmpMatrix, () -> true));
+        Assertions.assertEquals(tmpPreprocessing.apply(tmpMatrix).filteredMatrix().getColumnCount(),
+                tmpPreprocessing.apply(tmpMatrix, () -> false).filteredMatrix().getColumnCount());
+    }
+    //
+    /**
+     * Tests that the preprocessing treats infinite values as missing (review finding N2): an infinite value is replaced by
+     * the median like NaN, before a transformation could clip or binarize it, and counts for the maximum fraction of
+     * missing values.
+     */
+    @Test
+    void testInfiniteValuesAreMissing() {
+        FeatureMatrix tmpMatrix = FeatureFilterTest.createMatrix(new float[] {1, 2, 3, Float.POSITIVE_INFINITY, 5},
+                new float[] {Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NaN, 1, 2}, new float[] {5, 4, 2, 1, 3});
+        FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.WINSORIZE, FeatureTransformation.WINSORIZE, 0.5,
+                false, 1.0, FeatureFilter.CorrelationMethod.PEARSON);
+        FeaturePreprocessing.Result tmpResult = tmpPreprocessing.apply(tmpMatrix);
+        //c1 has three of five values missing
+        Assertions.assertEquals(List.of("c0", "c2"), FeatureFilterTest.getNames(tmpResult.filteredMatrix()));
+        //the infinite value of c0 is the median of the other, winsorized values, not clipped to the upper bound
+        FeatureMatrix tmpFiltered = tmpResult.filteredMatrix();
+        float tmpExpected = (tmpFiltered.getValue(1, 0) + tmpFiltered.getValue(2, 0)) / 2.0f;
+        Assertions.assertEquals(tmpExpected, tmpFiltered.getValue(3, 0), 1.0e-6f);
+        //the raw matrix is not changed
+        Assertions.assertEquals(Float.POSITIVE_INFINITY, tmpMatrix.getValue(3, 0));
     }
 }

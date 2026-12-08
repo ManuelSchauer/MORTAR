@@ -67,6 +67,18 @@ import java.util.function.BooleanSupplier;
  * @version 1.0.0.0
  */
 public final class ClusteringRun {
+    //<editor-fold desc="private static final class ClusteringHolder" defaultstate="collapsed">
+    /**
+     * Holder of the prepared clustering of a run and of the runs derived from it.
+     */
+    private static final class ClusteringHolder {
+        /**
+         * Prepared clustering, null until first use.
+         */
+        private RunClustering clustering;
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="private final variables" defaultstate="collapsed">
     /**
      * Clustered molecules, the rows of the matrices.
@@ -109,6 +121,11 @@ public final class ClusteringRun {
      * {@link #withResult(ClusteringResult)}; thread-safe.
      */
     private final Map<Double, ClusteringResult> stepResultMap;
+    /**
+     * Clustering of the prepared matrix for any resolution, prepared on first use and shared with the runs of
+     * {@link #withResult(ClusteringResult)}.
+     */
+    private final ClusteringHolder clusteringHolder;
     //</editor-fold>
     //
     //<editor-fold desc="Constructors" defaultstate="collapsed">
@@ -168,6 +185,7 @@ public final class ClusteringRun {
         }
         this.result = this.checkResult(aResult);
         this.stepResultMap = new ConcurrentHashMap<>(16);
+        this.clusteringHolder = new ClusteringHolder();
         this.keepIfStep(aResult);
     }
     //
@@ -191,6 +209,7 @@ public final class ClusteringRun {
         this.moleculeList = aTemplateRun.moleculeList;
         this.result = this.checkResult(aResult);
         this.stepResultMap = aTemplateRun.stepResultMap;
+        this.clusteringHolder = aTemplateRun.clusteringHolder;
         this.keepIfStep(aResult);
     }
     //</editor-fold>
@@ -335,7 +354,7 @@ public final class ClusteringRun {
         if (!this.getResolutionScale().isValidValue(aResolution)) {
             throw new IllegalArgumentException("Invalid resolution " + aResolution + ".");
         }
-        return this.algorithm.cluster(this.preparedMatrix, aResolution, anIsCancelledSupplier);
+        return this.getClustering().cluster(aResolution, anIsCancelledSupplier);
     }
     //
     /**
@@ -484,7 +503,40 @@ public final class ClusteringRun {
     }
     //</editor-fold>
     //
+    //<editor-fold desc="package-private methods" defaultstate="collapsed">
+    /**
+     * Takes over the clustering with which the result of this run was calculated, so that it is not prepared again.
+     *
+     * @param aClustering prepared clustering of the matrices of this run with the settings of its algorithm
+     * @throws NullPointerException if the clustering is null
+     */
+    void adoptClustering(RunClustering aClustering) throws NullPointerException {
+        Objects.requireNonNull(aClustering, "Given clustering is null.");
+        synchronized (this.clusteringHolder) {
+            if (this.clusteringHolder.clustering == null) {
+                this.clusteringHolder.clustering = aClustering;
+            }
+        }
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Returns the clustering of the prepared matrix for any resolution, prepared once per run (see
+     * {@link RunClustering}); concurrent first calls wait for one preparation.
+     *
+     * @return prepared clustering
+     * @throws Exception if the preparation fails
+     */
+    private RunClustering getClustering() throws Exception {
+        synchronized (this.clusteringHolder) {
+            if (this.clusteringHolder.clustering == null) {
+                this.clusteringHolder.clustering = RunClustering.create(this.algorithm, this.rawMatrix, this.preparedMatrix);
+            }
+            return this.clusteringHolder.clustering;
+        }
+    }
+    //
     /**
      * Evaluates one step of a step "Finer" or "Coarser": the kept result, or a new clustering unless the step is
      * cancelled; the result is added to the given list and a calculated clustering is counted.

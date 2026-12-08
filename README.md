@@ -236,6 +236,11 @@ If you are not sure about the contribution process, please contact us via email,
   * [Spotless GitHub repository](https://github.com/diffplug/spotless)
   * License: Apache-2.0 license
 
+**Included as a copy of the source code:**
+* ART2a-Clustering-for-Java version 2.0.0, ART-2a and ART-2a-Euclid kernels (package `de.unijena.cheminf.mortar.model.clustering.art2a`, with a cancellable clustering method added)
+  * [ART2a-Clustering-for-Java GitHub repository](https://github.com/JonasSchaub/ART2a-Clustering-for-Java)
+  * License: MIT License, Copyright (c) 2025 Betuel Sevindik, Jonas Schaub, and Achim Zielesny
+
 ## Citation
 You can cite this software or this repository as it is defined in the CITATION.cff file. Also, please cite our scientific 
 article (<a href= "https://doi.org/10.1186/s13321-022-00674-9">MORTAR: a rich client application for in silico molecule 

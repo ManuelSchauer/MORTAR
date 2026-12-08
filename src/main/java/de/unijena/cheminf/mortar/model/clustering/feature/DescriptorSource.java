@@ -322,8 +322,9 @@ public final class DescriptorSource implements IFeatureSource {
                 DescriptorSource.prepareMolecule(tmpCopy, anAromaticityModel);
                 tmpPreparedMolecules[i] = tmpCopy;
             } catch (Exception anException) {
+                //one line per molecule without stack trace, since a data set can have many such molecules
                 DescriptorSource.LOGGER.log(Level.WARNING, String.format(
-                        "Molecule %s could not be prepared for descriptor calculation.", tmpMolecule.getName()), anException);
+                        "Molecule %s could not be prepared for descriptor calculation: %s", tmpMolecule.getName(), anException));
                 Arrays.fill(tmpData[i], Float.NaN);
             }
         }
@@ -367,6 +368,7 @@ public final class DescriptorSource implements IFeatureSource {
         DescriptorSource.calculateDescriptorGroup(tmpPreparedMolecules, tmpRowsOf3D, aDescriptorArray, tmp3DDescriptorIndices,
                 tmpColumnOffsets, tmpData, aDescriptorCalculator, anIsParallelCalculation, anIsCancelledSupplier,
                 aProgressConsumer, tmpWorkDone, tmpTotalWork);
+        DescriptorSource.checkCancellation(anIsCancelledSupplier);
         //the data array is not used afterwards, so it is taken over without a copy
         return FeatureMatrix.wrap(aMoleculeList, tmpColumns, tmpData);
     }
@@ -485,8 +487,9 @@ public final class DescriptorSource implements IFeatureSource {
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
      * Calculates the given group of descriptors for the given rows in chunks and writes the values into the given data
-     * matrix at the columns of the descriptors. Between two chunks, the cancellation is checked and the progress is
-     * reported.
+     * matrix at the columns of the descriptors. Before and after every chunk, the cancellation is checked, so that the
+     * values of a chunk during which the calculation was cancelled or interrupted are never used; after every chunk, the
+     * progress is reported.
      *
      * @param aPreparedMoleculeArray prepared molecules, one per row of the data matrix
      * @param aRowList rows to calculate
@@ -547,6 +550,9 @@ public final class DescriptorSource implements IFeatureSource {
                 tmpCancellationException.initCause(anException);
                 throw tmpCancellationException;
             }
+            //an interrupt during the chunk can make the engine skip molecules, which then keep zeros instead of their values,
+            // so that the values of a chunk are used only if the calculation was not cancelled meanwhile
+            DescriptorSource.checkCancellation(anIsCancelledSupplier);
             for (int i = 0; i < tmpChunkData.length; i++) {
                 float[] tmpTargetRow = aData[aRowList.get(tmpStart + i)];
                 int tmpSourceColumn = 0;

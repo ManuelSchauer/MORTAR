@@ -29,6 +29,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.descriptor.DescriptorCalculator;
+import de.unijena.cheminf.mortar.model.io.CsvTableWriter;
 import de.unijena.cheminf.mortar.model.util.IDisplayEnum;
 import de.unijena.cheminf.mortar.model.util.SimpleIDisplayEnumConstantProperty;
 import de.unijena.cheminf.mortar.preference.SingleTermPreference;
@@ -46,6 +47,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -110,6 +112,11 @@ public final class DescriptorSelection {
      * Default circular fingerprint size in bits.
      */
     public static final int CIRCULAR_FINGERPRINT_SIZE_DEFAULT = 1024;
+    /**
+     * Largest size of circular fingerprints; a larger value, e.g. from an edited settings file, would make every row of
+     * the feature matrix as large.
+     */
+    public static final int CIRCULAR_FINGERPRINT_SIZE_MAXIMUM = 16384;
     /**
      * Default of the setting whether the MACCS fingerprint is calculated.
      */
@@ -263,9 +270,9 @@ public final class DescriptorSelection {
                 DescriptorSelection.CIRCULAR_FINGERPRINT_SIZE_DEFAULT) {
             @Override
             public void set(int newValue) throws IllegalArgumentException {
-                if (newValue < 1) {
+                if (newValue < 1 || newValue > DescriptorSelection.CIRCULAR_FINGERPRINT_SIZE_MAXIMUM) {
                     IllegalArgumentException tmpException = new IllegalArgumentException(String.format(
-                            "%s must be at least 1 but is %d.", this.getName(), newValue));
+                            "%s must be between 1 and %d but is %d.", this.getName(), DescriptorSelection.CIRCULAR_FINGERPRINT_SIZE_MAXIMUM, newValue));
                     DescriptorSelection.handleIllegalSettingValue(tmpException);
                     //thrown to properly reset a binding
                     throw tmpException;
@@ -333,25 +340,6 @@ public final class DescriptorSelection {
      */
     public List<Property<?>> settingsProperties() {
         return Collections.unmodifiableList(this.settings);
-    }
-    //
-    /**
-     * Returns the settings of the fingerprint section: circular fingerprint switch, circular fingerprint type, MACCS
-     * and PubChem.
-     *
-     * @return unmodifiable list of settings
-     */
-    public List<Property<?>> fingerprintSettingsProperties() {
-        return Collections.unmodifiableList(this.fingerprintSettings);
-    }
-    //
-    /**
-     * Returns the advanced settings of the fingerprint section: radius and size of the circular fingerprint.
-     *
-     * @return unmodifiable list of settings
-     */
-    public List<Property<?>> advancedFingerprintSettingsProperties() {
-        return Collections.unmodifiableList(this.advancedFingerprintSettings);
     }
     //
     /**
@@ -426,7 +414,7 @@ public final class DescriptorSelection {
      * @throws NullPointerException if the descriptor is null
      * @throws IllegalArgumentException if the descriptor is a fingerprint
      */
-    public boolean isDescriptorSelected(Descriptor aDescriptor) throws NullPointerException, IllegalArgumentException {
+    boolean isDescriptorSelected(Descriptor aDescriptor) throws NullPointerException, IllegalArgumentException {
         return this.descriptorSelectionProperty(aDescriptor).get();
     }
     //
@@ -682,8 +670,17 @@ public final class DescriptorSelection {
             tmpProperties.setProperty(tmpEntry.getKey(),
                     String.join(",", tmpEntry.getValue().stream().map(Descriptor::name).toList()));
         }
-        try (Writer tmpWriter = Files.newBufferedWriter(this.getUserDescriptorPresetsFile().toPath(), StandardCharsets.UTF_8)) {
-            tmpProperties.store(tmpWriter, "MORTAR user-defined descriptor presets");
+        //written to a temporary file that replaces the presets file only when it is complete, so that a failed writing
+        // never destroys the existing presets
+        Path tmpFile = this.getUserDescriptorPresetsFile().toPath().toAbsolutePath();
+        Path tmpTemporaryFile = Files.createTempFile(tmpFile.getParent(), "." + tmpFile.getFileName(), ".tmp");
+        try {
+            try (Writer tmpWriter = Files.newBufferedWriter(tmpTemporaryFile, StandardCharsets.UTF_8)) {
+                tmpProperties.store(tmpWriter, "MORTAR user-defined descriptor presets");
+            }
+            CsvTableWriter.moveIntoPlace(tmpTemporaryFile, tmpFile);
+        } finally {
+            Files.deleteIfExists(tmpTemporaryFile);
         }
     }
     //

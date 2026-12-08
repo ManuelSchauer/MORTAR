@@ -229,16 +229,18 @@ public class ClusteringTask implements Callable<ClusteringRun> {
             //preprocessing
             this.checkCancellation();
             this.setPhase(Phase.PREPROCESSING);
-            FeaturePreprocessing.Result tmpFilterResult = this.preprocessing.apply(tmpRawMatrix);
+            FeaturePreprocessing.Result tmpFilterResult = this.preprocessing.apply(tmpRawMatrix, this::isCancelledOrInterrupted);
             this.updateProgress(ClusteringTask.CLUSTERING_START_PROGRESS);
             //clustering; the algorithm checks the cancellation before it starts and returns a partial result if it is
             // cancelled later
             this.checkCancellation();
             this.setPhase(Phase.CLUSTERING);
-            ClusteringResult tmpResult = this.algorithm.cluster(tmpFilterResult.filteredMatrix(),
-                    this.algorithm.getResolutionScale().getBaseValue(), this::isCancelledOrInterrupted);
+            //prepared once for the first result and every later step and scan of the run
+            RunClustering tmpClustering = RunClustering.create(this.algorithm, tmpRawMatrix, tmpFilterResult.filteredMatrix());
+            ClusteringResult tmpResult = tmpClustering.cluster(this.algorithm.getResolutionScale().getBaseValue(), this::isCancelledOrInterrupted);
             ClusteringRun tmpRun = new ClusteringRun(tmpRawMatrix, tmpFilterResult.filteredMatrix(), tmpFilterResult.removedFeatures(),
                     tmpFilterResult.untransformedColumns(), this.preprocessing, this.algorithm, this.fragmentationName, tmpResult);
+            tmpRun.adoptClustering(tmpClustering);
             this.updateProgress(1.0);
             this.setPhase(Phase.FINISHED);
             ClusteringTask.LOGGER.log(Level.INFO, "Clustering of {0} molecules finished after {1} ms: {2} raw and {3} prepared columns, {4}.",

@@ -29,7 +29,6 @@ import de.unijena.cheminf.mortar.model.clustering.algorithm.AbstractArt2aCluster
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.ResolutionScale;
-import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPriorityTable;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureKind;
@@ -197,7 +196,7 @@ class ClusteringTaskTest {
      */
     private static FeaturePreprocessing createPreprocessing() {
         return new FeaturePreprocessing(FeatureTransformation.LOG1P, FeatureTransformation.WINSORIZE, 0.1, false, 0.95,
-                FeatureFilter.CorrelationMethod.SPEARMAN, DescriptorPriorityTable.empty());
+                FeatureFilter.CorrelationMethod.SPEARMAN);
     }
     //
     /**

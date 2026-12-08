@@ -72,7 +72,7 @@ public class ClusteringCsvTablesTest {
         ClusteringCsvTables tmpTables = new ClusteringCsvTables(tmpMolecules, ClusteringCsvTablesTest.createResult());
         Assertions.assertEquals(List.of("Cluster", "Molecules", "Share (%)", "Representative name", "Representative SMILES"),
                 tmpTables.getClusterHeader());
-        Assertions.assertEquals(List.of(List.of(1, 3, 60.0, "m2", "C"), List.of(2, 2, 40.0, "m4", "C")), tmpTables.getClusterRows());
+        Assertions.assertEquals(List.of(List.of(1, 3, "60.00", "m2", "C"), List.of(2, 2, "40.00", "m4", "C")), tmpTables.getClusterRows());
         Assertions.assertEquals(List.of("Name", "SMILES", "Cluster", "Representative"), tmpTables.getMoleculeHeader());
         List<List<Object>> tmpRows = tmpTables.getMoleculeRows();
         Assertions.assertEquals(6, tmpRows.size());
@@ -102,8 +102,8 @@ public class ClusteringCsvTablesTest {
         List<String> tmpClusterLines = tmpClusterWriter.toString().lines().toList();
         Assertions.assertEquals(3, tmpClusterLines.size());
         Assertions.assertEquals("Cluster;Molecules;Share (%);Representative name;Representative SMILES", tmpClusterLines.get(0));
-        Assertions.assertEquals("1;3;60;m2;C", tmpClusterLines.get(1));
-        Assertions.assertEquals("2;2;40;m4;C", tmpClusterLines.get(2));
+        Assertions.assertEquals("1;3;60.00;m2;C", tmpClusterLines.get(1));
+        Assertions.assertEquals("2;2;40.00;m4;C", tmpClusterLines.get(2));
         double tmpSum = 0.0;
         for (int k = 1; k < tmpClusterLines.size(); k++) {
             String[] tmpCells = tmpClusterLines.get(k).split(";", -1);

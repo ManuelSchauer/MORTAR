@@ -207,13 +207,21 @@ class DescriptorSourceTest {
         DescriptorSource tmpSource = new DescriptorSource(tmpDescriptors, IMoleculeFragmenter.ElectronDonationModelOption.DAYLIGHT,
                 IMoleculeFragmenter.CycleFinderOption.CDK_AROMATIC_SET, 1024, false, null);
         Assertions.assertThrows(CancellationException.class, () -> tmpSource.calculate(tmpMolecules, () -> true));
-        //cancelled after the preparation of the molecules and the first chunk
+        //cancelled after the preparation of the molecules and the first chunk: queried once per molecule, before and
+        // after every chunk
         AtomicInteger tmpQueries = new AtomicInteger();
         List<Double> tmpProgress = new ArrayList<>();
         Assertions.assertThrows(CancellationException.class, () -> tmpSource.calculate(tmpMolecules,
-                () -> tmpQueries.incrementAndGet() > tmpMolecules.size() + 1, tmpProgress::add));
+                () -> tmpQueries.incrementAndGet() > tmpMolecules.size() + 2, tmpProgress::add));
         Assertions.assertEquals(1, tmpProgress.size());
         Assertions.assertTrue(tmpProgress.getFirst() < 1.0);
+        //cancelled during the first chunk: its values are not used and no progress is reported
+        AtomicInteger tmpChunkQueries = new AtomicInteger();
+        List<Double> tmpChunkProgress = new ArrayList<>();
+        Assertions.assertThrows(CancellationException.class, () -> tmpSource.calculate(tmpMolecules,
+                () -> tmpChunkQueries.incrementAndGet() > tmpMolecules.size() + 1, tmpChunkProgress::add));
+        Assertions.assertEquals(tmpMolecules.size() + 2, tmpChunkQueries.get());
+        Assertions.assertTrue(tmpChunkProgress.isEmpty());
         Thread.currentThread().interrupt();
         try {
             Assertions.assertThrows(CancellationException.class, () -> tmpSource.calculate(tmpMolecules, () -> false));

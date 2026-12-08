@@ -44,7 +44,9 @@ import java.util.Objects;
  * @param groupName name of the group of columns the column belongs to, e.g. the enum constant name of the descriptor
  *                  ("TPSA", "MACCS_FINGERPRINTER") or the name of a fragmentation
  * @param kind kind of the column (molecular descriptor, fingerprint, fragment)
- * @param isIntegerValued true if all values of the column are whole numbers, see above
+ * @param isIntegerValued true if all values of the column are whole numbers, see above; in a prepared matrix, type and
+ *                        flag still describe the raw values of the column (a transformation such as LOG1P keeps them),
+ *                        so that they are to be read from the raw matrix
  * @author Manuel Schauer
  * @version 1.0.0.0
  */

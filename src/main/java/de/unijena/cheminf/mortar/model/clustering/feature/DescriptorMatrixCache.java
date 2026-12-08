@@ -206,6 +206,10 @@ public class DescriptorMatrixCache {
             FeatureMatrix tmpCalculated = this.matrixBuilder.build(this.moleculeList, tmpMissingDescriptors.toArray(new Descriptor[0]),
                     DescriptorSource.createAromaticityModel(anElectronDonationModelOption, aCycleFinderOption), aDescriptorCalculator,
                     anIsParallelCalculation, anIsCancelledSupplier, aProgressConsumer);
+            //a matrix calculated while the calculation was cancelled or interrupted may be incomplete and is never cached
+            if (anIsCancelledSupplier.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                throw new CancellationException("Descriptor calculation cancelled.");
+            }
             this.addBlocks(tmpCalculated, tmpMissingDescriptors, aDescriptorCalculator);
         }
         //the requested rows of every block, in the order of the requested descriptors

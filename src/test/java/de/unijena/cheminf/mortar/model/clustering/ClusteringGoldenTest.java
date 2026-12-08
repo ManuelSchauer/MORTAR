@@ -64,7 +64,9 @@ import java.util.stream.Collectors;
  * the tutorial data set as SMILES) are fragmented with the default fragmenter of MORTAR (Ertl) and clustered through
  * {@link ClusteringService#createClusteringTask(List, String, boolean)} with the default settings and both ART-2A
  * kernels, for three feature sets (see {@link FeatureSet}). For every case, the expected values store the number of
- * raw and prepared columns, a hash of the prepared matrix (column names and raw float bits), the number of removed
+ * raw and prepared columns, a short hash of every column of the prepared matrix (column name and its values rounded to
+ * {@value #SIGNIFICANT_DIGITS} significant digits, so that float noise, e.g. of a new CDK version, does not change it and a
+ * changed column is named; stored once per feature set, since both kernels get the same matrix), the number of removed
  * columns per reason, the results at the resolutions {@link #RESOLUTIONS} (number of clusters, epochs, flags, labels,
  * representatives) and the sequence of "Finer" steps from the base resolution. All calculations are sequential.
  * <p>
@@ -118,6 +120,10 @@ class ClusteringGoldenTest {
      * Resolutions at which every case is clustered.
      */
     private static final double[] RESOLUTIONS = new double[] {0.1, 0.3, 0.5, 0.7, 0.9};
+    /**
+     * Number of significant digits of the values of the prepared matrix in the column hashes.
+     */
+    private static final int SIGNIFICANT_DIGITS = 4;
     //
     /**
      * Constructor that sets the default locale to British English, which is needed for the MORTAR message bundle.
@@ -152,6 +158,10 @@ class ClusteringGoldenTest {
             for (IClusteringAlgorithm tmpAlgorithm : tmpService.getAvailableAlgorithms()) {
                 tmpService.setSelectedAlgorithm(tmpAlgorithm.getName());
                 ClusteringRun tmpRun = tmpService.createClusteringTask(tmpMolecules, tmpName, false).call();
+                if (tmpAlgorithm == tmpService.getAvailableAlgorithms().getFirst()) {
+                    tmpLines.add("matrix=" + tmpFeatureSet);
+                    tmpLines.addAll(ClusteringGoldenTest.getColumnLines(tmpRun.getPreparedMatrix()));
+                }
                 tmpLines.add("case=" + tmpFeatureSet + ";" + tmpAlgorithm.getName());
                 tmpLines.addAll(ClusteringGoldenTest.getRunLines(tmpRun));
             }
@@ -181,7 +191,6 @@ class ClusteringGoldenTest {
         FeatureMatrix tmpPrepared = aRun.getPreparedMatrix();
         tmpLines.add("columns=raw " + aRun.getRawMatrix().getColumnCount() + ", raw fragments "
                 + aRun.getRawMatrix().getColumnIndices(FeatureKind.FRAGMENT).length + ", prepared " + tmpPrepared.getColumnCount());
-        tmpLines.add("preparedMatrix=" + ClusteringGoldenTest.getHash(tmpPrepared));
         Map<RemovedFeature.RemovalReason, Long> tmpRemoved = new TreeMap<>(aRun.getRemovedFeatures().stream()
                 .collect(Collectors.groupingBy(RemovedFeature::reason, Collectors.counting())));
         tmpLines.add("removed=" + tmpRemoved);
@@ -220,24 +229,27 @@ class ClusteringGoldenTest {
     }
     //
     /**
-     * Returns the SHA-256 hash of the column names and the raw float bits of the values of the given matrix.
+     * Returns one line per column of the given matrix: its name and the first 16 hexadecimal digits of the SHA-256 hash of
+     * its values rounded to {@link #SIGNIFICANT_DIGITS} significant digits.
      *
      * @param aMatrix matrix
-     * @return hexadecimal hash
-     * @throws Exception if the hash algorithm is not available
+     * @return lines in column order
+     * @throws Exception if the hash algorithm is missing
      */
-    private static String getHash(FeatureMatrix aMatrix) throws Exception {
-        MessageDigest tmpDigest = MessageDigest.getInstance("SHA-256");
+    private static List<String> getColumnLines(FeatureMatrix aMatrix) throws Exception {
+        List<String> tmpLines = new ArrayList<>(aMatrix.getColumnCount());
+        String tmpFormat = "%." + ClusteringGoldenTest.SIGNIFICANT_DIGITS + "g";
         for (int j = 0; j < aMatrix.getColumnCount(); j++) {
-            tmpDigest.update((aMatrix.getColumn(j).name() + "\t").getBytes(StandardCharsets.UTF_8));
-        }
-        for (int i = 0; i < aMatrix.getRowCount(); i++) {
-            for (int j = 0; j < aMatrix.getColumnCount(); j++) {
-                int tmpBits = Float.floatToRawIntBits(aMatrix.getValue(i, j));
-                tmpDigest.update(new byte[] {(byte) (tmpBits >>> 24), (byte) (tmpBits >>> 16), (byte) (tmpBits >>> 8), (byte) tmpBits});
+            MessageDigest tmpDigest = MessageDigest.getInstance("SHA-256");
+            for (int i = 0; i < aMatrix.getRowCount(); i++) {
+                float tmpValue = aMatrix.getValue(i, j);
+                //negative zero and zero are the same value
+                String tmpText = tmpValue == 0.0f ? "0" : String.format(Locale.ROOT, tmpFormat, tmpValue);
+                tmpDigest.update((tmpText + ";").getBytes(StandardCharsets.UTF_8));
             }
+            tmpLines.add("column=" + aMatrix.getColumn(j).name() + " " + HexFormat.of().formatHex(tmpDigest.digest()).substring(0, 16));
         }
-        return HexFormat.of().formatHex(tmpDigest.digest());
+        return tmpLines;
     }
     //
     /**

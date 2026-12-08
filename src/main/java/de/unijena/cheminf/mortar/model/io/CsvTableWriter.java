@@ -31,9 +31,12 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -105,12 +108,13 @@ public final class CsvTableWriter {
      *
      * @return separator character
      */
-    public char getSeparator() {
+    char getSeparator() {
         return this.separator;
     }
     //
     /**
-     * Writes the given table to the given file in UTF-8; the file is created or truncated.
+     * Writes the given table to the given file in UTF-8, replacing it only when the table is complete, see
+     * {@link #write(Path, List, Iterable, BooleanSupplier)}.
      *
      * @param aPath file to write
      * @param aHeader cells of the header row
@@ -123,38 +127,62 @@ public final class CsvTableWriter {
     }
     //
     /**
-     * Writes the given table to the given file in UTF-8; the file is created or truncated. The supplier is queried
-     * before the file is opened and before every row; if it returns true before the file is opened, the file is not
-     * touched, otherwise the writing stops, the file is closed and deleted; in both cases a
-     * {@link CancellationException} is thrown, so that no partial file remains.
+     * Writes the given table to the given file in UTF-8, see {@link #writeTemporaryFile}: the file is replaced only when
+     * the table is complete, so that a cancelled or failed writing leaves an existing file unchanged and no partial file.
      *
      * @param aPath file to write
      * @param aHeader cells of the header row
      * @param aRows rows of cells; a row may have another number of cells than the header
-     * @param anIsCancelledSupplier returns true if the writing is to be cancelled
+     * @param anIsCancelledSupplier returns true if the writing is to be cancelled; queried before the start and before
+     *                              every row
      * @throws NullPointerException if a parameter or a row is null
-     * @throws IOException if the file cannot be opened or written
-     * @throws CancellationException if the writing was cancelled; the file is deleted
+     * @throws IOException if the file cannot be written
+     * @throws CancellationException if the writing was cancelled; the file is not changed
      */
     public void write(Path aPath, List<String> aHeader, Iterable<? extends List<?>> aRows, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IOException, CancellationException {
+        CsvTableWriter.moveIntoPlace(this.writeTemporaryFile(aPath, aHeader, aRows, anIsCancelledSupplier), aPath);
+    }
+    //
+    /**
+     * Writes the given table in UTF-8 to a new temporary file in the folder of the given file, which is not touched; see
+     * {@link #moveIntoPlace(Path, Path)}. The supplier is queried before the start and before every row; if it returns
+     * true, or if the writing fails, the temporary file is deleted and the exception is thrown.
+     *
+     * @param aPath file that the table is meant for
+     * @param aHeader cells of the header row
+     * @param aRows rows of cells; a row may have another number of cells than the header
+     * @param anIsCancelledSupplier returns true if the writing is to be cancelled
+     * @return complete temporary file
+     * @throws NullPointerException if a parameter or a row is null
+     * @throws IOException if the temporary file cannot be created or written
+     * @throws CancellationException if the writing was cancelled
+     */
+    public Path writeTemporaryFile(Path aPath, List<String> aHeader, Iterable<? extends List<?>> aRows, BooleanSupplier anIsCancelledSupplier)
             throws NullPointerException, IOException, CancellationException {
         Objects.requireNonNull(aPath, "Given path is null.");
         Objects.requireNonNull(aHeader, "Given header is null.");
         Objects.requireNonNull(aRows, "Given rows are null.");
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
         if (anIsCancelledSupplier.getAsBoolean()) {
-            //cancelled before the file was touched
+            //cancelled before a file was created
             throw new CancellationException("Writing of the CSV table cancelled before it started.");
         }
-        //note: no PrintWriter, because it would swallow IOExceptions (e.g. disk full); an OutputStreamWriter replaces
-        // characters that cannot be encoded instead of throwing, as in the Exporter
+        Path tmpAbsolutePath = aPath.toAbsolutePath();
+        Path tmpTemporaryFile = Files.createTempFile(tmpAbsolutePath.getParent(), "." + tmpAbsolutePath.getFileName(), ".tmp");
+        boolean tmpIsComplete = false;
         try {
-            try (BufferedWriter tmpWriter = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(aPath), StandardCharsets.UTF_8))) {
+            //note: no PrintWriter, because it would swallow IOExceptions (e.g. disk full); an OutputStreamWriter replaces
+            // characters that cannot be encoded instead of throwing, as in the Exporter
+            try (BufferedWriter tmpWriter = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(tmpTemporaryFile), StandardCharsets.UTF_8))) {
                 this.write(tmpWriter, aHeader, aRows, anIsCancelledSupplier);
             }
-        } catch (CancellationException anException) {
-            Files.deleteIfExists(aPath);
-            throw anException;
+            tmpIsComplete = true;
+            return tmpTemporaryFile;
+        } finally {
+            if (!tmpIsComplete) {
+                Files.deleteIfExists(tmpTemporaryFile);
+            }
         }
     }
     //
@@ -243,6 +271,40 @@ public final class CsvTableWriter {
     //</editor-fold>
     //
     //<editor-fold desc="public static methods" defaultstate="collapsed">
+    /**
+     * Replaces the given file by the given complete temporary file, atomically where the file system allows it.
+     *
+     * @param aTemporaryFile complete temporary file, e.g. of {@link #writeTemporaryFile}
+     * @param aPath file to replace or create
+     * @throws NullPointerException if a parameter is null
+     * @throws IOException if the file cannot be replaced; the temporary file is deleted then
+     */
+    public static void moveIntoPlace(Path aTemporaryFile, Path aPath) throws NullPointerException, IOException {
+        Objects.requireNonNull(aTemporaryFile, "Given temporary file is null.");
+        Objects.requireNonNull(aPath, "Given path is null.");
+        try {
+            try {
+                Files.move(aTemporaryFile, aPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException anException) {
+                Files.move(aTemporaryFile, aPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException anException) {
+            Files.deleteIfExists(aTemporaryFile);
+            throw anException;
+        }
+    }
+    //
+    /**
+     * Returns a share in percent with two decimals, as the tables of the clustering show it, e.g. "33.33" for
+     * 33.333333; an empty text for NaN.
+     *
+     * @param aPercentage share in percent
+     * @return text with a dot as decimal separator
+     */
+    public static String formatPercentage(double aPercentage) {
+        return Double.isNaN(aPercentage) ? "" : String.format(Locale.ROOT, "%.2f", aPercentage);
+    }
+    //
     /**
      * Formats a number independently of the locale: NaN gives an empty text, infinite values give "Infinity" and
      * "-Infinity", whole numbers are written without decimal places (e.g. "12" for 12.0f), other floating point numbers

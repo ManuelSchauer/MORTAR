@@ -31,6 +31,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Filters the columns of a {@link FeatureMatrix} before clustering. The steps are performed in this order:
@@ -40,15 +42,15 @@ import java.util.Objects;
  *     finite values (the clustering kernels do not accept missing values); no row is removed.</li>
  *     <li>Constant columns (range not larger than {@link #CONSTANT_RANGE_TOLERANCE} after the replacement) are removed;
  *     they would still count in the contrast enhancement threshold of the ART-2A kernels.</li>
- *     <li>Optional correlation filter with priority lookup: COUNT and CONTINUOUS columns are ordered by descending
- *     priority (see {@link DescriptorPriorityTable}) and, for equal priority, by their column order. A column is kept
- *     if its absolute correlation with every already kept column is not above the threshold; otherwise it is removed
- *     and the first kept partner above the threshold is recorded. BIT columns do not take part in the correlation
- *     filter.</li>
+ *     <li>Optional correlation filter: the COUNT and CONTINUOUS columns are taken in their column order. A column is
+ *     kept if its absolute correlation with every already kept column is not above the threshold; otherwise it is
+ *     removed and the first kept partner above the threshold is recorded. BIT columns do not take part in the
+ *     correlation filter.</li>
  * </ol>
  * Every removed column is reported with its reason (see {@link RemovedFeature}). The kept columns keep their order.
  * The filter is applied after the {@link FeatureTransformer}, because Pearson's r changes under non-linear
- * transformations and a winsorized column can become constant.
+ * transformations and a winsorized column can become constant. The filter can be cancelled; the cancellation is checked
+ * before every column of the first two steps and before every column of the correlation filter.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -113,7 +115,6 @@ public final class FeatureFilter {
      * Filters the given feature matrix, see the class description for the steps.
      *
      * @param aFeatureMatrix matrix to filter (IS NOT CHANGED)
-     * @param aPriorityTable priority lookup table for the correlation filter
      * @param aMaximumNaNFraction maximum allowed fraction of missing values per column in [0,1]
      * @param aCorrelationThreshold columns with an absolute correlation above this value are regarded as redundant; a
      *                              value of 1 or larger disables the correlation filter
@@ -122,12 +123,32 @@ public final class FeatureFilter {
      * @throws NullPointerException if a parameter is null
      * @throws IllegalArgumentException if the maximum NaN fraction is not in [0,1] or the threshold is negative or NaN
      */
-    public static FilterResult filter(FeatureMatrix aFeatureMatrix, DescriptorPriorityTable aPriorityTable, double aMaximumNaNFraction,
-                                      double aCorrelationThreshold, CorrelationMethod aCorrelationMethod)
-            throws NullPointerException, IllegalArgumentException {
+    public static FilterResult filter(FeatureMatrix aFeatureMatrix, double aMaximumNaNFraction, double aCorrelationThreshold,
+                                      CorrelationMethod aCorrelationMethod) throws NullPointerException, IllegalArgumentException {
+        return FeatureFilter.filter(aFeatureMatrix, aMaximumNaNFraction, aCorrelationThreshold, aCorrelationMethod, () -> false);
+    }
+    //
+    /**
+     * Filters the given feature matrix, see the class description for the steps; can be cancelled.
+     *
+     * @param aFeatureMatrix matrix to filter (IS NOT CHANGED)
+     * @param aMaximumNaNFraction maximum allowed fraction of missing values per column in [0,1]; a column is removed if
+     *                            the number of its missing values divided by the number of rows is larger
+     * @param aCorrelationThreshold columns with an absolute correlation above this value are regarded as redundant; a
+     *                              value of 1 or larger disables the correlation filter
+     * @param aCorrelationMethod correlation coefficient to use
+     * @param anIsCancelledSupplier returns true if the filter is to be cancelled; queried before every column
+     * @return filter result with the filtered matrix and the removed columns
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the maximum NaN fraction is not in [0,1] or the threshold is negative or NaN
+     * @throws CancellationException if the filter was cancelled
+     */
+    public static FilterResult filter(FeatureMatrix aFeatureMatrix, double aMaximumNaNFraction, double aCorrelationThreshold,
+                                      CorrelationMethod aCorrelationMethod, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IllegalArgumentException, CancellationException {
         Objects.requireNonNull(aFeatureMatrix, "Given feature matrix is null.");
-        Objects.requireNonNull(aPriorityTable, "Given priority table is null.");
         Objects.requireNonNull(aCorrelationMethod, "Given correlation method is null.");
+        Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
         if (!(aMaximumNaNFraction >= 0.0 && aMaximumNaNFraction <= 1.0)) {
             throw new IllegalArgumentException("Maximum NaN fraction must be in [0,1].");
         }
@@ -141,6 +162,7 @@ public final class FeatureFilter {
         float[][] tmpImputedColumns = new float[tmpColumnCount][];
         //step 1 and 2: missing values and constant columns
         for (int j = 0; j < tmpColumnCount; j++) {
+            FeatureFilter.checkCancellation(anIsCancelledSupplier);
             float[] tmpColumn = aFeatureMatrix.getColumnValues(j);
             int tmpNaNCount = 0;
             for (float tmpValue : tmpColumn) {
@@ -148,7 +170,8 @@ public final class FeatureFilter {
                     tmpNaNCount++;
                 }
             }
-            if (tmpRowCount == 0 || tmpNaNCount > aMaximumNaNFraction * tmpRowCount || tmpNaNCount == tmpRowCount) {
+            //divided, not multiplied, so that e.g. 57 of 100 with the maximum 0.57 is not removed by a rounding error
+            if (tmpRowCount == 0 || (double) tmpNaNCount / tmpRowCount > aMaximumNaNFraction || tmpNaNCount == tmpRowCount) {
                 tmpIsRemoved[j] = true;
                 tmpRemovedFeatures.add(RemovedFeature.of(aFeatureMatrix.getColumn(j), RemovedFeature.RemovalReason.MISSING_VALUES));
                 continue;
@@ -171,8 +194,8 @@ public final class FeatureFilter {
         }
         //step 3: greedy correlation filter by priority
         if (aCorrelationThreshold < 1.0) {
-            FeatureFilter.filterCorrelatedColumns(aFeatureMatrix, aPriorityTable, aCorrelationThreshold, aCorrelationMethod,
-                    tmpImputedColumns, tmpIsRemoved, tmpRemovedFeatures);
+            FeatureFilter.filterCorrelatedColumns(aFeatureMatrix, aCorrelationThreshold, aCorrelationMethod, tmpImputedColumns, tmpIsRemoved,
+                    tmpRemovedFeatures, anIsCancelledSupplier);
         }
         //assemble the filtered matrix in the original column order
         int[] tmpKeptColumnIndices = new int[tmpColumnCount];
@@ -197,58 +220,35 @@ public final class FeatureFilter {
         FeatureMatrix tmpFilteredMatrix = FeatureMatrix.wrap(aFeatureMatrix.getMolecules(), tmpKeptColumns, tmpData);
         return new FilterResult(tmpFilteredMatrix, Collections.unmodifiableList(tmpRemovedFeatures));
     }
-    //
-    /**
-     * Calculates the correlation coefficient of the two given columns. The columns must not contain NaN values.
-     *
-     * @param aFirstColumn first column
-     * @param aSecondColumn second column of the same length
-     * @param aCorrelationMethod correlation coefficient to use
-     * @return correlation coefficient in [-1,1]; 0 if one of the columns is constant
-     * @throws NullPointerException if a parameter is null
-     * @throws IllegalArgumentException if the columns have different lengths
-     */
-    public static double getCorrelation(float[] aFirstColumn, float[] aSecondColumn, CorrelationMethod aCorrelationMethod)
-            throws NullPointerException, IllegalArgumentException {
-        Objects.requireNonNull(aFirstColumn, "Given first column is null.");
-        Objects.requireNonNull(aSecondColumn, "Given second column is null.");
-        Objects.requireNonNull(aCorrelationMethod, "Given correlation method is null.");
-        if (aFirstColumn.length != aSecondColumn.length) {
-            throw new IllegalArgumentException("The columns have different lengths.");
-        }
-        return FeatureFilter.getDotProduct(
-                FeatureFilter.getStandardizedColumn(aFirstColumn, aCorrelationMethod),
-                FeatureFilter.getStandardizedColumn(aSecondColumn, aCorrelationMethod));
-    }
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
-     * Greedy correlation filter by priority, see the class description; marks and reports the removed columns.
+     * Greedy correlation filter in column order, see the class description; marks and reports the removed columns.
      *
      * @param aFeatureMatrix matrix to filter
-     * @param aPriorityTable priority lookup table
      * @param aCorrelationThreshold correlation threshold below 1
      * @param aCorrelationMethod correlation coefficient
      * @param anImputedColumns values of the columns that are not removed, missing values replaced
      * @param anIsRemovedArray removal flags of the columns (IS CHANGED)
      * @param aRemovedFeatureList removed columns (IS CHANGED)
+     * @param anIsCancelledSupplier queried before every candidate column
+     * @throws CancellationException if the filter was cancelled
      */
-    private static void filterCorrelatedColumns(FeatureMatrix aFeatureMatrix, DescriptorPriorityTable aPriorityTable,
-                                                double aCorrelationThreshold, CorrelationMethod aCorrelationMethod,
+    private static void filterCorrelatedColumns(FeatureMatrix aFeatureMatrix, double aCorrelationThreshold, CorrelationMethod aCorrelationMethod,
                                                 float[][] anImputedColumns, boolean[] anIsRemovedArray,
-                                                List<RemovedFeature> aRemovedFeatureList) {
+                                                List<RemovedFeature> aRemovedFeatureList, BooleanSupplier anIsCancelledSupplier)
+            throws CancellationException {
         List<Integer> tmpCandidates = new ArrayList<>();
         for (int j = 0; j < anIsRemovedArray.length; j++) {
             if (!anIsRemovedArray[j] && aFeatureMatrix.getColumn(j).type() != FeatureType.BIT) {
                 tmpCandidates.add(j);
             }
         }
-        tmpCandidates.sort(Comparator.comparingInt((Integer anIndex) -> -aPriorityTable.getPriority(aFeatureMatrix.getColumn(anIndex).groupName()))
-                .thenComparingInt(anIndex -> anIndex));
         List<Integer> tmpKeptIndices = new ArrayList<>();
         List<double[]> tmpKeptStandardizedColumns = new ArrayList<>();
         for (int tmpCandidate : tmpCandidates) {
+            FeatureFilter.checkCancellation(anIsCancelledSupplier);
             double[] tmpStandardized = FeatureFilter.getStandardizedColumn(anImputedColumns[tmpCandidate], aCorrelationMethod);
             int tmpPartner = -1;
             double tmpPartnerCorrelation = 0.0;
@@ -380,6 +380,18 @@ public final class FeatureFilter {
             tmpArray[i] = anArray[i];
         }
         return tmpArray;
+    }
+    //
+    /**
+     * Throws a cancellation exception if the given supplier returns true.
+     *
+     * @param anIsCancelledSupplier cancellation supplier
+     * @throws CancellationException if the filter is to be cancelled
+     */
+    private static void checkCancellation(BooleanSupplier anIsCancelledSupplier) throws CancellationException {
+        if (anIsCancelledSupplier.getAsBoolean()) {
+            throw new CancellationException("Feature filter cancelled.");
+        }
     }
     //</editor-fold>
 }

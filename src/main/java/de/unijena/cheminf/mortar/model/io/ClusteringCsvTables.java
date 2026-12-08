@@ -86,7 +86,7 @@ public final class ClusteringCsvTables {
             List<Object> tmpRow = new ArrayList<>(5);
             tmpRow.add(ClusteringResult.toClusterNumber(k));
             tmpRow.add(aResult.getClusterSize(k));
-            tmpRow.add(100.0 * aResult.getClusterShare(k));
+            tmpRow.add(CsvTableWriter.formatPercentage(100.0 * aResult.getClusterShare(k)));
             tmpRow.add(tmpRepresentative.getName());
             tmpRow.add(tmpRepresentative.getUniqueSmiles());
             this.clusterRows.add(tmpRow);
