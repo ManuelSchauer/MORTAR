@@ -113,6 +113,64 @@ import java.util.logging.Logger;
  * @version 1.0.0.0
  */
 public class ClusteringViewController {
+    //<editor-fold desc="Class DescriptorJob" defaultstate="collapsed">
+    /**
+     * Job of the descriptor calculation. Its cancellation neither cancels the JavaFX task nor interrupts its thread: an
+     * interrupt can make the descriptor engine skip molecules, and a task cancelled at once would end the job while its
+     * thread still calculates (until the end of the current chunk of molecules) and holds the descriptor cache. The
+     * calculation stops at its next check of the cancellation instead and ends with a {@link CancellationException}, so
+     * the job ends (fails with this exception) only when its thread has ended.
+     */
+    static class DescriptorJob extends Task<FeatureMatrix> {
+        /**
+         * Calculation of the job.
+         */
+        private final FeatureCalculationTask featureCalculationTask;
+        /**
+         * Receives the job when it is cancelled, e.g. to show that the calculation stops after its current chunk.
+         */
+        private final Consumer<DescriptorJob> cancellationListener;
+        //
+        /**
+         * Constructor.
+         *
+         * @param aFeatureCalculationTask calculation of the job
+         * @param aCancellationListener receives the job when it is cancelled, from the thread that cancels it
+         * @throws NullPointerException if a parameter is null
+         */
+        DescriptorJob(FeatureCalculationTask aFeatureCalculationTask, Consumer<DescriptorJob> aCancellationListener)
+                throws NullPointerException {
+            this.featureCalculationTask = Objects.requireNonNull(aFeatureCalculationTask, "Given calculation is null.");
+            this.cancellationListener = Objects.requireNonNull(aCancellationListener, "Given cancellation listener is null.");
+        }
+        //
+        /**
+         * Calculates the features and reports the progress.
+         *
+         * @return feature matrix
+         * @throws CancellationException if the calculation was cancelled
+         */
+        @Override
+        protected FeatureMatrix call() throws CancellationException {
+            this.featureCalculationTask.setProgressListener(aProgress -> this.updateProgress(aProgress, 1.0));
+            return this.featureCalculationTask.call();
+        }
+        //
+        /**
+         * Cancels the calculation, see the class description; the job itself is not cancelled.
+         *
+         * @param anInterruptThread ignored, the thread is never interrupted
+         * @return true
+         */
+        @Override
+        public boolean cancel(boolean anInterruptThread) {
+            this.featureCalculationTask.cancel();
+            this.cancellationListener.accept(this);
+            return true;
+        }
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
     /**
      * Logger of this class.
@@ -518,29 +576,20 @@ public class ClusteringViewController {
         //the task is a snapshot of the current settings
         FeatureCalculationTask tmpFeatureCalculationTask = this.clusteringService.createFeatureCalculationTask(
                 this.selectMolecules(aMoleculeList, null), true);
-        Task<FeatureMatrix> tmpJob = new Task<>() {
-            @Override
-            protected FeatureMatrix call() throws Exception {
-                tmpFeatureCalculationTask.setProgressListener(aProgress -> this.updateProgress(aProgress, 1.0));
-                return tmpFeatureCalculationTask.call();
+        //the job stays running until its thread has ended, see DescriptorJob
+        DescriptorJob tmpJob = new DescriptorJob(tmpFeatureCalculationTask, aJob -> Platform.runLater(() -> {
+            if (this.isCurrentJob(aJob)) {
+                this.statusMessageSetter.accept(Message.get("Status.cancellingDescriptors"));
             }
-            //
-            /**
-             * Cancels the calculation without interrupting its thread: an interrupt can make the descriptor engine skip
-             * molecules; the calculation stops at its next check of the cancellation instead.
-             *
-             * @param anInterruptThread ignored, the thread is never interrupted
-             * @return see {@link Task#cancel(boolean)}
-             */
-            @Override
-            public boolean cancel(boolean anInterruptThread) {
-                tmpFeatureCalculationTask.cancel();
-                return super.cancel(false);
-            }
-        };
+        }));
         tmpJob.setOnSucceeded(anEvent -> {
             if (this.currentJob != tmpJob) {
                 //outdated, e.g. new molecules were imported in the meantime
+                return;
+            }
+            if (tmpFeatureCalculationTask.isCancelled()) {
+                //cancelled after the last check of the calculation, the result is not shown
+                this.finishJob(Message.get("Status.canceled"));
                 return;
             }
             this.finishJob(Message.get("Status.finished"));
@@ -553,20 +602,15 @@ public class ClusteringViewController {
                         Message.get("ClusteringViewController.DescriptorCalculationError.content"), anException);
             }
         });
-        tmpJob.setOnCancelled(anEvent -> {
-            if (this.currentJob == tmpJob) {
-                this.finishJob(Message.get("Status.canceled"));
-            }
-            ClusteringViewController.LOGGER.info("Descriptor calculation cancelled by user.");
-        });
         tmpJob.setOnFailed(anEvent -> {
             if (this.currentJob != tmpJob) {
                 return;
             }
             Throwable tmpCause = tmpJob.getException();
             if (tmpCause instanceof CancellationException) {
-                //cancelled from within, e.g. by an interrupt
+                //cancelled by the user (the thread has ended, see DescriptorJob) or by an interrupt
                 this.finishJob(Message.get("Status.canceled"));
+                ClusteringViewController.LOGGER.info("Descriptor calculation cancelled by user.");
                 return;
             }
             this.finishJob(Message.get("Status.failed"));

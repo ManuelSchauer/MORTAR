@@ -29,6 +29,7 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
 import de.unijena.cheminf.mortar.model.clustering.DescriptorHistogram;
+import de.unijena.cheminf.mortar.model.clustering.FeatureCalculationTask;
 import de.unijena.cheminf.mortar.model.clustering.ParameterScan;
 import de.unijena.cheminf.mortar.model.clustering.StubClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
@@ -37,6 +38,8 @@ import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureTransformation;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
+import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
+import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -48,6 +51,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.DoubleConsumer;
 
 /**
  * Tests of the parts of the clustering controllers that do not need the JavaFX toolkit: the file names of a CSV export
@@ -59,6 +73,60 @@ import java.util.Locale;
  * @version 1.0.0.0
  */
 public class ClusteringControllerLogicTest {
+    /**
+     * Test feature source whose calculation (one "chunk of molecules") ends only when the test allows it, independent of
+     * the cancellation, and that then checks the cancellation like the descriptor source.
+     */
+    private static class BlockingSource implements IFeatureSource {
+        /**
+         * Counted down when the calculation has started.
+         */
+        private final CountDownLatch startedLatch = new CountDownLatch(1);
+        /**
+         * Counted down by the test to end the current chunk.
+         */
+        private final CountDownLatch chunkEndLatch = new CountDownLatch(1);
+        /**
+         * True if the calculating thread was interrupted.
+         */
+        private final AtomicBoolean isInterrupted = new AtomicBoolean(false);
+        //
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        public String getId() {
+            return "blocking";
+        }
+        //
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        public String getDisplayName() {
+            return "blocking";
+        }
+        //
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        public FeatureMatrix calculate(List<MoleculeDataModel> aMoleculeList, BooleanSupplier anIsCancelledSupplier,
+                                       DoubleConsumer aProgressConsumer) {
+            this.startedLatch.countDown();
+            try {
+                this.chunkEndLatch.await();
+            } catch (InterruptedException anException) {
+                Thread.currentThread().interrupt();
+            }
+            this.isInterrupted.set(Thread.currentThread().isInterrupted());
+            if (anIsCancelledSupplier.getAsBoolean()) {
+                throw new CancellationException("cancelled");
+            }
+            return FeatureMatrix.empty(aMoleculeList);
+        }
+    }
+    //
     /**
      * Constructor that sets the default locale to British English, which is needed for the MORTAR message bundle.
      */
@@ -78,6 +146,43 @@ public class ClusteringControllerLogicTest {
                 CsvExportRunner.getFileWithSuffix(new File(tmpDirectory, "my.file.csv"), "_molecules"));
         Assertions.assertEquals(new File(tmpDirectory.getAbsoluteFile(), "Clustering_molecules"),
                 CsvExportRunner.getFileWithSuffix(new File(tmpDirectory, "Clustering"), "_molecules"));
+    }
+    //
+    /**
+     * Cancelling the descriptor job cancels its calculation, but neither the JavaFX task nor its thread: the job is
+     * neither cancelled nor done while the calculation still runs, so it keeps the single-job lock, and the thread is not
+     * interrupted. When the current chunk ends, the calculation ends with the CancellationException that the failure
+     * handler of the job treats as cancellation. The job is run without the JavaFX toolkit by calling its calculation
+     * directly.
+     *
+     * @throws Exception if the test thread fails unexpectedly
+     */
+    @Test
+    public void descriptorJobCancellationTest() throws Exception {
+        BlockingSource tmpSource = new BlockingSource();
+        FeatureCalculationTask tmpCalculation = new FeatureCalculationTask(ClusteringTestUtil.createMolecules(3), List.of(tmpSource));
+        List<ClusteringViewController.DescriptorJob> tmpCancelledJobs = new CopyOnWriteArrayList<>();
+        ClusteringViewController.DescriptorJob tmpJob = new ClusteringViewController.DescriptorJob(tmpCalculation, tmpCancelledJobs::add);
+        ExecutorService tmpExecutor = Executors.newSingleThreadExecutor();
+        try {
+            Future<FeatureMatrix> tmpFuture = tmpExecutor.submit(tmpJob::call);
+            Assertions.assertTrue(tmpSource.startedLatch.await(30, TimeUnit.SECONDS));
+            Assertions.assertTrue(tmpJob.cancel(true));
+            Assertions.assertTrue(tmpCalculation.isCancelled());
+            Assertions.assertEquals(List.of(tmpJob), tmpCancelledJobs);
+            //the calculation cannot end before the chunk ends, and the job is still running
+            Assertions.assertFalse(tmpFuture.isDone());
+            Assertions.assertFalse(tmpJob.isCancelled());
+            Assertions.assertFalse(tmpJob.isDone());
+            tmpSource.chunkEndLatch.countDown();
+            ExecutionException tmpException = Assertions.assertThrows(ExecutionException.class, () -> tmpFuture.get(30, TimeUnit.SECONDS));
+            Assertions.assertInstanceOf(CancellationException.class, tmpException.getCause());
+            Assertions.assertFalse(tmpSource.isInterrupted.get());
+            Assertions.assertFalse(tmpJob.isCancelled());
+        } finally {
+            tmpSource.chunkEndLatch.countDown();
+            tmpExecutor.shutdownNow();
+        }
     }
     //
     /**

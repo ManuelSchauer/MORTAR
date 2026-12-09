@@ -197,6 +197,39 @@ class ParameterScanTest {
     }
     //
     /**
+     * Tests that a value in (0,1) as double that becomes 1 or 0 as the float the ART-2A kernels use (e.g. 0.99999999 or
+     * 1e-50) is rejected with the message for the user before a clustering starts, for both kernels, and that the closest
+     * values that stay in (0,1) as float are accepted and clustered.
+     *
+     * @throws Exception if a clustering fails
+     */
+    @Test
+    void testValuesInvalidAsFloat() throws Exception {
+        for (IClusteringAlgorithm tmpAlgorithm : List.of(new Art2aCosineClustering(), new Art2aEuclidClustering())) {
+            ResolutionScale tmpScale = tmpAlgorithm.getResolutionScale();
+            Assertions.assertEquals(1.0f, (float) 0.99999999);
+            Assertions.assertEquals(0.0f, (float) 1.0e-50);
+            Assertions.assertFalse(tmpScale.isValidValue(0.99999999));
+            Assertions.assertFalse(tmpScale.isValidValue(1.0e-50));
+            Assertions.assertTrue(tmpScale.isValidValue(0.9999999));
+            Assertions.assertTrue(tmpScale.isValidValue(1.0e-40));
+            //range scan (scan window): the message for the user, as for a value outside the bounds
+            IllegalArgumentException tmpException = Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> ParameterScan.getRangeValues(tmpScale, 0.99999999, 0.99999999, 0.1));
+            Assertions.assertTrue(tmpException.getMessage().contains("(0, 1)"), tmpException.getMessage());
+            Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScan.getRangeValues(tmpScale, 1.0e-50, 0.5, 0.1));
+            Assertions.assertThrows(IllegalArgumentException.class, () -> ParameterScan.checkValues(tmpScale, List.of(0.5, 0.99999999)));
+            //a clustering of the run is rejected before the kernel
+            ClusteringRun tmpRun = ParameterScanTest.createRun(tmpAlgorithm, 120);
+            Assertions.assertThrows(IllegalArgumentException.class, () -> tmpRun.cluster(0.99999999, () -> false));
+            //the closest valid value is clustered
+            ParameterScan.RangeScanResult tmpResult = ParameterScan.scanRange(tmpRun,
+                    ParameterScan.getRangeValues(tmpScale, 0.9999999, 0.9999999, 0.1), () -> false, null, null);
+            Assertions.assertEquals(List.of(0.9999999), ParameterScanTest.getResolutions(tmpResult.entries()));
+        }
+    }
+    //
+    /**
      * Tests the grid of the target search and the maximum number of clusterings for scales with excluded and included
      * bounds, an unbounded scale and a scale that is finer at lower values.
      */
@@ -357,23 +390,23 @@ class ParameterScanTest {
         Assertions.assertTrue(tmpResult.isCancelled());
         Assertions.assertTrue(tmpResult.entries().isEmpty());
         Assertions.assertEquals(tmpValues, tmpResult.values());
-        //during the scan: the flag is set while the value 0.5 is clustered
-        AtomicBoolean tmpIsCancelled = new AtomicBoolean(false);
-        FunctionStubClusteringAlgorithm tmpAlgorithm = new FunctionStubClusteringAlgorithm(aValue -> Outcome.of(3, 0), aValue -> {
-            if (ParameterScanTest.toPercent(aValue) == 50) {
-                tmpIsCancelled.set(true);
-            }
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException anException) {
-                Thread.currentThread().interrupt();
-            }
-        });
+        //during the scan: cancelled as soon as a fixed number of clusterings has started, independent of the order in
+        // which the parallel stream starts the values; every started clustering finishes (the stub does not query the
+        // cancellation after its start), so at least this number of entries is recorded, and at most this number plus
+        // the number of threads, far fewer than the values
+        int tmpNumberOfStartsBeforeCancellation = 10;
+        AtomicInteger tmpNumberOfStarts = new AtomicInteger();
+        FunctionStubClusteringAlgorithm tmpAlgorithm = new FunctionStubClusteringAlgorithm(aValue -> Outcome.of(3, 0),
+                aValue -> tmpNumberOfStarts.incrementAndGet());
         tmpRun = ParameterScanTest.createRun(tmpAlgorithm, ParameterScanTest.ROW_COUNT);
-        List<Double> tmpLongValues = ParameterScan.getRangeValues(tmpRun.getResolutionScale(), 0.01, 0.99, 0.01);
+        //the clustering of the run at its base value is not part of the scan
+        tmpNumberOfStarts.set(0);
+        List<Double> tmpLongValues = ParameterScan.getRangeValues(tmpRun.getResolutionScale(), 0.001, 0.999, 0.001);
         List<Double> tmpReported = Collections.synchronizedList(new ArrayList<>());
-        tmpResult = ParameterScan.scanRange(tmpRun, tmpLongValues, tmpIsCancelled::get, anEntry -> tmpReported.add(anEntry.resolution()), null);
+        tmpResult = ParameterScan.scanRange(tmpRun, tmpLongValues, () -> tmpNumberOfStarts.get() >= tmpNumberOfStartsBeforeCancellation,
+                anEntry -> tmpReported.add(anEntry.resolution()), null);
         Assertions.assertTrue(tmpResult.isCancelled());
+        Assertions.assertTrue(tmpResult.entries().size() >= tmpNumberOfStartsBeforeCancellation, tmpResult.entries().toString());
         Assertions.assertTrue(tmpResult.entries().size() < tmpLongValues.size());
         List<Double> tmpEvaluated = ParameterScanTest.getResolutions(tmpResult.entries());
         Assertions.assertEquals(tmpReported.stream().sorted().toList(), tmpEvaluated);

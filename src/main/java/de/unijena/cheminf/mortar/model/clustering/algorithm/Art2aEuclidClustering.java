@@ -133,7 +133,8 @@ public class Art2aEuclidClustering extends AbstractArt2aClustering {
      * Creates the scale of the vigilance of the Euclid kernel: the steps 0.90 to 0.99 in steps of 0.01 with the base value
      * 0.90, the allowed values in the open interval (0,1), in which higher values give more clusters, and the search grid
      * from {@value #SEARCH_START} to {@value #SEARCH_END} with a spacing of 0.0005, where the number of clusters of this
-     * kernel changes (see the class description). The values of a range scan may still be any value in (0,1).
+     * kernel changes (see the class description). The values of a range scan may still be any value in (0,1) that is
+     * also in (0,1) as float, see {@link #isValidVigilance(double)}.
      *
      * @return resolution scale
      */
@@ -142,7 +143,7 @@ public class Art2aEuclidClustering extends AbstractArt2aClustering {
         return new ResolutionScale(Message.get("Art2aClustering.resolutionScale.displayName"),
                 Message.get("Art2aClustering.resolutionScale.tooltip"), "0.90", "0.99", "0.01", "0.90",
                 0.0, false, 1.0, false, true, Art2aEuclidClustering.SEARCH_START, Art2aEuclidClustering.SEARCH_END,
-                Art2aEuclidClustering.NUMBER_OF_SEARCH_INTERVALS);
+                Art2aEuclidClustering.NUMBER_OF_SEARCH_INTERVALS, AbstractArt2aClustering::isValidVigilance);
     }
     //
     /**

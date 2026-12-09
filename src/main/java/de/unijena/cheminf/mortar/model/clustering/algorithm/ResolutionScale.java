@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.function.DoublePredicate;
 
 /**
  * Scale of the resolution parameter of a clustering algorithm, i.e. of the parameter that controls how fine the
@@ -58,6 +59,9 @@ import java.util.Set;
  * is bounded on both sides (the range from the first to the last step if not), divided into
  * {@link #DEFAULT_NUMBER_OF_SEARCH_INTERVALS} intervals, e.g. 0.01, 0.02, ..., 0.99 for a parameter in (0,1). The values
  * typed into a range scan are only limited by the allowed range, not by the steps or the search interval.
+ * <p>
+ * An algorithm can restrict the allowed values further with a value check, e.g. the ART-2A kernels, which use the value
+ * as float: 0.99999999 is in (0,1) as double, but 1 as float, and is therefore not an allowed value.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -122,6 +126,10 @@ public final class ResolutionScale {
      * True if higher values give finer clusterings (more clusters).
      */
     private final boolean isFinerAtHigherValues;
+    /**
+     * Further check of an allowed value besides the bounds.
+     */
+    private final DoublePredicate valueCheck;
     /**
      * Grid points of the search for a wanted number of clusters in ascending order, at least one.
      */
@@ -194,6 +202,45 @@ public final class ResolutionScale {
                            String aStepSize, String aBaseValue, double aMinimum, boolean anIsMinimumInclusive, double aMaximum,
                            boolean anIsMaximumInclusive, boolean anIsFinerAtHigherValues, String aSearchStart, String aSearchEnd,
                            int aNumberOfSearchIntervals) throws NullPointerException, NumberFormatException, IllegalArgumentException {
+        this(aParameterDisplayName, aParameterTooltipText, aFirstStep, aLastStep, aStepSize, aBaseValue, aMinimum, anIsMinimumInclusive,
+                aMaximum, anIsMaximumInclusive, anIsFinerAtHigherValues, aSearchStart, aSearchEnd, aNumberOfSearchIntervals, aValue -> true);
+    }
+    //
+    /**
+     * Constructor of a scale with the given search grid and a further check of the allowed values besides the bounds, e.g.
+     * that the value stays within the bounds after the conversion to the float the algorithm uses; the steps must pass
+     * the check, and the grid points that do not pass it are not searched, see the class description.
+     *
+     * @param aParameterDisplayName display name of the parameter, e.g. "Vigilance"
+     * @param aParameterTooltipText tooltip text of the parameter
+     * @param aFirstStep smallest step, as decimal string, e.g. "0.1"
+     * @param aLastStep largest step, as decimal string, e.g. "0.9"; it must be reachable from the first step with the
+     *                  step size
+     * @param aStepSize distance between two steps, as decimal string, e.g. "0.1"
+     * @param aBaseValue base value, one of the steps, as decimal string
+     * @param aMinimum smallest allowed value of the parameter
+     * @param anIsMinimumInclusive true if the minimum itself is allowed
+     * @param aMaximum largest allowed value of the parameter
+     * @param anIsMaximumInclusive true if the maximum itself is allowed
+     * @param anIsFinerAtHigherValues true if higher values give more clusters, false if lower values do
+     * @param aSearchStart start of the search interval, as decimal string, e.g. "0.85"
+     * @param aSearchEnd end of the search interval, as decimal string, not smaller than the start, e.g. "0.995"
+     * @param aNumberOfSearchIntervals number of equal intervals of the search interval, at least 1, e.g. 290 for a grid
+     *                                 spacing of 0.0005 between 0.85 and 0.995
+     * @param aValueCheck returns true if a value within the bounds is an allowed value
+     * @throws NullPointerException if a parameter is null
+     * @throws NumberFormatException if a decimal string is not a number
+     * @throws IllegalArgumentException if the step size is not positive, the last step is not reachable, the base value
+     *                                  is not a step, a step is not an allowed value, the search end is smaller than the
+     *                                  search start, the number of search intervals is smaller than 1 or no grid point
+     *                                  is an allowed value
+     */
+    public ResolutionScale(String aParameterDisplayName, String aParameterTooltipText, String aFirstStep, String aLastStep,
+                           String aStepSize, String aBaseValue, double aMinimum, boolean anIsMinimumInclusive, double aMaximum,
+                           boolean anIsMaximumInclusive, boolean anIsFinerAtHigherValues, String aSearchStart, String aSearchEnd,
+                           int aNumberOfSearchIntervals, DoublePredicate aValueCheck)
+            throws NullPointerException, NumberFormatException, IllegalArgumentException {
+        this.valueCheck = Objects.requireNonNull(aValueCheck, "Given value check is null.");
         this.parameterDisplayName = Objects.requireNonNull(aParameterDisplayName, "Given display name is null.");
         this.parameterTooltipText = Objects.requireNonNull(aParameterTooltipText, "Given tooltip text is null.");
         BigDecimal tmpFirst = new BigDecimal(Objects.requireNonNull(aFirstStep, "Given first step is null."));
@@ -355,7 +402,8 @@ public final class ResolutionScale {
      * Returns whether the given value is an allowed value of the parameter.
      *
      * @param aValue value
-     * @return true if the value is within the bounds
+     * @return true if the value is within the bounds and passes the value check of the algorithm, see the class
+     *         description
      */
     public boolean isValidValue(double aValue) {
         if (Double.isNaN(aValue)) {
@@ -363,7 +411,7 @@ public final class ResolutionScale {
         }
         boolean tmpIsAboveMinimum = this.isMinimumInclusive ? aValue >= this.minimum : aValue > this.minimum;
         boolean tmpIsBelowMaximum = this.isMaximumInclusive ? aValue <= this.maximum : aValue < this.maximum;
-        return tmpIsAboveMinimum && tmpIsBelowMaximum;
+        return tmpIsAboveMinimum && tmpIsBelowMaximum && this.valueCheck.test(aValue);
     }
     //
     /**

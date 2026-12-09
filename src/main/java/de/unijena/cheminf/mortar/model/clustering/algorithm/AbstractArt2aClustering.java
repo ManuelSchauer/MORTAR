@@ -511,16 +511,18 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     /**
      * Creates the scale of the vigilance of the kernel; the default (cosine kernel) has the steps 0.1 to 0.9 in steps
      * of 0.1, the base value 0.1, the allowed values in the open interval (0,1), in which higher values give more
-     * clusters, and the search grid 0.01, 0.02, ..., 0.99 over the whole allowed range, see {@link ResolutionScale}. A
-     * kernel whose number of clusters changes only in a part of the range overrides this method. Called by the
-     * constructor of this class, so it must not depend on fields of the subclass.
+     * clusters, and the search grid 0.01, 0.02, ..., 0.99 over the whole allowed range, see {@link ResolutionScale}; a
+     * value is only allowed if it is also in (0,1) as float, see {@link #isValidVigilance(double)}. A kernel whose number
+     * of clusters changes only in a part of the range overrides this method. Called by the constructor of this class, so
+     * it must not depend on fields of the subclass.
      *
      * @return resolution scale
      */
     protected ResolutionScale createResolutionScale() {
         return new ResolutionScale(Message.get("Art2aClustering.resolutionScale.displayName"),
                 Message.get("Art2aClustering.resolutionScale.tooltip"), "0.1", "0.9", "0.1", "0.1",
-                0.0, false, 1.0, false, true, "0", "1", ResolutionScale.DEFAULT_NUMBER_OF_SEARCH_INTERVALS);
+                0.0, false, 1.0, false, true, "0", "1", ResolutionScale.DEFAULT_NUMBER_OF_SEARCH_INTERVALS,
+                AbstractArt2aClustering::isValidVigilance);
     }
     //
     /**
@@ -537,6 +539,18 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
     //</editor-fold>
     //
     //<editor-fold desc="protected static methods" defaultstate="collapsed">
+    /**
+     * Returns whether the given resolution is a valid vigilance of the kernels, which use it as float: it must be in
+     * (0,1) as float, e.g. 0.99999999 is not (1 as float), see {@link #createResolutionScale()}.
+     *
+     * @param aResolution resolution
+     * @return true if the resolution converted to float is in (0,1)
+     */
+    protected static boolean isValidVigilance(double aResolution) {
+        float tmpVigilance = (float) aResolution;
+        return tmpVigilance > 0.0f && tmpVigilance < 1.0f;
+    }
+    //
     /**
      * Converts the clusters of a kernel result into labels: every member of cluster k gets the label k, all other rows
      * (vectors of length zero) get -1.
@@ -636,11 +650,10 @@ public abstract class AbstractArt2aClustering implements IClusteringAlgorithm {
      * @throws IllegalArgumentException if the vigilance is not in (0,1)
      */
     private static float toVigilance(double aResolution) throws IllegalArgumentException {
-        float tmpVigilance = (float) aResolution;
-        if (!(tmpVigilance > 0.0f && tmpVigilance < 1.0f)) {
+        if (!AbstractArt2aClustering.isValidVigilance(aResolution)) {
             throw new IllegalArgumentException("The vigilance must be in (0,1), but is " + aResolution + ".");
         }
-        return tmpVigilance;
+        return (float) aResolution;
     }
     //
     /**
