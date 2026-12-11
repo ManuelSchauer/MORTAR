@@ -235,10 +235,10 @@ public final class ScaffoldGraphState {
      */
     public static final int NUMBER_OF_KEPT_MINIMA = 32;
     /**
-     * Largest number of tiles of the separate area of the molecules without ring system, including the note on the
-     * molecules without tile (see {@link TileGridLayout}).
+     * Largest number of tiles of an expanded section below the graph, e.g. of the molecules without ring system,
+     * including the note on the molecules without tile (see {@link TileGridLayout}).
      */
-    public static final int NO_RING_SYSTEM_TILE_LIMIT = 50;
+    public static final int SECTION_TILE_LIMIT = 50;
     /**
      * Default scaffold mode of the scaffold generator: the scaffold that keeps the atoms bound by a multiple bond to a
      * ring or linker.

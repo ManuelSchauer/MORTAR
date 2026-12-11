@@ -36,6 +36,7 @@ import de.unijena.cheminf.mortar.model.scaffoldgraph.TileGridLayout;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
+import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.SnapshotParameters;
@@ -61,9 +62,11 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Line;
+import javafx.scene.shape.Polygon;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
+import javafx.scene.text.Text;
 import javafx.scene.transform.Scale;
 import javafx.scene.transform.Translate;
 import javafx.stage.Window;
@@ -79,21 +82,24 @@ import java.util.stream.IntStream;
 
 /**
  * Graph area of the scaffold graph window: draws a scaffold tree or a scaffold network (see {@link ScaffoldTree} and
- * {@link ScaffoldNetwork}) with zoom, move, selection and emphasis, and an optional separate area below the graph with
- * one tile per molecule without ring system. The scaffold tree is laid out by {@link LayeredTreeLayout} with the roots
- * (smallest ring systems) at the top and its trees distributed over rows so that they fill the area; the scaffold
- * network by {@link LayeredNetworkLayout} in layers by the number of rings, the smallest at the top; the separate area
- * by {@link TileGridLayout}. Every node shows the drawn scaffold and the number and share of the molecules that contain
+ * {@link ScaffoldNetwork}) with zoom, move, selection and emphasis, and optional sections below the graph with one
+ * tile per molecule that is not part of the graph, e.g. the molecules without ring system. The scaffold tree is laid out
+ * by {@link LayeredTreeLayout} with the roots (smallest ring systems) at the top and its trees distributed over rows so
+ * that they fill the area; the scaffold network by {@link LayeredNetworkLayout} in layers by the number of rings, the
+ * smallest at the top; the sections by {@link TileGridLayout}. Every node shows the drawn scaffold and the number and share of the molecules that contain
  * it; frequent scaffolds have a thicker border and a light fill; a small "+n" in the top right corner of a node counts
  * its larger scaffolds that the reduction of the graph left out (see {@link ScaffoldTree#getNumberOfHiddenChildren(int)}
  * and {@link ScaffoldNetwork#getNumberOfHiddenChildren(int)}). Hovering a node shows its unique SMILES and counts, a
  * click selects it, a double click or the context menu opens its molecules; in the network, hovering or selecting a node
  * emphasises its edges, parents and children and dims the rest, and the context menu of a node shows the network of
  * this scaffold only (its ancestors and descendants, the chosen scaffold with an orange frame) or the whole network
- * again, as does the context menu of the background. A tile of the separate area shows a molecule and its name; a double
- * click or its context menu opens the molecule, the caption opens all molecules of the area. The scroll wheel zooms
- * around the mouse position, dragging moves the graph, a double click on the background fits it into the area. What
- * happens on these requests is set by the actions of the owner.
+ * again, as does the context menu of the background. A section is collapsed to its caption line, with a triangle in
+ * front that points to the right, or expanded, with the triangle pointing down and the tiles below the caption; a click
+ * on the caption asks to expand or collapse it, which lays out the sections again without moving the graph or changing
+ * zoom and position. A tile shows a molecule and its name; a double click or its context menu opens the molecule, the
+ * note tile on the molecules without tile and the context menu of the caption open all molecules of the section. The
+ * scroll wheel zooms around the mouse position, dragging moves the graph, a double click on the background fits it into
+ * the area. What happens on these requests is set by the actions of the owner.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -101,11 +107,11 @@ import java.util.stream.IntStream;
 public final class ScaffoldGraphPane extends Pane {
     //<editor-fold desc="public record Tile" defaultstate="collapsed">
     /**
-     * One molecule of the separate area below the graph.
+     * One molecule of a section below the graph.
      *
      * @param name name of the molecule, shown below its drawing
      * @param tooltip tooltip of the tile, e.g. the name and the unique SMILES
-     * @param image drawn molecule
+     * @param image drawn molecule, null while it is not drawn yet
      */
     public record Tile(String name, String tooltip, Image image) {
     }
@@ -113,30 +119,49 @@ public final class ScaffoldGraphPane extends Pane {
     //
     //<editor-fold desc="public record TileArea" defaultstate="collapsed">
     /**
-     * Content of the separate area below the graph.
+     * Content of one section below the graph.
      *
-     * @param caption caption above the tiles, e.g. with the number of molecules
-     * @param captionTooltip tooltip of the caption
-     * @param tiles tiles of the molecules shown, in their order; at most as many as {@link TileGridLayout} places
-     * @param numberOfMolecules number of molecules of the area, also of those without tile
+     * @param caption caption of the section, e.g. with the number of molecules
+     * @param captionTooltip tooltip of the caption, null for none
+     * @param tiles tiles of the molecules shown while the section is expanded, in their order; at most as many as
+     *              {@link TileGridLayout} places; empty while it is collapsed
+     * @param numberOfMolecules number of molecules of the section, also of those without tile; at least 1
      * @param tileLimit largest number of tiles including the note on the molecules without tile, see
-     *                  {@link TileGridLayout#layout}
+     *                  {@link TileGridLayout#layoutSections}
+     * @param isExpanded true if the tiles are shown, false if only the caption is
      */
-    public record TileArea(String caption, String captionTooltip, List<Tile> tiles, int numberOfMolecules, int tileLimit) {
+    public record TileArea(String caption, String captionTooltip, List<Tile> tiles, int numberOfMolecules, int tileLimit, boolean isExpanded) {
         /**
          * Constructor, copies the list of tiles.
          *
-         * @param caption caption above the tiles
+         * @param caption caption of the section
          * @param captionTooltip tooltip of the caption
-         * @param tiles tiles of the molecules shown
-         * @param numberOfMolecules number of molecules of the area
+         * @param tiles tiles of the molecules shown while expanded
+         * @param numberOfMolecules number of molecules of the section
          * @param tileLimit largest number of tiles
+         * @param isExpanded true if the tiles are shown
          * @throws NullPointerException if the caption or the tiles are null
          */
         public TileArea {
             Objects.requireNonNull(caption, "caption is null");
             tiles = List.copyOf(Objects.requireNonNull(tiles, "tiles is null"));
         }
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public interface TileAction" defaultstate="collapsed">
+    /**
+     * Action on molecules of a section below the graph.
+     */
+    @FunctionalInterface
+    public interface TileAction {
+        /**
+         * Performs the action.
+         *
+         * @param aSectionIndex index of the section in the shown sections
+         * @param aTileIndex index of the tile in the section, -1 for all molecules of the section
+         */
+        void accept(int aSectionIndex, int aTileIndex);
     }
     //</editor-fold>
     //
@@ -204,13 +229,21 @@ public final class ScaffoldGraphPane extends Pane {
     private static final LayeredTreeLayout.Spacing NETWORK_SPACING = new LayeredTreeLayout.Spacing(ScaffoldGraphPane.NODE_WIDTH,
             ScaffoldGraphPane.NODE_HEIGHT, 24.0, 48.0, 72.0, 72.0);
     /**
-     * Height of the caption line of the separate area of the molecules without ring system.
+     * Height of the caption line of a section below the graph.
      */
     private static final double CAPTION_HEIGHT = 22.0;
     /**
-     * Font size of the caption of the separate area.
+     * Font size of the caption of a section.
      */
     private static final double CAPTION_FONT_SIZE = 14.0;
+    /**
+     * Width and height of the triangle in front of the caption of a section that shows whether it is expanded.
+     */
+    private static final double DISCLOSURE_MARK_SIZE = 10.0;
+    /**
+     * Gap between the triangle and the text of the caption of a section.
+     */
+    private static final double DISCLOSURE_MARK_GAP = 6.0;
     /**
      * Aspect ratio of the graph area assumed before it has a size.
      */
@@ -273,7 +306,7 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private static final Color FREQUENT_FILL_COLOR = Color.web("#dceaf7");
     /**
-     * Colour of the edges and of the line that separates the area of the molecules without ring system.
+     * Colour of the edges and of the line that separates the sections from the graph.
      */
     private static final Color EDGE_COLOR = Color.web("#9e9e9e");
     /**
@@ -316,7 +349,7 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private final Group contentGroup;
     /**
-     * Edges, nodes and the separate area without zoom and move, e.g. for an image of the whole graph.
+     * Edges, nodes and the sections without zoom and move, e.g. for an image of the whole graph.
      */
     private final Group graphGroup;
     /**
@@ -328,7 +361,7 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private final Group nodeGroup;
     /**
-     * Separate area of the molecules without ring system: dividing line, caption and tiles.
+     * Sections below the graph: dividing line, captions and tiles.
      */
     private final Group tileGroup;
     /**
@@ -360,9 +393,13 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private final ContextMenu backgroundContextMenu;
     /**
-     * Context menu of a tile or the caption of the separate area.
+     * Context menu of a tile of a section.
      */
     private final ContextMenu tileContextMenu;
+    /**
+     * Context menu of the caption of a section.
+     */
+    private final ContextMenu captionContextMenu;
     //</editor-fold>
     //
     //<editor-fold desc="private class variables" defaultstate="collapsed">
@@ -375,9 +412,9 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private ScaffoldNetwork network;
     /**
-     * Shown separate area, null if none.
+     * Shown sections below the graph, from top to bottom; empty if none.
      */
-    private TileArea tileArea;
+    private List<TileArea> tileAreas;
     /**
      * Drawn node of every node of the shown graph.
      */
@@ -407,7 +444,11 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private int contextMenuIndex;
     /**
-     * Index of the tile whose context menu is open, -1 for the caption.
+     * Index of the section whose tile or caption has its context menu open.
+     */
+    private int contextMenuSectionIndex;
+    /**
+     * Index of the tile whose context menu is open, -1 for the note tile.
      */
     private int contextMenuTileIndex;
     /**
@@ -436,15 +477,31 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private Runnable showWholeNetworkAction;
     /**
-     * Action that opens the molecule of a tile, given its index, or all molecules of the separate area, given -1.
+     * Action that opens the molecule of a tile or all molecules of a section.
      */
-    private IntConsumer showTileMoleculesAction;
+    private TileAction showTileMoleculesAction;
     /**
-     * Width of the laid out graph with the separate area.
+     * Action that expands or collapses a section, given its index.
+     */
+    private IntConsumer toggleSectionAction;
+    /**
+     * Width of the laid out graph without the sections.
+     */
+    private double graphWidth;
+    /**
+     * Height of the laid out graph without the sections.
+     */
+    private double graphHeight;
+    /**
+     * Aspect ratio of the pane with which the graph was last laid out, also for the sections.
+     */
+    private double layoutAspectRatio;
+    /**
+     * Width of the laid out graph with the sections.
      */
     private double contentWidth;
     /**
-     * Height of the laid out graph with the separate area.
+     * Height of the laid out graph with the sections.
      */
     private double contentHeight;
     /**
@@ -467,6 +524,8 @@ public final class ScaffoldGraphPane extends Pane {
         this.selectedIndex = -1;
         this.contextMenuIndex = -1;
         this.focusedIndex = -1;
+        this.tileAreas = List.of();
+        this.layoutAspectRatio = ScaffoldGraphPane.DEFAULT_ASPECT_RATIO;
         this.nodeRegions = new Region[0];
         this.parentIndices = new int[0][];
         this.edgeLines = new Line[0];
@@ -520,24 +579,28 @@ public final class ScaffoldGraphPane extends Pane {
                 anEvent.consume();
             }
         });
-        MenuItem tmpShowTileMoleculesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showMoleculesMenuItem");
-        tmpShowTileMoleculesMenuItem.setOnAction(anEvent -> this.fireShowTileMoleculesAction(this.contextMenuTileIndex));
+        MenuItem tmpShowTileMoleculesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showTileMoleculesMenuItem");
+        tmpShowTileMoleculesMenuItem.setOnAction(anEvent -> this.fireShowTileMoleculesAction(this.contextMenuSectionIndex, this.contextMenuTileIndex));
         this.tileContextMenu = new ContextMenu(tmpShowTileMoleculesMenuItem);
+        MenuItem tmpShowSectionMoleculesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showSectionMoleculesMenuItem");
+        tmpShowSectionMoleculesMenuItem.setOnAction(anEvent -> this.fireShowTileMoleculesAction(this.contextMenuSectionIndex, -1));
+        this.captionContextMenu = new ContextMenu(tmpShowSectionMoleculesMenuItem);
     }
     //</editor-fold>
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
-     * Shows the given tree and separate area: lays them out, draws every node with the image returned for its unique
-     * SMILES, and fits them into the pane; the selection is cleared.
+     * Shows the given tree and sections: lays them out, draws every node with the image returned for its unique SMILES,
+     * and fits them into the pane; the selection is cleared.
      *
-     * @param aTree tree to show, already reduced to the shown scaffolds; null for the separate area only
+     * @param aTree tree to show, already reduced to the shown scaffolds; null for the sections only
      * @param anImageFunction returns the drawn scaffold of a unique SMILES
-     * @param aTileArea separate area of the molecules without ring system, null for none
-     * @throws NullPointerException if the image function is null
+     * @param aTileAreas sections below the graph, from top to bottom; empty for none
+     * @throws NullPointerException if the image function or the sections are null
      */
-    public void showTree(ScaffoldTree aTree, Function<String, Image> anImageFunction, TileArea aTileArea) throws NullPointerException {
+    public void showTree(ScaffoldTree aTree, Function<String, Image> anImageFunction, List<TileArea> aTileAreas) throws NullPointerException {
         Objects.requireNonNull(anImageFunction, "anImageFunction is null");
+        Objects.requireNonNull(aTileAreas, "aTileAreas is null");
         this.tree = aTree;
         this.network = null;
         this.isFocused = false;
@@ -548,11 +611,11 @@ public final class ScaffoldGraphPane extends Pane {
         this.showNodes(tmpNodes.stream().map(ScaffoldTree.Node::smiles).toList(),
                 tmpNodes.stream().mapToInt(ScaffoldTree.Node::getNumberOfMolecules).toArray(),
                 IntStream.range(0, tmpNodes.size()).map(aTree == null ? anIndex -> 0 : aTree::getNumberOfHiddenChildren).toArray(),
-                aTree == null ? 1 : aTree.getNumberOfMolecules(), anImageFunction, aTileArea);
+                aTree == null ? 1 : aTree.getNumberOfMolecules(), anImageFunction, aTileAreas);
     }
     //
     /**
-     * Shows the given network and separate area: lays them out, draws every node with the image returned for its unique
+     * Shows the given network and sections: lays them out, draws every node with the image returned for its unique
      * SMILES, and fits them into the pane; the selection is cleared.
      *
      * @param aNetwork network to show, already reduced to the shown scaffolds
@@ -561,13 +624,14 @@ public final class ScaffoldGraphPane extends Pane {
      *                    {@link ScaffoldNetwork#selectLineage(int)}), false for the whole network
      * @param aFocusedIndex index of the node of the scaffold whose network is shown, marked with an orange frame; -1 if
      *                      none or if it is not shown
-     * @param aTileArea separate area of the molecules without ring system, null for none
-     * @throws NullPointerException if the network or the image function is null
+     * @param aTileAreas sections below the graph, from top to bottom; empty for none
+     * @throws NullPointerException if the network, the image function or the sections are null
      */
     public void showNetwork(ScaffoldNetwork aNetwork, Function<String, Image> anImageFunction, boolean anIsFocused, int aFocusedIndex,
-                            TileArea aTileArea) throws NullPointerException {
+                            List<TileArea> aTileAreas) throws NullPointerException {
         Objects.requireNonNull(aNetwork, "aNetwork is null");
         Objects.requireNonNull(anImageFunction, "anImageFunction is null");
+        Objects.requireNonNull(aTileAreas, "aTileAreas is null");
         this.tree = null;
         this.network = aNetwork;
         this.isFocused = anIsFocused;
@@ -577,7 +641,7 @@ public final class ScaffoldGraphPane extends Pane {
         this.showNodes(tmpNodes.stream().map(ScaffoldNetwork.Node::smiles).toList(),
                 tmpNodes.stream().mapToInt(ScaffoldNetwork.Node::getNumberOfMolecules).toArray(),
                 IntStream.range(0, tmpNodes.size()).map(aNetwork::getNumberOfHiddenChildren).toArray(), aNetwork.getNumberOfMolecules(),
-                anImageFunction, aTileArea);
+                anImageFunction, aTileAreas);
         //hovering emphasises the neighbourhood of a node, leaving it that of the selected node
         for (int i = 0; i < this.nodeRegions.length; i++) {
             int tmpIndex = i;
@@ -587,12 +651,34 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Removes the graph and the separate area, e.g. while the graph is calculated or if there is nothing to show.
+     * Replaces the shown sections below the graph, e.g. after one was expanded or collapsed or its drawings were made,
+     * and lays out only them again: the graph keeps its positions, and zoom and position of the view are kept. Does
+     * nothing while neither a graph nor sections are shown.
+     *
+     * @param aTileAreas sections below the graph, from top to bottom; empty for none
+     * @throws NullPointerException if the sections are null
+     */
+    public void setTileAreas(List<TileArea> aTileAreas) throws NullPointerException {
+        Objects.requireNonNull(aTileAreas, "aTileAreas is null");
+        if (!this.isShowingContent()) {
+            return;
+        }
+        this.tileAreas = List.copyOf(aTileAreas);
+        if (this.isShowingContent()) {
+            this.layoutTileAreas();
+        } else {
+            //neither graph nor sections left
+            this.clear();
+        }
+    }
+    //
+    /**
+     * Removes the graph and the sections, e.g. while the graph is calculated or if there is nothing to show.
      */
     public void clear() {
         this.tree = null;
         this.network = null;
-        this.tileArea = null;
+        this.tileAreas = List.of();
         this.nodeRegions = new Region[0];
         this.parentIndices = new int[0][];
         this.edgeLines = new Line[0];
@@ -604,12 +690,14 @@ public final class ScaffoldGraphPane extends Pane {
         this.edgeGroup.getChildren().clear();
         this.nodeGroup.getChildren().clear();
         this.tileGroup.getChildren().clear();
+        this.graphWidth = 0.0;
+        this.graphHeight = 0.0;
         this.contentWidth = 0.0;
         this.contentHeight = 0.0;
     }
     //
     /**
-     * Shows the whole graph with the separate area in the pane, centred, but not larger than the size of its drawings.
+     * Shows the whole graph with the sections in the pane, centred, but not larger than the size of its drawings.
      */
     public void fitToView() {
         this.isViewChangedByUser = false;
@@ -647,12 +735,12 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Returns whether a graph or a separate area is shown.
+     * Returns whether a graph or a section is shown.
      *
      * @return true if there is something to save as image
      */
     public boolean isShowingContent() {
-        return this.tree != null || this.network != null || this.tileArea != null;
+        return this.tree != null || this.network != null || !this.tileAreas.isEmpty();
     }
     //
     /**
@@ -674,12 +762,12 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Returns the shown separate area of the molecules without ring system.
+     * Returns the shown sections below the graph.
      *
-     * @return shown area, null if none
+     * @return unmodifiable list of the shown sections from top to bottom, empty if none
      */
-    public TileArea getTileArea() {
-        return this.tileArea;
+    public List<TileArea> getTileAreas() {
+        return this.tileAreas;
     }
     //
     /**
@@ -740,14 +828,24 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Sets the action that opens molecules of the separate area: called with the index of a tile by its double click and
-     * its context menu, and with -1 for all molecules of the area by a double click on the caption or the note tile and
-     * by their context menu.
+     * Sets the action that opens molecules of a section, called with the index of the section and the index of a tile by
+     * its double click and its context menu, and with -1 for all molecules of the section by a double click on the note
+     * tile and by its context menu and by the context menu of the caption.
      *
      * @param anAction action, null for none
      */
-    public void setShowTileMoleculesAction(IntConsumer anAction) {
+    public void setShowTileMoleculesAction(TileAction anAction) {
         this.showTileMoleculesAction = anAction;
+    }
+    //
+    /**
+     * Sets the action that expands or collapses a section, called with its index by a click on its caption; the action is
+     * expected to give the changed sections to {@link #setTileAreas(List)}.
+     *
+     * @param anAction action, null for none
+     */
+    public void setToggleSectionAction(IntConsumer anAction) {
+        this.toggleSectionAction = anAction;
     }
     //
     /**
@@ -781,7 +879,7 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Takes a snapshot of the whole graph with the separate area, independent of zoom and move, at the scale of
+     * Takes a snapshot of the whole graph with the sections as they are shown, independent of zoom and move, at the scale of
      * {@link #getWholeGraphImageScale()} with a white background and a small margin; the frame of a selected node is
      * kept, the dimming of the other nodes is not. To be called on the JavaFX application thread.
      *
@@ -812,20 +910,20 @@ public final class ScaffoldGraphPane extends Pane {
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
-     * Draws the nodes of the shown graph and the separate area, lays them out and fits them into the pane; the selection
-     * is cleared.
+     * Draws the nodes of the shown graph and the sections, lays them out and fits them into the pane; the selection is
+     * cleared.
      *
      * @param aSmilesList unique SMILES of every node
      * @param aCounts number of molecules of every node
      * @param aHiddenChildCounts number of hidden children of every node
      * @param aTotal number of molecules of the graph, the reference of the shares
      * @param anImageFunction returns the drawn scaffold of a unique SMILES
-     * @param aTileArea separate area, null for none
+     * @param aTileAreas sections below the graph
      */
     private void showNodes(List<String> aSmilesList, int[] aCounts, int[] aHiddenChildCounts, int aTotal, Function<String, Image> anImageFunction,
-                           TileArea aTileArea) {
+                           List<TileArea> aTileAreas) {
         this.selectedIndex = -1;
-        this.tileArea = aTileArea;
+        this.tileAreas = List.copyOf(aTileAreas);
         int tmpLargestCount = 1;
         for (int tmpCount : aCounts) {
             tmpLargestCount = Math.max(tmpLargestCount, tmpCount);
@@ -850,13 +948,14 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Calls the action that opens molecules of the separate area.
+     * Calls the action that opens molecules of a section.
      *
-     * @param aTileIndex index of the tile, -1 for all molecules of the area
+     * @param aSectionIndex index of the section
+     * @param aTileIndex index of the tile, -1 for all molecules of the section
      */
-    private void fireShowTileMoleculesAction(int aTileIndex) {
+    private void fireShowTileMoleculesAction(int aSectionIndex, int aTileIndex) {
         if (this.showTileMoleculesAction != null) {
-            this.showTileMoleculesAction.accept(aTileIndex);
+            this.showTileMoleculesAction.accept(aSectionIndex, aTileIndex);
         }
     }
     //
@@ -922,43 +1021,78 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Creates the drawn tile of a molecule of the separate area, or the note tile on the molecules without tile.
+     * Creates the drawn tile of a molecule of a section, or the note tile on the molecules without tile; a double click
+     * and its context menu open its molecule or, for the note tile, all molecules of the section.
      *
+     * @param aSectionIndex index of the section
      * @param aTileIndex index of the tile, -1 for the note tile
-     * @param anImage drawn molecule, null for the note tile
+     * @param anImage drawn molecule, null for the note tile or while it is not drawn yet
      * @param aText name of the molecule, or the note
      * @param aTooltip tooltip of the tile
      * @return drawn tile of the size of a node
      */
-    private Region createTileRegion(int aTileIndex, Image anImage, String aText, String aTooltip) {
+    private Region createTileRegion(int aSectionIndex, int aTileIndex, Image anImage, String aText, String aTooltip) {
         StackPane tmpTilePane = ScaffoldGraphPane.createBox(anImage, aText);
         ScaffoldGraphPane.applyNodeStyle(tmpTilePane, 0.0, false, false);
         Tooltip.install(tmpTilePane, GuiUtil.createTooltip(aTooltip));
-        this.addTileHandlers(tmpTilePane, aTileIndex);
-        return tmpTilePane;
-    }
-    //
-    /**
-     * Lets a double click and the context menu of the given part of the separate area open its molecules.
-     *
-     * @param aNode tile or caption
-     * @param aTileIndex index of the tile, -1 for all molecules of the area
-     */
-    private void addTileHandlers(Node aNode, int aTileIndex) {
-        aNode.setOnMouseClicked(anEvent -> {
+        tmpTilePane.setOnMouseClicked(anEvent -> {
             if (anEvent.getButton() != MouseButton.PRIMARY || !anEvent.isStillSincePress()) {
                 return;
             }
             if (anEvent.getClickCount() == 2) {
-                this.fireShowTileMoleculesAction(aTileIndex);
+                this.fireShowTileMoleculesAction(aSectionIndex, aTileIndex);
             }
             anEvent.consume();
         });
-        aNode.setOnContextMenuRequested(anEvent -> {
+        tmpTilePane.setOnContextMenuRequested(anEvent -> {
+            this.contextMenuSectionIndex = aSectionIndex;
             this.contextMenuTileIndex = aTileIndex;
-            this.tileContextMenu.show(aNode, anEvent.getScreenX(), anEvent.getScreenY());
+            this.tileContextMenu.show(tmpTilePane, anEvent.getScreenX(), anEvent.getScreenY());
             anEvent.consume();
         });
+        return tmpTilePane;
+    }
+    //
+    /**
+     * Creates the caption line of a section: a triangle that points to the right while the section is collapsed and down
+     * while it is expanded, in the colour of the text, followed by the caption in bold. A click asks to expand or collapse
+     * the section, also the first click of a double click, the second one is ignored; its context menu opens all
+     * molecules of the section.
+     *
+     * @param aSectionIndex index of the section
+     * @param aTileArea section
+     * @return caption line
+     */
+    private Label createCaption(int aSectionIndex, TileArea aTileArea) {
+        Label tmpCaption = new Label(aTileArea.caption());
+        tmpCaption.setFont(ScaffoldGraphPane.getCaptionFont());
+        tmpCaption.setMinHeight(ScaffoldGraphPane.CAPTION_HEIGHT);
+        double tmpSize = ScaffoldGraphPane.DISCLOSURE_MARK_SIZE;
+        //pointing to the right; turned to point down while expanded
+        Polygon tmpMark = new Polygon(0.0, 0.0, tmpSize, tmpSize / 2.0, 0.0, tmpSize);
+        tmpMark.fillProperty().bind(tmpCaption.textFillProperty());
+        tmpMark.setRotate(aTileArea.isExpanded() ? 90.0 : 0.0);
+        tmpCaption.setGraphic(tmpMark);
+        tmpCaption.setGraphicTextGap(ScaffoldGraphPane.DISCLOSURE_MARK_GAP);
+        tmpCaption.setCursor(Cursor.HAND);
+        if (aTileArea.captionTooltip() != null) {
+            Tooltip.install(tmpCaption, GuiUtil.createTooltip(aTileArea.captionTooltip()));
+        }
+        tmpCaption.setOnMouseClicked(anEvent -> {
+            if (anEvent.getButton() != MouseButton.PRIMARY || !anEvent.isStillSincePress()) {
+                return;
+            }
+            if (anEvent.getClickCount() == 1 && this.toggleSectionAction != null) {
+                this.toggleSectionAction.accept(aSectionIndex);
+            }
+            anEvent.consume();
+        });
+        tmpCaption.setOnContextMenuRequested(anEvent -> {
+            this.contextMenuSectionIndex = aSectionIndex;
+            this.captionContextMenu.show(tmpCaption, anEvent.getScreenX(), anEvent.getScreenY());
+            anEvent.consume();
+        });
+        return tmpCaption;
     }
     //
     /**
@@ -1074,7 +1208,7 @@ public final class ScaffoldGraphPane extends Pane {
      * Lays out the shown graph for the shape of the pane, places the nodes and draws the edges from the bottom of every
      * parent to the top of its children: a tree with its trees distributed over rows (see
      * {@link LayeredTreeLayout#layoutInRows}), a network in layers by the number of rings (see
-     * {@link LayeredNetworkLayout#layout}); below them the separate area (see {@link TileGridLayout#layout}).
+     * {@link LayeredNetworkLayout#layout}); below them the sections (see {@link #layoutTileAreas()}).
      */
     private void applyLayout() {
         if (!this.isShowingContent()) {
@@ -1112,64 +1246,62 @@ public final class ScaffoldGraphPane extends Pane {
         this.edgeLines = tmpLines.toArray(new Line[0]);
         this.edgeChildIndices = tmpChildList.stream().mapToInt(Integer::intValue).toArray();
         this.edgeParentIndices = tmpParentList.stream().mapToInt(Integer::intValue).toArray();
-        this.contentWidth = tmpLayout.width();
-        this.contentHeight = tmpLayout.height();
-        this.layoutTileArea(tmpLayout.width(), tmpLayout.height(), tmpAspectRatio);
+        this.graphWidth = tmpLayout.width();
+        this.graphHeight = tmpLayout.height();
+        this.layoutAspectRatio = tmpAspectRatio;
+        this.layoutTileAreas();
         this.emphasise(this.selectedIndex);
     }
     //
     /**
-     * Draws and places the separate area below the laid out graph, see {@link TileGridLayout}, and extends the size of
-     * the content by it; removes it if there is none.
-     *
-     * @param aGraphWidth width of the laid out graph
-     * @param aGraphHeight height of the laid out graph
-     * @param anAspectRatio aspect ratio of the pane
+     * Draws and places the sections below the laid out graph, see {@link TileGridLayout#layoutSections}, with the size
+     * and aspect ratio of the last layout of the graph, and sets the size of the content to that of the graph and the
+     * sections together; without sections, only the graph. The graph itself is not changed. The tiles of a collapsed
+     * section are not created.
      */
-    private void layoutTileArea(double aGraphWidth, double aGraphHeight, double anAspectRatio) {
-        if (this.tileArea == null || this.tileArea.numberOfMolecules() == 0) {
-            this.tileGroup.getChildren().clear();
-            return;
+    private void layoutTileAreas() {
+        List<TileGridLayout.Section> tmpSections = new ArrayList<>(this.tileAreas.size());
+        for (TileArea tmpArea : this.tileAreas) {
+            tmpSections.add(new TileGridLayout.Section(tmpArea.numberOfMolecules(), tmpArea.tileLimit(), tmpArea.isExpanded(),
+                    ScaffoldGraphPane.getCaptionWidth(tmpArea.caption())));
         }
-        TileGridLayout.Result tmpGrid = TileGridLayout.layout(aGraphWidth, aGraphHeight, this.tileArea.numberOfMolecules(), this.tileArea.tileLimit(),
-                ScaffoldGraphPane.TREE_SPACING, ScaffoldGraphPane.CAPTION_HEIGHT, anAspectRatio);
+        TileGridLayout.SectionsResult tmpLayout = TileGridLayout.layoutSections(this.graphWidth, this.graphHeight, tmpSections,
+                ScaffoldGraphPane.TREE_SPACING, ScaffoldGraphPane.CAPTION_HEIGHT, this.layoutAspectRatio);
         List<Node> tmpChildren = new ArrayList<>();
-        if (aGraphHeight > 0.0) {
-            double tmpLineY = aGraphHeight + (tmpGrid.top() - aGraphHeight) / 2.0;
-            Line tmpSeparator = new Line(0.0, tmpLineY, tmpGrid.width(), tmpLineY);
+        if (!this.tileAreas.isEmpty() && this.graphHeight > 0.0) {
+            double tmpLineY = this.graphHeight + (tmpLayout.top() - this.graphHeight) / 2.0;
+            Line tmpSeparator = new Line(0.0, tmpLineY, tmpLayout.width(), tmpLineY);
             tmpSeparator.setStroke(ScaffoldGraphPane.EDGE_COLOR);
             tmpSeparator.setStrokeWidth(ScaffoldGraphPane.EDGE_WIDTH);
             tmpSeparator.getStrokeDashArray().setAll(8.0, 6.0);
             tmpChildren.add(tmpSeparator);
         }
-        Label tmpCaption = new Label(this.tileArea.caption());
-        tmpCaption.setFont(Font.font(null, FontWeight.BOLD, ScaffoldGraphPane.CAPTION_FONT_SIZE));
-        tmpCaption.setMinHeight(ScaffoldGraphPane.CAPTION_HEIGHT);
-        tmpCaption.relocate(0.0, tmpGrid.top());
-        if (this.tileArea.captionTooltip() != null) {
-            Tooltip.install(tmpCaption, GuiUtil.createTooltip(this.tileArea.captionTooltip()));
-        }
-        this.addTileHandlers(tmpCaption, -1);
-        tmpChildren.add(tmpCaption);
-        double[] tmpX = tmpGrid.x();
-        double[] tmpY = tmpGrid.y();
-        List<Tile> tmpTiles = this.tileArea.tiles();
-        for (int k = 0; k < tmpX.length; k++) {
-            Region tmpRegion;
-            if (k < tmpGrid.numberOfMoleculeTiles() && k < tmpTiles.size()) {
-                Tile tmpTile = tmpTiles.get(k);
-                tmpRegion = this.createTileRegion(k, tmpTile.image(), tmpTile.name(), tmpTile.tooltip());
-            } else {
-                String tmpNote = String.format(Message.get("ScaffoldGraphView.noRingSystem.more.text"),
-                        this.tileArea.numberOfMolecules() - tmpGrid.numberOfMoleculeTiles());
-                tmpRegion = this.createTileRegion(-1, null, tmpNote, Message.get("ScaffoldGraphView.noRingSystem.more.tooltip"));
+        for (int s = 0; s < this.tileAreas.size(); s++) {
+            TileArea tmpArea = this.tileAreas.get(s);
+            TileGridLayout.Result tmpGrid = tmpLayout.sections().get(s);
+            Label tmpCaption = this.createCaption(s, tmpArea);
+            tmpCaption.relocate(0.0, tmpGrid.top());
+            tmpChildren.add(tmpCaption);
+            double[] tmpX = tmpGrid.x();
+            double[] tmpY = tmpGrid.y();
+            List<Tile> tmpTiles = tmpArea.tiles();
+            for (int k = 0; k < tmpX.length; k++) {
+                Region tmpRegion;
+                if (k < tmpGrid.numberOfMoleculeTiles() && k < tmpTiles.size()) {
+                    Tile tmpTile = tmpTiles.get(k);
+                    tmpRegion = this.createTileRegion(s, k, tmpTile.image(), tmpTile.name(), tmpTile.tooltip());
+                } else {
+                    String tmpNote = String.format(Message.get("ScaffoldGraphView.section.more.text"),
+                            tmpArea.numberOfMolecules() - tmpGrid.numberOfMoleculeTiles());
+                    tmpRegion = this.createTileRegion(s, -1, null, tmpNote, Message.get("ScaffoldGraphView.section.more.tooltip"));
+                }
+                tmpRegion.relocate(tmpX[k], tmpY[k]);
+                tmpChildren.add(tmpRegion);
             }
-            tmpRegion.relocate(tmpX[k], tmpY[k]);
-            tmpChildren.add(tmpRegion);
         }
         this.tileGroup.getChildren().setAll(tmpChildren);
-        this.contentWidth = tmpGrid.width();
-        this.contentHeight = tmpGrid.height();
+        this.contentWidth = tmpLayout.width();
+        this.contentHeight = tmpLayout.height();
     }
     //</editor-fold>
     //
@@ -1204,6 +1336,28 @@ public final class ScaffoldGraphPane extends Pane {
         tmpPane.setMinSize(ScaffoldGraphPane.NODE_WIDTH, ScaffoldGraphPane.NODE_HEIGHT);
         tmpPane.setMaxSize(ScaffoldGraphPane.NODE_WIDTH, ScaffoldGraphPane.NODE_HEIGHT);
         return tmpPane;
+    }
+    //
+    /**
+     * Returns the font of the caption of a section.
+     *
+     * @return bold font of the caption size
+     */
+    private static Font getCaptionFont() {
+        return Font.font(null, FontWeight.BOLD, ScaffoldGraphPane.CAPTION_FONT_SIZE);
+    }
+    //
+    /**
+     * Returns the width of the caption line of a section with the given text: the triangle, the gap and the text in the
+     * font of the caption.
+     *
+     * @param aCaption text of the caption
+     * @return width of the caption line
+     */
+    private static double getCaptionWidth(String aCaption) {
+        Text tmpText = new Text(aCaption);
+        tmpText.setFont(ScaffoldGraphPane.getCaptionFont());
+        return ScaffoldGraphPane.DISCLOSURE_MARK_SIZE + ScaffoldGraphPane.DISCLOSURE_MARK_GAP + tmpText.getLayoutBounds().getWidth();
     }
     //
     /**

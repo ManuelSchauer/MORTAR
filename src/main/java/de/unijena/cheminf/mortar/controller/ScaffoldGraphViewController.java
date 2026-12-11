@@ -74,12 +74,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
@@ -94,7 +96,7 @@ import java.util.stream.Collectors;
  * Controller of the window with the scaffold graph of the imported molecules (see {@link ScaffoldGraphView}): the merged
  * Schuffenhauer scaffold tree (see {@link ScaffoldTreeBuilder}) or the merged scaffold network (see
  * {@link ScaffoldNetworkBuilder}) of the molecules selected by the check boxes of the Molecules tab, the selection that
- * the fragmentation uses, with the molecules without ring system in a separate area below the graph. It needs neither a
+ * the fragmentation uses, with the molecules that are not part of the graph in sections below it. It needs neither a
  * fragmentation nor any other calculation. The window is opened by "Views > Scaffold Graph..." through the
  * {@link ViewToolsManager} (see {@link #openScaffoldGraphView(Stage, ObservableList, String)}); there is at most one
  * window, a second call brings it to the front. Unlike the other view tools, the window is not modal: the check boxes
@@ -106,7 +108,7 @@ import java.util.stream.Collectors;
  * type, the minimum number of molecules per shown scaffold ("auto" for the default, see
  * {@link ScaffoldGraphState#AUTOMATIC_MINIMUM}), the selection and the maximum number of rings of a molecule, a setting
  * of the preferences (see {@link #applyMoleculeRingLimitSetting()}), are choices only. A molecule with more rings is left out
- * of the graph and named in an information line, since its scaffolds take very long to determine. Build builds the
+ * of the graph, since its scaffolds take very long to determine. Build builds the
  * graph of the current choices and shows it; the shown graph stays until the next Build has finished, and while the
  * choices differ from it, a notice says so and Build is enabled (see {@link ScaffoldGraphState#isBuildEnabled}).
  * Opening the window shows a request to choose and to press Build, unless the graph of the current choices was built
@@ -129,6 +131,14 @@ import java.util.stream.Collectors;
  * {@link #applyNodeLimitSetting()}), are handled by a {@link ScaffoldGraphState}. A double click on a scaffold opens the
  * selected molecules that contain it in an overview window, unless a modal window of the main window, e.g. its own
  * overview, is open.
+ * <p>
+ * Below the graph, the molecules without ring system, which have no scaffold, and the molecules left out because of
+ * their number of rings each have a section, if there are any (see {@link TileSection}). A section is collapsed to its
+ * caption line by default; a click on the caption expands it to one tile per molecule (see {@link TileGridLayout}) or
+ * collapses it again, without moving the graph or changing zoom and position. Whether a section is expanded is kept
+ * for as long as the application runs, also for other graphs, a reopened window and new molecules, but not saved. The
+ * drawings of the molecules of a section are made only while it is expanded: with the graph if it is expanded when the
+ * graph is shown, otherwise in the background when it is expanded.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -160,6 +170,23 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //</editor-fold>
     //
+    //<editor-fold desc="private enum TileSection" defaultstate="collapsed">
+    /**
+     * Section below the graph with molecules that are not part of it, in the order in which the sections are shown.
+     */
+    private enum TileSection {
+        /**
+         * Molecules without ring system, which have no scaffold.
+         */
+        NO_RING_SYSTEM,
+        /**
+         * Molecules with more rings than the maximum of the preferences, which are left out of the graph since their
+         * scaffolds take very long to determine.
+         */
+        MORE_RINGS
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="private record Calculation" defaultstate="collapsed">
     /**
      * Result of the background calculation of a selection.
@@ -181,10 +208,11 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * @param wholeTree kept whole tree of the selection, null if it is to be built or a network is shown
      * @param wholeNetwork kept whole network of the selection, null if it is to be built or a tree is shown
      * @param state copy of the display state with the chosen minima and the focus
+     * @param expandedSections copy of the expanded sections, whose drawings are made as well
      * @param numberOfThreads number of threads of the calculation, at least 1
      */
     private record CalculationInput(ScaffoldGraphState.GraphKey key, List<MoleculeDataModel> molecules, ScaffoldTree wholeTree,
-                                    ScaffoldNetwork wholeNetwork, ScaffoldGraphState state, int numberOfThreads) {
+                                    ScaffoldNetwork wholeNetwork, ScaffoldGraphState state, Set<TileSection> expandedSections, int numberOfThreads) {
     }
     //</editor-fold>
     //
@@ -230,9 +258,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private static final int NUMBER_OF_NAMED_MOLECULES_IN_TOOLTIP = 60;
     /**
-     * Number of drawings kept for the window in addition to the node limit and the tiles of the separate area, so that
-     * the drawings of the shown graph and of the separate area stay while the minimum or the selection changes, but
-     * bounded, since every drawing takes about 220 KB (see {@link #getNumberOfKeptImages(int)}).
+     * Number of drawings kept for the window in addition to the node limit and the tiles of the sections, so that the
+     * drawings of the shown graph and of its sections stay while the minimum or the selection changes, but bounded, since
+     * every drawing takes about 220 KB (see {@link #getNumberOfKeptImages(int)}).
      */
     private static final int NUMBER_OF_EXTRA_KEPT_IMAGES = 100;
     /**
@@ -288,6 +316,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * scaffolds and graphs, a changed check box updates the choices of the open window.
      */
     private final ListChangeListener<MoleculeDataModel> moleculeListListener;
+    /**
+     * Sections below the graph that are expanded; kept for as long as the application runs, not saved.
+     */
+    private final EnumSet<TileSection> expandedSections;
     //</editor-fold>
     //
     //<editor-fold desc="private class variables" defaultstate="collapsed">
@@ -344,6 +376,14 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private Task<Calculation> runningTask;
     /**
+     * Running background drawing of the molecules of a section that was expanded, null if none.
+     */
+    private Task<Void> drawingTask;
+    /**
+     * Sections shown below the graph, in the order of the graph area; empty if none.
+     */
+    private List<TileSection> shownSections;
+    /**
      * Graph type and selection of the running calculation, null if none.
      */
     private ScaffoldGraphState.GraphKey runningKey;
@@ -399,6 +439,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         this.settings = List.of(this.graphTypeSetting, this.imageExtentSetting, this.scaffoldModeSetting);
         this.moleculeList = List.of();
         this.shownRowIndices = new int[0];
+        this.expandedSections = EnumSet.noneOf(TileSection.class);
+        this.shownSections = List.of();
         this.moleculeListListener = aChange -> {
             boolean tmpIsReplaced = false;
             while (aChange.next()) {
@@ -634,7 +676,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * that only update the minimum field, the build button and the notice (see {@link #updateChoices()}); the build
      * button and Enter in the minimum field build the graph of the choices; the cancel button cancels the running
      * calculation; the save button saves the visible part or the whole graph; a double click on a scaffold or a molecule
-     * opens the molecules; the context menus and the link show the network of one scaffold and the whole network again.
+     * opens the molecules; the context menus and the link show the network of one scaffold and the whole network again;
+     * a click on the caption of a section expands or collapses it.
      */
     private void addControlListeners() {
         this.updateHint();
@@ -681,6 +724,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         tmpGraphPane.setShowScaffoldNetworkAction(this::showNetworkOfScaffold);
         tmpGraphPane.setShowWholeNetworkAction(this::showWholeNetwork);
         tmpGraphPane.setShowTileMoleculesAction(this::showMoleculesOfTile);
+        tmpGraphPane.setToggleSectionAction(this::toggleSection);
     }
     //
     /**
@@ -907,7 +951,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Sets the sentence on how to read the graph of the shown type (without graph, of the chosen type) and the help in
      * its tooltip: zoom, move and double
      * click, the difference of the numbers of tree and network, the fill by frequency, the network of one scaffold, the
-     * molecules without ring system, and that the scaffolds are determined from the selected molecules without
+     * sections of the molecules that are not part of the graph, and that the scaffolds are determined from the selected molecules without
      * stereochemistry and independent of the settings of the fragmenter.
      */
     private void updateHint() {
@@ -961,8 +1005,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Saves an image of the graph as PNG file in a background thread, like the screenshot of the overview (see
      * {@link OverviewViewController#showPngSaveDialog} and {@link OverviewViewController#createSnapshotWriteThread}):
      * the visible part of the graph area or the whole graph independent of the zoom (see
-     * {@link ScaffoldGraphPane#createWholeGraphSnapshot()}), with the separate area of the molecules without ring system;
-     * what is shown, also the network of one scaffold. Does nothing without graph. The directory of the chosen file
+     * {@link ScaffoldGraphPane#createWholeGraphSnapshot()}), with the sections below the graph as they are shown,
+     * collapsed or expanded; what is shown, also the network of one scaffold. Does nothing without graph. The directory of the chosen file
      * becomes the new recent directory if it can be stored, otherwise the previous one is kept and the file is written
      * anyway (e.g. a protected folder on macOS).
      */
@@ -1028,7 +1072,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         tmpState.clearFocusIfMissing(tmpWholeNetwork);
         int tmpMinimum = tmpState.getMinimum(aKey, tmpWholeTree, tmpWholeNetwork);
         List<String> tmpNeededSmiles = ScaffoldGraphViewController.getNeededSmiles(tmpState, tmpWholeTree, tmpWholeNetwork, tmpMinimum,
-                this.getMolecules(aKey));
+                this.getMolecules(aKey), this.expandedSections);
         //get, unlike containsKey, refreshes the access order of the kept drawings, so that the shown ones are kept
         if (!tmpNeededSmiles.stream().allMatch(aSmiles -> this.imageMap.get(aSmiles) != null)) {
             return false;
@@ -1060,7 +1104,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         boolean tmpIsTree = aKey.type() == ScaffoldGraphState.GraphType.TREE;
         int tmpNumberOfThreads = Math.max(1, this.settingsContainer.getNumberOfTasksForFragmentationSetting());
         this.startCalculation(new CalculationInput(aKey, this.getMolecules(aKey), tmpIsTree ? this.treeMap.get(aKey) : null,
-                tmpIsTree ? null : this.networkMap.get(aKey), this.state.copyFor(aKey), tmpNumberOfThreads));
+                tmpIsTree ? null : this.networkMap.get(aKey), this.state.copyFor(aKey), EnumSet.copyOf(this.expandedSections), tmpNumberOfThreads));
     }
     //
     /**
@@ -1217,8 +1261,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                 ScaffoldGraphState tmpState = anInput.state();
                 tmpState.clearFocusIfMissing(tmpWholeNetwork);
                 int tmpMinimum = tmpState.getMinimum(anInput.key(), tmpWholeTree, tmpWholeNetwork);
-                List<String> tmpMissingList = ScaffoldGraphViewController.getNeededSmiles(tmpState, tmpWholeTree, tmpWholeNetwork, tmpMinimum, tmpMolecules)
-                        .stream().filter(aSmiles -> tmpImageMap.get(aSmiles) == null).toList();
+                List<String> tmpMissingList = ScaffoldGraphViewController.getNeededSmiles(tmpState, tmpWholeTree, tmpWholeNetwork, tmpMinimum, tmpMolecules,
+                        anInput.expandedSections()).stream().filter(aSmiles -> tmpImageMap.get(aSmiles) == null).toList();
                 AtomicInteger tmpDone = new AtomicInteger();
                 tmpMissingList.parallelStream().forEach(aSmiles -> {
                     if (!this.isCancelled()) {
@@ -1244,11 +1288,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Shows the given graph of the selection with its information lines and the separate area of the molecules without
-     * ring system, makes it the shown graph of the state (see
+     * Shows the given graph of the selection with its information lines and the sections of the molecules that are not
+     * part of it (none in the network of one scaffold), makes it the shown graph of the state (see
      * {@link ScaffoldGraphState#showGraph(ScaffoldGraphState.GraphKey, ScaffoldTree, ScaffoldNetwork)}), which gives its
      * minimum, and updates the controls; if the choices are those of the shown graph, the minimum field shows the minimum
-     * used. In the network, the network of one scaffold is shown if one is chosen.
+     * used. In the network, the network of one scaffold is shown if one is chosen. If only the sections differ from the
+     * shown ones, e.g. since one was expanded meanwhile, only they are replaced, so that zoom and position are kept.
      *
      * @param aKey graph type and selection
      * @param aWholeTree whole tree of the selection, null for a network
@@ -1267,65 +1312,193 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         boolean tmpIsFocused = tmpLineage != null;
         int tmpShownFocusIndex = tmpIsFocused ? tmpShownNetwork.indexOf(this.state.getFocusedSmiles()) : -1;
         List<String> tmpShownSmiles = ScaffoldGraphViewController.getSmiles(tmpShownTree, tmpShownNetwork);
-        int[] tmpAcyclic = aWholeTree != null ? aWholeTree.getAcyclicMoleculeIndices() : aWholeNetwork.getAcyclicMoleculeIndices();
         boolean tmpIsWholeGraphEmpty = aWholeTree != null ? aWholeTree.getNodes().isEmpty() : aWholeNetwork.getNodes().isEmpty();
-        ScaffoldGraphPane.TileArea tmpTileArea = tmpIsFocused ? null : this.createTileArea(tmpAcyclic);
+        List<TileSection> tmpSections = tmpIsFocused ? List.of() : ScaffoldGraphViewController.getSections(aWholeTree, aWholeNetwork);
+        List<ScaffoldGraphPane.TileArea> tmpTileAreas = this.createTileAreas(tmpSections, aWholeTree, aWholeNetwork, aKey.moleculeRingLimit());
         String tmpLimit = ScaffoldGraphViewController.getLimitLine(tmpShownTree, tmpShownNetwork);
-        if (tmpIsWholeGraphEmpty && tmpTileArea == null) {
+        if (tmpIsWholeGraphEmpty && tmpTileAreas.isEmpty()) {
             this.view.showMessage(Message.get("ScaffoldGraphView.noScaffold.text"));
-        } else if (tmpShownSmiles.isEmpty() && !tmpIsWholeGraphEmpty && tmpTileArea == null) {
+        } else if (tmpShownSmiles.isEmpty() && !tmpIsWholeGraphEmpty && tmpTileAreas.isEmpty()) {
             this.view.showMessage(String.format(Message.get("ScaffoldGraphView.noFrequentScaffold.text"), tmpMinimum));
         } else {
             if (tmpShownSmiles.isEmpty() && !tmpIsWholeGraphEmpty) {
                 tmpLimit = String.format(Message.get("ScaffoldGraphView.noFrequentScaffold.text"), tmpMinimum);
             }
             ScaffoldGraphPane tmpGraphPane = this.view.getGraphPane();
-            boolean tmpIsAreaChanged = !Objects.equals(tmpTileArea == null ? null : tmpTileArea.tiles().size(),
-                    tmpGraphPane.getTileArea() == null ? null : tmpGraphPane.getTileArea().tiles().size());
-            //drawn again only if the shown scaffolds change, so that zoom and selection are kept otherwise
-            if (!tmpIsSameKey || tmpIsAreaChanged || !tmpShownSmiles.equals(ScaffoldGraphViewController.getSmiles(tmpGraphPane.getTree(), tmpGraphPane.getNetwork()))
+            //drawn again only if the shown scaffolds change, so that zoom and selection are kept otherwise; the sections
+            // of one key differ only in what is expanded and drawn
+            if (!tmpIsSameKey || !tmpShownSmiles.equals(ScaffoldGraphViewController.getSmiles(tmpGraphPane.getTree(), tmpGraphPane.getNetwork()))
                     || tmpIsFocused != tmpGraphPane.isScaffoldNetworkShown() || tmpShownFocusIndex != tmpGraphPane.getFocusedIndex()
                     || !tmpGraphPane.isShowingContent()) {
                 this.view.setMessage(null);
                 if (tmpShownNetwork != null) {
-                    tmpGraphPane.showNetwork(tmpShownNetwork, this.imageMap::get, tmpIsFocused, tmpShownFocusIndex, tmpTileArea);
+                    tmpGraphPane.showNetwork(tmpShownNetwork, this.imageMap::get, tmpIsFocused, tmpShownFocusIndex, tmpTileAreas);
                 } else {
-                    tmpGraphPane.showTree(tmpShownTree.getNodes().isEmpty() ? null : tmpShownTree, this.imageMap::get, tmpTileArea);
+                    tmpGraphPane.showTree(tmpShownTree.getNodes().isEmpty() ? null : tmpShownTree, this.imageMap::get, tmpTileAreas);
                 }
+            } else if (!tmpTileAreas.equals(tmpGraphPane.getTileAreas())) {
+                tmpGraphPane.setTileAreas(tmpTileAreas);
             }
+            this.shownSections = tmpSections;
         }
         String tmpSummary = aWholeTree != null ? this.getTreeSummary(aWholeTree, tmpShownTree, tmpMinimum)
                 : this.getNetworkSummary(aWholeNetwork, tmpShownNetwork, tmpMinimum);
         this.view.setInformation(new ScaffoldGraphView.Information(tmpSummary, this.getFocusLine(aWholeNetwork, tmpLineage, tmpShownNetwork),
-                this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getLeftOutLine(aWholeTree, aWholeNetwork, aKey.moleculeRingLimit()),
-                this.getReducedLine(aWholeNetwork), tmpLimit));
+                this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getReducedLine(aWholeNetwork), tmpLimit));
         this.view.getSaveImageButton().setDisable(!this.view.getGraphPane().isShowingContent());
         this.updateBuildControls();
     }
     //
     /**
-     * Returns the separate area of the given molecules without ring system: the caption with their number and share, and
-     * a tile with drawing and name of each molecule that gets one (see {@link TileGridLayout}).
+     * Returns the content of the given sections of the shown graph: the caption with the number and share of their
+     * molecules and its tooltip, and, for an expanded section, a tile with drawing and name of each molecule that gets
+     * one (see {@link TileGridLayout}); a drawing that is not made yet is null.
      *
-     * @param anAcyclicIndices indices of the molecules without ring system in the shown selection
-     * @return area, null if there is no such molecule
+     * @param aSections sections in the order in which they are shown, each with molecules
+     * @param aWholeTree whole tree of the shown graph, null for a network
+     * @param aWholeNetwork whole network of the shown graph, null for a tree
+     * @param aRingLimit maximum number of rings of a molecule with which the graph was built
+     * @return sections in the given order
      */
-    private ScaffoldGraphPane.TileArea createTileArea(int[] anAcyclicIndices) {
-        if (anAcyclicIndices.length == 0) {
-            return null;
+    private List<ScaffoldGraphPane.TileArea> createTileAreas(List<TileSection> aSections, ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork,
+                                                             int aRingLimit) {
+        List<ScaffoldGraphPane.TileArea> tmpAreas = new ArrayList<>(aSections.size());
+        for (TileSection tmpSection : aSections) {
+            int[] tmpIndices = ScaffoldGraphViewController.getSectionMoleculeIndices(tmpSection, aWholeTree, aWholeNetwork);
+            boolean tmpIsExpanded = this.expandedSections.contains(tmpSection);
+            int tmpNumberOfTiles = tmpIsExpanded ? TileGridLayout.getNumberOfMoleculeTiles(tmpIndices.length, ScaffoldGraphState.SECTION_TILE_LIMIT) : 0;
+            List<ScaffoldGraphPane.Tile> tmpTiles = new ArrayList<>(tmpNumberOfTiles);
+            for (int k = 0; k < tmpNumberOfTiles; k++) {
+                MoleculeDataModel tmpMolecule = this.moleculeList.get(this.shownRowIndices[tmpIndices[k]]);
+                tmpTiles.add(new ScaffoldGraphPane.Tile(tmpMolecule.getName(), String.format(Message.get("ScaffoldGraphView.section.tile.tooltip"),
+                        tmpMolecule.getName(), tmpMolecule.getUniqueSmiles()), this.imageMap.get(tmpMolecule.getUniqueSmiles())));
+            }
+            double tmpPercent = 100.0 * tmpIndices.length / Math.max(1, this.shownRowIndices.length);
+            String tmpCount = ScaffoldGraphViewController.count(tmpIndices.length, "molecules");
+            String tmpCaption;
+            String tmpTooltip;
+            if (tmpSection == TileSection.NO_RING_SYSTEM) {
+                tmpCaption = String.format(Locale.getDefault(), Message.get("ScaffoldGraphView.noRingSystem.caption.text"), tmpCount, tmpPercent);
+                tmpTooltip = Message.get("ScaffoldGraphView.noRingSystem.caption.tooltip");
+            } else {
+                tmpCaption = String.format(Locale.getDefault(), Message.get("ScaffoldGraphView.moreRings.caption.text"), aRingLimit, tmpCount, tmpPercent);
+                tmpTooltip = String.format(Locale.getDefault(), Message.get("ScaffoldGraphView.moreRings.caption.tooltip"), aRingLimit);
+            }
+            tmpAreas.add(new ScaffoldGraphPane.TileArea(tmpCaption, tmpTooltip, tmpTiles, tmpIndices.length, ScaffoldGraphState.SECTION_TILE_LIMIT,
+                    tmpIsExpanded));
         }
-        int tmpNumberOfTiles = TileGridLayout.getNumberOfMoleculeTiles(anAcyclicIndices.length, ScaffoldGraphState.NO_RING_SYSTEM_TILE_LIMIT);
-        List<ScaffoldGraphPane.Tile> tmpTiles = new ArrayList<>(tmpNumberOfTiles);
-        for (int k = 0; k < tmpNumberOfTiles; k++) {
-            MoleculeDataModel tmpMolecule = this.moleculeList.get(this.shownRowIndices[anAcyclicIndices[k]]);
-            tmpTiles.add(new ScaffoldGraphPane.Tile(tmpMolecule.getName(), String.format(Message.get("ScaffoldGraphView.noRingSystem.tile.tooltip"),
-                    tmpMolecule.getName(), tmpMolecule.getUniqueSmiles()), this.imageMap.get(tmpMolecule.getUniqueSmiles())));
+        return tmpAreas;
+    }
+    //
+    /**
+     * Expands or collapses the given section of the shown graph (see {@link #updateSections(boolean)}); the choice is
+     * kept for other graphs as well.
+     *
+     * @param aSectionIndex index of the section in the graph area
+     */
+    private void toggleSection(int aSectionIndex) {
+        if (!this.isWindowShowing() || aSectionIndex < 0 || aSectionIndex >= this.shownSections.size()) {
+            return;
         }
-        double tmpPercent = 100.0 * anAcyclicIndices.length / Math.max(1, this.shownRowIndices.length);
-        String tmpCaption = String.format(Locale.getDefault(), Message.get("ScaffoldGraphView.noRingSystem.caption.text"),
-                ScaffoldGraphViewController.count(anAcyclicIndices.length, "molecules"), tmpPercent);
-        return new ScaffoldGraphPane.TileArea(tmpCaption, Message.get("ScaffoldGraphView.noRingSystem.caption.tooltip"), tmpTiles,
-                anAcyclicIndices.length, ScaffoldGraphState.NO_RING_SYSTEM_TILE_LIMIT);
+        TileSection tmpSection = this.shownSections.get(aSectionIndex);
+        if (!this.expandedSections.remove(tmpSection)) {
+            this.expandedSections.add(tmpSection);
+        }
+        this.updateSections(true);
+    }
+    //
+    /**
+     * Gives the sections of the shown graph to the graph area again, e.g. after one was expanded or collapsed or the
+     * drawings of an expanded one were made, which lays out only them again, without moving the graph or changing zoom
+     * and position. A tile whose drawing is not made yet shows only the name of its molecule; if asked to, the missing
+     * drawings of the expanded sections are made in the background (see {@link #startDrawing}). Does nothing without
+     * shown sections, e.g. in the network of one scaffold.
+     *
+     * @param anIsDrawingStarted true to start the drawing of the missing drawings of the expanded sections
+     */
+    private void updateSections(boolean anIsDrawingStarted) {
+        ScaffoldGraphState.GraphKey tmpKey = this.state.getShownKey();
+        if (!this.isWindowShowing() || tmpKey == null || this.view.getGraphPane().getTileAreas().isEmpty()) {
+            return;
+        }
+        boolean tmpIsTree = tmpKey.type() == ScaffoldGraphState.GraphType.TREE;
+        ScaffoldTree tmpTree = tmpIsTree ? this.treeMap.get(tmpKey) : null;
+        ScaffoldNetwork tmpNetwork = tmpIsTree ? null : this.networkMap.get(tmpKey);
+        if (tmpTree == null && tmpNetwork == null) {
+            return;
+        }
+        List<TileSection> tmpSections = ScaffoldGraphViewController.getSections(tmpTree, tmpNetwork);
+        this.view.getGraphPane().setTileAreas(this.createTileAreas(tmpSections, tmpTree, tmpNetwork, tmpKey.moleculeRingLimit()));
+        this.shownSections = tmpSections;
+        if (anIsDrawingStarted) {
+            List<String> tmpMissingList = ScaffoldGraphViewController.getTileSmiles(tmpTree, tmpNetwork, this.getMolecules(tmpKey), this.expandedSections)
+                    .stream().filter(aSmiles -> this.imageMap.get(aSmiles) == null).distinct().toList();
+            if (!tmpMissingList.isEmpty()) {
+                this.startDrawing(tmpKey, tmpMissingList);
+            }
+        }
+    }
+    //
+    /**
+     * Makes the given drawings of the molecules of expanded sections in the background, with as many threads as the
+     * setting of the number of tasks for the fragmentation allows, and shows the sections again when they are done, if
+     * the graph of the given key is still shown. A running drawing is cancelled; what it has drawn is kept.
+     *
+     * @param aKey key of the shown graph
+     * @param aSmilesList unique SMILES of the molecules to draw
+     */
+    private void startDrawing(ScaffoldGraphState.GraphKey aKey, List<String> aSmilesList) {
+        if (this.drawingTask != null) {
+            this.drawingTask.cancel(true);
+        }
+        Map<String, Image> tmpImageMap = this.imageMap;
+        int tmpNumberOfThreads = Math.max(1, this.settingsContainer.getNumberOfTasksForFragmentationSetting());
+        Task<Void> tmpTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                ForkJoinPool tmpPool = new ForkJoinPool(tmpNumberOfThreads);
+                try {
+                    tmpPool.submit(() -> aSmilesList.parallelStream().forEach(aSmiles -> {
+                        if (!this.isCancelled() && tmpImageMap.get(aSmiles) == null) {
+                            tmpImageMap.put(aSmiles, ScaffoldGraphViewController.depictStructure(aSmiles));
+                        }
+                    })).get();
+                } catch (InterruptedException anException) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException anException) {
+                    throw anException.getCause() instanceof Exception tmpCause ? tmpCause : anException;
+                } finally {
+                    tmpPool.shutdown();
+                }
+                return null;
+            }
+        };
+        this.drawingTask = tmpTask;
+        tmpTask.setOnSucceeded(anEvent -> {
+            if (this.drawingTask != tmpTask) {
+                return;
+            }
+            this.drawingTask = null;
+            if (aKey.equals(this.state.getShownKey())) {
+                this.updateSections(false);
+            }
+        });
+        tmpTask.setOnCancelled(anEvent -> {
+            if (this.drawingTask == tmpTask) {
+                this.drawingTask = null;
+            }
+        });
+        tmpTask.setOnFailed(anEvent -> {
+            if (this.drawingTask == tmpTask) {
+                this.drawingTask = null;
+            }
+            Throwable tmpCause = tmpTask.getException();
+            ScaffoldGraphViewController.LOGGER.log(Level.WARNING, String.valueOf(tmpCause), tmpCause);
+        });
+        Thread tmpThread = new Thread(tmpTask, "ScaffoldGraph_Drawing_Thread");
+        tmpThread.setDaemon(true);
+        tmpThread.setUncaughtExceptionHandler(LogUtil.getUncaughtExceptionHandler());
+        tmpThread.start();
     }
     //
     /**
@@ -1421,26 +1594,6 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Returns the line on the molecules left out because they have more rings than the maximum of the preferences, whose
-     * scaffolds were not determined; like the molecules without valid scaffold, they count for the number of molecules.
-     *
-     * @param aWholeTree whole tree, null for a network
-     * @param aWholeNetwork whole network, null for a tree
-     * @param aRingLimit maximum number of rings of a molecule with which the graph was built
-     * @return line with more of their names in its tooltip, null if there are none
-     */
-    private ScaffoldGraphView.Line getLeftOutLine(ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork, int aRingLimit) {
-        int[] tmpLeftOut = aWholeTree != null ? aWholeTree.getLeftOutMoleculeIndices() : aWholeNetwork.getLeftOutMoleculeIndices();
-        if (tmpLeftOut.length == 0) {
-            return null;
-        }
-        String tmpCount = ScaffoldGraphViewController.count(tmpLeftOut.length, "molecules");
-        return new ScaffoldGraphView.Line(String.format(Message.get("ScaffoldGraphView.leftOut.text"), tmpCount, aRingLimit,
-                this.joinNames(tmpLeftOut, ScaffoldGraphViewController.NUMBER_OF_NAMED_MOLECULES)), String.format(Message.get("ScaffoldGraphView.leftOut.text"),
-                tmpCount, aRingLimit, this.joinNames(tmpLeftOut, ScaffoldGraphViewController.NUMBER_OF_NAMED_MOLECULES_IN_TOOLTIP)));
-    }
-    //
-    /**
      * Returns the line on the molecules that contribute only their scaffold tree chain to the network, because they have
      * too many rings or their network could not be enumerated.
      *
@@ -1509,25 +1662,36 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Opens the molecule of the given tile of the separate area in an overview window, or all molecules without ring
-     * system.
+     * Opens the molecule of the given tile of a section in an overview window, or all molecules of the section.
      *
-     * @param aTileIndex index of the tile, -1 for all molecules of the area
+     * @param aSectionIndex index of the section in the graph area
+     * @param aTileIndex index of the tile in the section, -1 for all molecules of the section
      */
-    private void showMoleculesOfTile(int aTileIndex) {
+    private void showMoleculesOfTile(int aSectionIndex, int aTileIndex) {
         ScaffoldGraphState.GraphKey tmpKey = this.state.getShownKey();
-        ScaffoldTree tmpTree = tmpKey == null ? null : this.treeMap.get(tmpKey);
-        ScaffoldNetwork tmpNetwork = tmpKey == null ? null : this.networkMap.get(tmpKey);
+        if (tmpKey == null || aSectionIndex < 0 || aSectionIndex >= this.shownSections.size()) {
+            return;
+        }
+        boolean tmpIsTree = tmpKey.type() == ScaffoldGraphState.GraphType.TREE;
+        ScaffoldTree tmpTree = tmpIsTree ? this.treeMap.get(tmpKey) : null;
+        ScaffoldNetwork tmpNetwork = tmpIsTree ? null : this.networkMap.get(tmpKey);
         if (tmpTree == null && tmpNetwork == null) {
             return;
         }
-        int[] tmpAcyclic = tmpTree != null ? tmpTree.getAcyclicMoleculeIndices() : tmpNetwork.getAcyclicMoleculeIndices();
-        if (aTileIndex >= tmpAcyclic.length) {
+        TileSection tmpSection = this.shownSections.get(aSectionIndex);
+        int[] tmpSectionIndices = ScaffoldGraphViewController.getSectionMoleculeIndices(tmpSection, tmpTree, tmpNetwork);
+        if (aTileIndex >= tmpSectionIndices.length) {
             return;
         }
-        int[] tmpIndices = aTileIndex < 0 ? tmpAcyclic : new int[] {tmpAcyclic[aTileIndex]};
-        String tmpTitle = aTileIndex < 0 ? Message.get("ScaffoldGraphView.noRingSystem.overview.title")
-                : this.moleculeList.get(this.shownRowIndices[tmpIndices[0]]).getName();
+        int[] tmpIndices = aTileIndex < 0 ? tmpSectionIndices : new int[] {tmpSectionIndices[aTileIndex]};
+        String tmpTitle;
+        if (aTileIndex >= 0) {
+            tmpTitle = this.moleculeList.get(this.shownRowIndices[tmpIndices[0]]).getName();
+        } else if (tmpSection == TileSection.NO_RING_SYSTEM) {
+            tmpTitle = Message.get("ScaffoldGraphView.noRingSystem.overview.title");
+        } else {
+            tmpTitle = String.format(Message.get("ScaffoldGraphView.moreRings.overview.title"), tmpKey.moleculeRingLimit());
+        }
         this.openOverview(tmpTitle, tmpIndices);
     }
     //
@@ -1616,7 +1780,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Releases what the window holds when it is closed: cancels its running calculation and forgets the window. The
+     * Releases what the window holds when it is closed: cancels its running calculation and drawing and forgets the
+     * window; which sections are expanded is kept. The
      * molecules, the built graphs, the state with the shown graph and the drawings of the shown graph are kept, so that
      * a reopened window can show it again without calculation (see {@link #showOnOpening()}); the other drawings are
      * discarded. The cached scaffolds of the calculator and the settings are kept as well.
@@ -1626,6 +1791,11 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             this.runningTask.cancel(true);
             this.runningTask = null;
         }
+        if (this.drawingTask != null) {
+            this.drawingTask.cancel(true);
+            this.drawingTask = null;
+        }
+        this.shownSections = List.of();
         this.runningKey = null;
         this.isUpdateScheduled = false;
         this.isCalculationCancelled = false;
@@ -1652,7 +1822,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             return;
         }
         List<String> tmpNeededSmiles = ScaffoldGraphViewController.getNeededSmiles(this.state, tmpTree, tmpNetwork, this.state.getShownMinimum(),
-                this.getMolecules(tmpKey));
+                this.getMolecules(tmpKey), this.expandedSections);
         this.imageMap.keySet().retainAll(tmpNeededSmiles);
     }
     //
@@ -1696,27 +1866,81 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
      * Returns the unique SMILES of the scaffolds and molecules whose drawings are needed to show a whole graph with the
-     * given minimum: the shown scaffolds and, unless the network of one scaffold is shown, the molecules without ring
-     * system that get a tile.
+     * given minimum: the shown scaffolds and, unless the network of one scaffold is shown, the molecules of the expanded
+     * sections that get a tile; a collapsed section needs none.
      *
      * @param aState display state with the focus
      * @param aWholeTree whole tree, null for a network
      * @param aWholeNetwork whole network, null for a tree
      * @param aMinimum minimum number of molecules per shown scaffold
      * @param aMolecules selected molecules of the graph
+     * @param anExpandedSections expanded sections
      * @return unique SMILES of the needed drawings
      */
     private static List<String> getNeededSmiles(ScaffoldGraphState aState, ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork, int aMinimum,
-                                                List<MoleculeDataModel> aMolecules) {
+                                                List<MoleculeDataModel> aMolecules, Set<TileSection> anExpandedSections) {
         List<String> tmpSmiles = new ArrayList<>(aState.getShownSmiles(aWholeTree, aWholeNetwork, aMinimum));
         if (aState.selectLineage(aWholeNetwork) == null) {
-            int[] tmpAcyclic = aWholeTree != null ? aWholeTree.getAcyclicMoleculeIndices() : aWholeNetwork.getAcyclicMoleculeIndices();
-            int tmpNumberOfTiles = TileGridLayout.getNumberOfMoleculeTiles(tmpAcyclic.length, ScaffoldGraphState.NO_RING_SYSTEM_TILE_LIMIT);
+            tmpSmiles.addAll(ScaffoldGraphViewController.getTileSmiles(aWholeTree, aWholeNetwork, aMolecules, anExpandedSections));
+        }
+        return tmpSmiles;
+    }
+    //
+    /**
+     * Returns the unique SMILES of the molecules of the given expanded sections of a whole graph that get a tile.
+     *
+     * @param aWholeTree whole tree, null for a network
+     * @param aWholeNetwork whole network, null for a tree
+     * @param aMolecules selected molecules of the graph
+     * @param anExpandedSections expanded sections
+     * @return unique SMILES of the molecules with tile, in the order of the sections and tiles
+     */
+    private static List<String> getTileSmiles(ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork, List<MoleculeDataModel> aMolecules,
+                                              Set<TileSection> anExpandedSections) {
+        List<String> tmpSmiles = new ArrayList<>();
+        for (TileSection tmpSection : ScaffoldGraphViewController.getSections(aWholeTree, aWholeNetwork)) {
+            if (!anExpandedSections.contains(tmpSection)) {
+                continue;
+            }
+            int[] tmpIndices = ScaffoldGraphViewController.getSectionMoleculeIndices(tmpSection, aWholeTree, aWholeNetwork);
+            int tmpNumberOfTiles = TileGridLayout.getNumberOfMoleculeTiles(tmpIndices.length, ScaffoldGraphState.SECTION_TILE_LIMIT);
             for (int k = 0; k < tmpNumberOfTiles; k++) {
-                tmpSmiles.add(aMolecules.get(tmpAcyclic[k]).getUniqueSmiles());
+                tmpSmiles.add(aMolecules.get(tmpIndices[k]).getUniqueSmiles());
             }
         }
         return tmpSmiles;
+    }
+    //
+    /**
+     * Returns the sections of a whole graph that have molecules, in the order in which they are shown.
+     *
+     * @param aWholeTree whole tree, null for a network
+     * @param aWholeNetwork whole network, null for a tree
+     * @return sections with molecules, empty if none
+     */
+    private static List<TileSection> getSections(ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork) {
+        List<TileSection> tmpSections = new ArrayList<>(TileSection.values().length);
+        for (TileSection tmpSection : TileSection.values()) {
+            if (ScaffoldGraphViewController.getSectionMoleculeIndices(tmpSection, aWholeTree, aWholeNetwork).length > 0) {
+                tmpSections.add(tmpSection);
+            }
+        }
+        return tmpSections;
+    }
+    //
+    /**
+     * Returns the indices of the molecules of the given section of a whole graph.
+     *
+     * @param aSection section
+     * @param aWholeTree whole tree, null for a network
+     * @param aWholeNetwork whole network, null for a tree
+     * @return indices of the molecules in the selection of the graph, in ascending order
+     */
+    private static int[] getSectionMoleculeIndices(TileSection aSection, ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork) {
+        return switch (aSection) {
+            case NO_RING_SYSTEM -> aWholeTree != null ? aWholeTree.getAcyclicMoleculeIndices() : aWholeNetwork.getAcyclicMoleculeIndices();
+            case MORE_RINGS -> aWholeTree != null ? aWholeTree.getLeftOutMoleculeIndices() : aWholeNetwork.getLeftOutMoleculeIndices();
+        };
     }
     //
     /**
@@ -1826,14 +2050,14 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Returns the number of drawings kept for the window: as many as the given node limit and the tiles of the separate
-     * area need, and {@link #NUMBER_OF_EXTRA_KEPT_IMAGES} more.
+     * Returns the number of drawings kept for the window: as many as the given node limit and the tiles of all sections,
+     * expanded, need, and {@link #NUMBER_OF_EXTRA_KEPT_IMAGES} more.
      *
      * @param aNodeLimit largest number of shown scaffolds
      * @return number of kept drawings
      */
     private static int getNumberOfKeptImages(int aNodeLimit) {
-        return aNodeLimit + ScaffoldGraphState.NO_RING_SYSTEM_TILE_LIMIT + ScaffoldGraphViewController.NUMBER_OF_EXTRA_KEPT_IMAGES;
+        return aNodeLimit + TileSection.values().length * ScaffoldGraphState.SECTION_TILE_LIMIT + ScaffoldGraphViewController.NUMBER_OF_EXTRA_KEPT_IMAGES;
     }
     //
     /**
