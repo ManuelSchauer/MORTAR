@@ -140,7 +140,12 @@ public class OverviewViewController implements IViewToolController {
         /**
          * Enum value for the molecules of a cluster as data source, the representative of the cluster first.
          */
-        CLUSTER;
+        CLUSTER,
+        /**
+         * Enum value for a part of the molecules of a cluster as data source, e.g. those that contain a fragment; no
+         * structure is highlighted.
+         */
+        CLUSTER_SELECTION;
     }
     //</editor-fold>
     //
@@ -299,6 +304,16 @@ public class OverviewViewController implements IViewToolController {
      */
     private String structureOpenActionText;
     /**
+     * Action called with the index of a structure by the context menu entry with the text
+     * {@link #structureClosingActionText} after the overview view was closed, e.g. showing the profile of a cluster;
+     * null if there is none.
+     */
+    private IntConsumer structureClosingAction;
+    /**
+     * Text of the context menu entry of the {@link #structureClosingAction}.
+     */
+    private String structureClosingActionText;
+    /**
      * Context menu for the structure images.
      */
     private ContextMenu structureContextMenu;
@@ -438,9 +453,10 @@ public class OverviewViewController implements IViewToolController {
     //</editor-fold>
     /**
      * Initializes and opens the overview view with a label below every structure, optionally a bar behind every label,
-     * and an action on a double click and in the context menu, e.g. for the representatives of the clusters of a
-     * clustering, where the label tells the cluster size, the bar shows the size relative to the largest cluster, and the
-     * action opens the molecules of the cluster. The labels, bars and action only belong to this opening of the view.
+     * an action on a double click and in the context menu, and a further context menu action that is called after the
+     * view was closed, e.g. for the representatives of the clusters of a clustering, where the label tells the cluster
+     * size, the bar shows the size relative to the largest cluster, the action opens the molecules of the cluster and
+     * the closing action shows its profile. The labels, bars and actions only belong to this opening of the view.
      *
      * @param aMainStage Stage that is to be the owner of the overview view's stage
      * @param aDataSource Source of the data to be shown in the overview view
@@ -453,6 +469,11 @@ public class OverviewViewController implements IViewToolController {
      * @param aStructureOpenAction action called with the index of a structure on a double click and by a context menu
      *                             entry; may be null
      * @param aStructureOpenActionText text of the context menu entry of the action; may be null if there is no action
+     * @param aStructureClosingAction action called with the index of a structure by a further context menu entry after
+     *                                the overview view was closed, e.g. showing the profile of a cluster in another
+     *                                window; may be null
+     * @param aStructureClosingActionText text of the context menu entry of the closing action; may be null if there is
+     *                                    no closing action
      * @throws NullPointerException if the stage, data source, molecule list, label list or a label is null
      * @throws IllegalArgumentException if the label or fraction list has a different size than the molecule list or a
      *                                  label has no alternative
@@ -465,7 +486,9 @@ public class OverviewViewController implements IViewToolController {
             List<String[]> aStructureLabelList,
             List<Double> aStructureBarFractionList,
             IntConsumer aStructureOpenAction,
-            String aStructureOpenActionText)
+            String aStructureOpenActionText,
+            IntConsumer aStructureClosingAction,
+            String aStructureClosingActionText)
             throws NullPointerException, IllegalArgumentException {
         Objects.requireNonNull(aMoleculeDataModelList, "aMoleculeDataModelList (list of MoleculeDataModel instances) is null");
         Objects.requireNonNull(aStructureLabelList, "aStructureLabelList is null");
@@ -483,12 +506,16 @@ public class OverviewViewController implements IViewToolController {
             this.structureBarFractionList = aStructureBarFractionList;
             this.structureOpenAction = aStructureOpenAction;
             this.structureOpenActionText = aStructureOpenActionText;
+            this.structureClosingAction = aStructureClosingAction;
+            this.structureClosingActionText = aStructureClosingActionText;
             this.initializeAndShowOverviewView(aMainStage, aDataSource, aTabName, aMoleculeDataModelList);
         } finally {
             this.structureLabelList = null;
             this.structureBarFractionList = null;
             this.structureOpenAction = null;
             this.structureOpenActionText = null;
+            this.structureClosingAction = null;
+            this.structureClosingActionText = null;
         }
     }
     //
@@ -554,7 +581,7 @@ public class OverviewViewController implements IViewToolController {
                 this.withShowInMainViewOption = false;
                 this.withFirstStructureHighlight = false;
             }
-            case DataSources.CLUSTER -> {
+            case DataSources.CLUSTER, DataSources.CLUSTER_SELECTION -> {
                 //the tab name names the cluster, e.g. "Clustering - Molecules (12) - Cluster 3"
                 this.overviewViewTitle = (aTabName == null ? Message.get("OverviewView.titleOfDataSource.cluster") : aTabName)
                         + " - " + Message.get("OverviewView.nameOfView")
@@ -562,8 +589,8 @@ public class OverviewViewController implements IViewToolController {
                         + Message.get(aMoleculeDataModelList.size() == 1 ? "OverviewView.titleOfView.molecule"
                                 : "OverviewView.titleOfView.molecules");
                 this.withShowInMainViewOption = false;
-                //the representative is the first structure
-                this.withFirstStructureHighlight = true;
+                //the representative is the first structure of a whole cluster
+                this.withFirstStructureHighlight = aDataSource == DataSources.CLUSTER;
             }
             default -> {
                 this.setOverviewViewTitleForDefaultDataSource(aTabName, aMoleculeDataModelList.size());
@@ -1516,6 +1543,19 @@ public class OverviewViewController implements IViewToolController {
                     }
                 });
                 tmpContextMenu.getItems().add(tmpOpenActionMenuItem);
+            }
+            //given action after closing the view, e.g. showing the profile of a cluster
+            if (this.structureClosingAction != null) {
+                MenuItem tmpClosingActionMenuItem = new MenuItem(this.structureClosingActionText);
+                IntConsumer tmpAction = this.structureClosingAction;
+                tmpClosingActionMenuItem.setOnAction((ActionEvent anActionEvent) -> {
+                    if (this.cachedIndexOfStructureInMoleculeDataModelList >= 0) {
+                        int tmpIndex = this.cachedIndexOfStructureInMoleculeDataModelList;
+                        this.closeOverviewViewEvent();
+                        Platform.runLater(() -> tmpAction.accept(tmpIndex));
+                    }
+                });
+                tmpContextMenu.getItems().add(tmpClosingActionMenuItem);
             }
         }
         return tmpContextMenu;

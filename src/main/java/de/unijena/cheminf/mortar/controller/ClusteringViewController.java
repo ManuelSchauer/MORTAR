@@ -460,7 +460,7 @@ public class ClusteringViewController {
             }
             ClusteringRun tmpRun = tmpJob.getValue();
             try {
-                this.showClusteringRun(aSourceKey, aSourceDisplayName, tmpRun);
+                this.showClusteringRun(aSourceKey, aSourceDisplayName, aFragmentationName, tmpRun);
                 this.finishJob(ClusteringViewController.createResultStatusText(tmpRun));
             } catch (RuntimeException anException) {
                 this.finishJob(Message.get("Status.failed"));
@@ -969,13 +969,15 @@ public class ClusteringViewController {
      *
      * @param aSourceKey key of the source
      * @param aSourceDisplayName name of the source shown in the title
+     * @param aSourceFragmentationName name of the fragmentation whose fragments or items tab is the source, null for
+     *                                 another source
      * @param aRun clustering run
      */
-    private void showClusteringRun(String aSourceKey, String aSourceDisplayName, ClusteringRun aRun) {
+    private void showClusteringRun(String aSourceKey, String aSourceDisplayName, String aSourceFragmentationName, ClusteringRun aRun) {
         ClusteringTabController tmpController = this.clusteringTabControllerMap.get(aSourceKey);
         if (tmpController == null || !this.mainTabPane.getTabs().contains(tmpController.getTab())) {
             tmpController = new ClusteringTabController(this, this.mainStage, this.mainTabPane, this.settingsContainer, this.configuration,
-                    this.statusBarUpdater, aSourceDisplayName);
+                    this.statusBarUpdater, aSourceDisplayName, aSourceFragmentationName);
             this.clusteringTabControllerMap.put(aSourceKey, tmpController);
             this.mainTabPane.getTabs().add(tmpController.getTab());
         }

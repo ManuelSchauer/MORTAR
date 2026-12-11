@@ -96,8 +96,8 @@ import java.util.logging.Logger;
  * of the MORTAR settings directory: the general settings (aromaticity model) in {@link #CLUSTERING_SETTINGS_FILE_NAME},
  * the descriptor selection in {@link #DESCRIPTOR_SELECTION_FILE_NAME}, the user-defined descriptor presets in
  * {@link DescriptorSelection#USER_DESCRIPTOR_PRESETS_FILE_NAME}, the feature settings in
- * {@link #FEATURE_SETTINGS_FILE_NAME}, the selected algorithm in {@link #SELECTED_ALGORITHM_FILE_NAME} and the settings
- * of every algorithm in a file named {@link #ALGORITHM_SETTINGS_FILE_NAME_PREFIX} plus the name of the algorithm.
+ * {@link #FEATURE_SETTINGS_FILE_NAME}, the settings of the clustering tab (the selected algorithm and the overview after
+ * a clustering) in {@link #SELECTED_ALGORITHM_FILE_NAME} and the settings of every algorithm in a file named {@link #ALGORITHM_SETTINGS_FILE_NAME_PREFIX} plus the name of the algorithm.
  * Missing files and missing or unknown entries are tolerated: the respective settings keep their values.
  *
  * @author Manuel Schauer
@@ -176,6 +176,11 @@ public class ClusteringService {
      * Default correlation coefficient of the correlation filter.
      */
     public static final CorrelationMethodOption CORRELATION_METHOD_OPTION_DEFAULT = CorrelationMethodOption.SPEARMAN;
+    /**
+     * Default of the switch that opens the overview of the cluster representatives after every clustering shown in a
+     * clustering tab.
+     */
+    public static final boolean OPEN_OVERVIEW_AFTER_CLUSTERING_DEFAULT = true;
     //</editor-fold>
     //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
@@ -243,7 +248,8 @@ public class ClusteringService {
      */
     private final List<Property<?>> advancedFeatureFilterSettings;
     /**
-     * Settings of the clustering tab (the algorithm choice), persisted in their own file.
+     * Settings of the clustering tab (the algorithm choice and the overview after a clustering), persisted in their own
+     * file.
      */
     private final List<Property<?>> clusteringSettings;
     /**
@@ -282,6 +288,10 @@ public class ClusteringService {
      * Name of the selected clustering algorithm.
      */
     private final SimpleStringProperty selectedAlgorithmNameSetting;
+    /**
+     * Switch that opens the overview of the cluster representatives after every clustering shown in a clustering tab.
+     */
+    private final SimpleBooleanProperty openOverviewAfterClusteringSetting;
     /**
      * Available clustering algorithms by their names, in display order.
      */
@@ -366,7 +376,7 @@ public class ClusteringService {
             }
             PreferenceUtil.checkPropertiesForPreferenceRestrictions(tmpAlgorithm.settingsProperties());
         }
-        this.clusteringSettings = new ArrayList<>(1);
+        this.clusteringSettings = new ArrayList<>(2);
         this.selectedAlgorithmNameSetting = new SimpleStringProperty(this, "Clustering algorithm setting", ClusteringService.ALGORITHM_NAME_DEFAULT) {
             @Override
             public void set(String newValue) throws NullPointerException, IllegalArgumentException {
@@ -381,6 +391,9 @@ public class ClusteringService {
             }
         };
         this.registerSetting(this.clusteringSettings, this.selectedAlgorithmNameSetting, "selectedAlgorithmSetting");
+        this.openOverviewAfterClusteringSetting = new SimpleBooleanProperty(this, "Open cluster overview after clustering setting",
+                ClusteringService.OPEN_OVERVIEW_AFTER_CLUSTERING_DEFAULT);
+        this.registerSetting(this.clusteringSettings, this.openOverviewAfterClusteringSetting, "openOverviewAfterClusteringSetting");
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.settings);
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.descriptorSelection.settingsProperties());
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.featureSettings);
@@ -503,10 +516,12 @@ public class ClusteringService {
     }
     //
     /**
-     * Restores the default algorithm and the default settings of all algorithms.
+     * Restores the default algorithm, the default settings of all algorithms and the default of the overview after a
+     * clustering.
      */
     public void restoreDefaultClusteringSettings() {
         this.selectedAlgorithmNameSetting.set(ClusteringService.ALGORITHM_NAME_DEFAULT);
+        this.openOverviewAfterClusteringSetting.set(ClusteringService.OPEN_OVERVIEW_AFTER_CLUSTERING_DEFAULT);
         for (IClusteringAlgorithm tmpAlgorithm : this.algorithmMap.values()) {
             tmpAlgorithm.restoreDefaultSettings();
         }
@@ -798,13 +813,34 @@ public class ClusteringService {
     }
     //
     /**
-     * Returns the settings of the clustering tab: the algorithm choice (see {@link #selectedAlgorithmNameProperty()});
-     * the settings of every algorithm are given by the algorithm itself.
+     * Returns the settings of the clustering tab: the algorithm choice (see {@link #selectedAlgorithmNameProperty()})
+     * and the overview after a clustering (see {@link #openOverviewAfterClusteringProperty()}); the settings of every
+     * algorithm are given by the algorithm itself.
      *
      * @return unmodifiable list of settings
      */
     public List<Property<?>> clusteringSettingsProperties() {
         return Collections.unmodifiableList(this.clusteringSettings);
+    }
+    //
+    /**
+     * Returns the switch that opens the overview of the cluster representatives after every clustering shown in a
+     * clustering tab ("Cluster", "Finer", "Coarser" and a clustering taken over from the parameter scan).
+     *
+     * @return setting
+     */
+    public SimpleBooleanProperty openOverviewAfterClusteringProperty() {
+        return this.openOverviewAfterClusteringSetting;
+    }
+    //
+    /**
+     * Returns whether the overview of the cluster representatives is opened after every clustering shown in a
+     * clustering tab.
+     *
+     * @return true if switched on
+     */
+    public boolean isOverviewOpenedAfterClustering() {
+        return this.openOverviewAfterClusteringSetting.get();
     }
     //
     /**

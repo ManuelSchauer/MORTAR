@@ -95,9 +95,10 @@ import java.util.logging.Logger;
  *     <li>"Features": the fragment fingerprint (on/off, type), the transformations of the count and continuous
  *     features, the correlation filter (on/off, threshold, coefficient) and, under "Advanced", the maximum fraction of
  *     missing values.</li>
- *     <li>"Clustering": the algorithm and, under "Advanced", the settings of every available algorithm, each in a
- *     section of its own titled with the display name of the algorithm (an algorithm added to the clustering service
- *     appears without a change of this class).</li>
+ *     <li>"Clustering": the algorithm, the switch that opens the overview of the cluster representatives after a
+ *     clustering and, under "Advanced", the settings of every available algorithm, each in a section of its own titled
+ *     with the display name of the algorithm (an algorithm added to the clustering service appears without a change of
+ *     this class).</li>
  * </ul>
  * "Default" restores only the settings of the selected tab. The settings take effect for the next "Cluster"; a
  * clustering tab keeps the algorithm and preprocessing of its run for "Finer" and "Coarser".
@@ -437,8 +438,9 @@ public class ClusteringSettingsViewController {
     }
     //
     /**
-     * Creates the content of the clustering tab: the algorithm and the collapsed section "Advanced" with the settings of
-     * every available algorithm, each in a section titled with the display name of the algorithm.
+     * Creates the content of the clustering tab: the algorithm, the section "Result" with the switch that opens the
+     * overview of the cluster representatives after a clustering, and the collapsed section "Advanced" with the settings
+     * of every available algorithm, each in a section titled with the display name of the algorithm.
      *
      * @return content of the tab
      */
@@ -468,11 +470,16 @@ public class ClusteringSettingsViewController {
         VBox tmpAdvancedContent = new VBox(GuiDefinitions.GUI_SPACING_VALUE);
         tmpAdvancedContent.getChildren().addAll(tmpAdvancedNodes);
         this.clusteringAdvancedSection = new AdvancedSection(tmpAdvancedContent);
+        //bound bidirectionally by the settings view, like the other toggle switches
+        GridPane tmpResultGrid = this.settingsView.createPropertyGridPane(List.<Property<?>>of(this.clusteringService.openOverviewAfterClusteringProperty()),
+                this.clusteringService.getSettingNameToDisplayNameMap(), this.clusteringService.getSettingNameToTooltipTextMap(), new HashMap<>());
         VBox tmpContent = new VBox(GuiDefinitions.GUI_SPACING_VALUE,
                 ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.nextClustering.explanation")),
                 ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.algorithmSection.title")),
                 ClusteringSettingsViewController.createExplanationLabel(Message.get("ClusteringSettingsView.algorithmSection.explanation")),
                 tmpAlgorithmGrid,
+                ClusteringSettingsViewController.createSectionTitle(Message.get("ClusteringSettingsView.resultSection.title")),
+                tmpResultGrid,
                 this.clusteringAdvancedSection);
         tmpContent.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
         return tmpContent;

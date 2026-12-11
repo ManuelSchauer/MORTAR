@@ -262,7 +262,9 @@ class ClusteringServiceTest {
                 tmpService.correlationMethodProperty()), tmpService.featureFilterSettingsProperties());
         Assertions.assertEquals(List.of(tmpService.maximumNaNFractionProperty()), tmpService.advancedFeatureFilterSettingsProperties());
         Assertions.assertEquals(8, tmpService.featureSettingsProperties().size());
-        Assertions.assertEquals(List.of(tmpService.selectedAlgorithmNameProperty()), tmpService.clusteringSettingsProperties());
+        Assertions.assertEquals(List.of(tmpService.selectedAlgorithmNameProperty(), tmpService.openOverviewAfterClusteringProperty()),
+                tmpService.clusteringSettingsProperties());
+        Assertions.assertTrue(tmpService.isOverviewOpenedAfterClustering());
         for (List<Property<?>> tmpList : List.of(tmpService.featureSettingsProperties(), tmpService.clusteringSettingsProperties())) {
             for (Property<?> tmpSetting : tmpList) {
                 Assertions.assertFalse(tmpService.getSettingNameToDisplayNameMap().get(tmpSetting.getName()).isBlank(), tmpSetting.getName());
@@ -295,6 +297,7 @@ class ClusteringServiceTest {
         tmpService.correlationMethodProperty().set(CorrelationMethodOption.PEARSON);
         tmpService.maximumNaNFractionProperty().set(0.25);
         tmpService.setSelectedAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
+        tmpService.openOverviewAfterClusteringProperty().set(false);
         AbstractArt2aClustering tmpCosine = (AbstractArt2aClustering) tmpService.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME);
         AbstractArt2aClustering tmpEuclid = (AbstractArt2aClustering) tmpService.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME);
         tmpCosine.convergenceThresholdProperty().set(0.95);
@@ -315,6 +318,7 @@ class ClusteringServiceTest {
             Assertions.assertEquals(tmpService.featureSettingsProperties().get(i).getValue(), tmpReloaded.featureSettingsProperties().get(i).getValue());
         }
         Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpReloaded.getSelectedAlgorithm().getName());
+        Assertions.assertFalse(tmpReloaded.isOverviewOpenedAfterClustering());
         for (IClusteringAlgorithm tmpAlgorithm : tmpService.getAvailableAlgorithms()) {
             IClusteringAlgorithm tmpReloadedAlgorithm = tmpReloaded.getAlgorithm(tmpAlgorithm.getName());
             for (int i = 0; i < tmpAlgorithm.settingsProperties().size(); i++) {
@@ -338,6 +342,7 @@ class ClusteringServiceTest {
         Assertions.assertTrue(tmpReloaded.isFragmentFingerprintUsed());
         Assertions.assertEquals(0.1, tmpReloaded.maximumNaNFractionProperty().get());
         Assertions.assertEquals(Art2aCosineClustering.ALGORITHM_NAME, tmpReloaded.getSelectedAlgorithm().getName());
+        Assertions.assertTrue(tmpReloaded.isOverviewOpenedAfterClustering());
         Assertions.assertEquals(0.99, ((AbstractArt2aClustering) tmpReloaded.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME))
                 .convergenceThresholdProperty().get());
         Assertions.assertEquals(1, ((AbstractArt2aClustering) tmpReloaded.getAlgorithm(Art2aEuclidClustering.ALGORITHM_NAME))

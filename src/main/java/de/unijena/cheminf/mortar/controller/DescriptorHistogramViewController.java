@@ -30,18 +30,24 @@ import de.unijena.cheminf.mortar.gui.util.ClusteringTableUtil;
 import de.unijena.cheminf.mortar.gui.util.FeatureTableUtil;
 import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
+import de.unijena.cheminf.mortar.gui.views.ClusterProfileView;
 import de.unijena.cheminf.mortar.gui.views.DescriptorHistogramView;
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.ClusterProfile;
+import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.DescriptorHistogram;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
+import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.io.Exporter;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 import de.unijena.cheminf.mortar.model.util.FileUtil;
 import de.unijena.cheminf.mortar.model.util.LogUtil;
 
+import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.concurrent.Task;
@@ -58,12 +64,14 @@ import javafx.scene.control.ListCell;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.WritableImage;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.MouseButton;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
@@ -73,8 +81,12 @@ import javax.imageio.ImageIO;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.logging.Level;
@@ -85,8 +97,8 @@ import java.util.logging.Logger;
  * {@link DescriptorHistogramView}), in two contexts:
  * <ul>
  *     <li>a clustering tab ({@link #DescriptorHistogramViewController(Stage, SettingsContainer, IConfiguration,
- *     BiConsumer, ClusteringRun, String, int)}): the raw matrix of the run; the members of the chosen cluster, and
- *     optionally all molecules of the run as second series for comparison;</li>
+ *     BiConsumer, ClusteringRun, String, int, ClusteringTabController)}): the raw matrix of the run; the profile of the
+ *     chosen cluster, or its members and optionally all molecules of the run as second series for comparison;</li>
  *     <li>the descriptors tab ({@link #DescriptorHistogramViewController(Stage, SettingsContainer, IConfiguration,
  *     BiConsumer, FeatureMatrix, String)}): all molecules of the table, one series.</li>
  * </ul>
@@ -103,6 +115,14 @@ import java.util.logging.Logger;
  * clustering tab (see {@link #followRun(ClusteringRun, String)}): since the clusters are numbered by size, a number
  * means another cluster after the change, so the window shows cluster 1 and says in its info line that the clustering
  * changed. It is closed when its tab is removed (see {@link #closeWhenRemoved(Tab)}).
+ * <p>
+ * In the context of a clustering tab, the first entry of the choice ("Show:") is the <b>profile</b> of the chosen
+ * cluster, which is shown when the window opens: instead of the chart, two tables ({@link ClusterProfileView}) compare
+ * the cluster with all molecules of the clustering, one with the descriptors of the choice and one with the fragments of
+ * a fragmentation chosen in place of "Show all molecules" (see {@link ClusterProfile}). The fragmentations are read again
+ * whenever the profile is built, so that a fragmentation made in the meantime appears. A double click on a descriptor
+ * shows its histogram with all molecules, a double click on a fragment opens the molecules of the cluster that contain
+ * it in the overview. "CSV" exports both tables, "PNG" saves the profile as shown.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -121,6 +141,14 @@ public class DescriptorHistogramViewController {
      * Minimum height of the window.
      */
     private static final double MINIMUM_HEIGHT = 480.0;
+    /**
+     * Item of the descriptor choice that stands for the profile of the cluster, not a column index.
+     */
+    private static final int PROFILE_ITEM = -1;
+    /**
+     * Suffix of the file name of the fragment table of the CSV export of the profile.
+     */
+    private static final String FRAGMENTS_CSV_FILE_NAME_SUFFIX = "_fragments";
     //</editor-fold>
     //
     //<editor-fold desc="private final variables" defaultstate="collapsed">
@@ -144,6 +172,11 @@ public class DescriptorHistogramViewController {
      * True in the context of a clustering tab (cluster choice), false in the context of the descriptors tab.
      */
     private final boolean isClusteringContext;
+    /**
+     * Controller of the clustering tab, for the fragmentations of the profile and the overview of molecules; null in the
+     * context of the descriptors tab.
+     */
+    private final ClusteringTabController tabController;
     //</editor-fold>
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
@@ -208,6 +241,26 @@ public class DescriptorHistogramViewController {
      * of the user.
      */
     private String clusteringChangedNote;
+    /**
+     * True if the profile of the cluster is shown instead of a histogram (only in the context of a clustering tab).
+     */
+    private boolean isProfileShown;
+    /**
+     * View of the profile, null if the window is not shown.
+     */
+    private ClusterProfileView profileView;
+    /**
+     * Fragmentation of the shown profile, null if there is none.
+     */
+    private String profileFragmentationName;
+    /**
+     * Descriptor differences of the shown profile, by column positions in {@link #selectableColumnIndices}.
+     */
+    private List<ClusterProfile.DescriptorDifference> descriptorDifferenceList;
+    /**
+     * Fragment comparison of the shown profile, null if there is no fragmentation.
+     */
+    private ClusterProfile.FragmentComparison fragmentComparison;
     //</editor-fold>
     //
     //<editor-fold desc="Constructors" defaultstate="collapsed">
@@ -226,14 +279,14 @@ public class DescriptorHistogramViewController {
     public DescriptorHistogramViewController(Stage aMainStage, SettingsContainer aSettingsContainer, IConfiguration aConfiguration,
                                              BiConsumer<Thread, String> aStatusBarUpdater, FeatureMatrix aMatrix, String aTitleSource)
             throws NullPointerException {
-        this(aMainStage, aSettingsContainer, aConfiguration, aStatusBarUpdater, false);
+        this(aMainStage, aSettingsContainer, aConfiguration, aStatusBarUpdater, null);
         this.setData(Objects.requireNonNull(aMatrix, "Given matrix is null."), null, aTitleSource);
         this.appliedClusterNumber = 0;
     }
     //
     /**
-     * Constructor for the context of a clustering tab: the members of a cluster, optionally with all molecules of the
-     * run as second series. The window is shown by {@link #show()}.
+     * Constructor for the context of a clustering tab: the profile of a cluster, or the members of a cluster, optionally
+     * with all molecules of the run as second series. The window is shown by {@link #show()}, with the profile.
      *
      * @param aMainStage main stage, owner of the window
      * @param aSettingsContainer global settings
@@ -242,12 +295,15 @@ public class DescriptorHistogramViewController {
      * @param aRun clustering run of the tab
      * @param aTitleSource name of the source in the window title, e.g. the title of the clustering tab
      * @param aClusterNumber cluster shown first (1 to n); another value gives cluster 1
+     * @param aTabController controller of the clustering tab, for the fragmentations of the profile and the overview of
+     *                       molecules
      * @throws NullPointerException if a parameter is null
      */
     public DescriptorHistogramViewController(Stage aMainStage, SettingsContainer aSettingsContainer, IConfiguration aConfiguration,
                                              BiConsumer<Thread, String> aStatusBarUpdater, ClusteringRun aRun, String aTitleSource,
-                                             int aClusterNumber) throws NullPointerException {
-        this(aMainStage, aSettingsContainer, aConfiguration, aStatusBarUpdater, true);
+                                             int aClusterNumber, ClusteringTabController aTabController) throws NullPointerException {
+        this(aMainStage, aSettingsContainer, aConfiguration, aStatusBarUpdater, Objects.requireNonNull(aTabController,
+                "Given tab controller is null."));
         Objects.requireNonNull(aRun, "Given run is null.");
         this.setData(aRun.getRawMatrix(), aRun, aTitleSource);
         this.appliedClusterNumber = DescriptorHistogramViewController.getValidClusterNumber(aClusterNumber,
@@ -261,18 +317,23 @@ public class DescriptorHistogramViewController {
      * @param aSettingsContainer global settings
      * @param aConfiguration configuration to read resource file paths from
      * @param aStatusBarUpdater updates the status bar of the main view
-     * @param anIsClusteringContext true in the context of a clustering tab
+     * @param aTabController controller of the clustering tab in the context of a clustering tab, null in the context of
+     *                       the descriptors tab
      */
     private DescriptorHistogramViewController(Stage aMainStage, SettingsContainer aSettingsContainer, IConfiguration aConfiguration,
-                                              BiConsumer<Thread, String> aStatusBarUpdater, boolean anIsClusteringContext) {
+                                              BiConsumer<Thread, String> aStatusBarUpdater, ClusteringTabController aTabController) {
         this.mainStage = Objects.requireNonNull(aMainStage, "Given main stage is null.");
         this.settingsContainer = Objects.requireNonNull(aSettingsContainer, "Given settings container is null.");
         this.configuration = Objects.requireNonNull(aConfiguration, "Given configuration is null.");
         this.statusBarUpdater = Objects.requireNonNull(aStatusBarUpdater, "Given status bar updater is null.");
-        this.isClusteringContext = anIsClusteringContext;
+        this.tabController = aTabController;
+        this.isClusteringContext = aTabController != null;
         this.appliedNumberOfBins = DescriptorHistogram.DEFAULT_NUMBER_OF_BINS;
         this.isFillingControls = false;
         this.clusteringChangedNote = "";
+        //the window of a clustering tab opens with the profile
+        this.isProfileShown = this.isClusteringContext;
+        this.descriptorDifferenceList = List.of();
     }
     //</editor-fold>
     //
@@ -288,7 +349,8 @@ public class DescriptorHistogramViewController {
     //
     /**
      * Creates and shows the window with the first descriptor column, the default number of bins and the cluster given
-     * to the constructor. Nothing happens if the window is shown already or there is no descriptor column.
+     * to the constructor; in the context of a clustering tab with the profile of the cluster. Nothing happens if the
+     * window is shown already or there is no descriptor column.
      */
     public void show() {
         if (this.stage != null || !this.hasDescriptorColumns()) {
@@ -306,6 +368,10 @@ public class DescriptorHistogramViewController {
         this.stage.getIcons().add(new Image(tmpIconURL));
         this.view = new DescriptorHistogramView(this.isClusteringContext);
         this.csvExportRunner = new CsvExportRunner(this.stage, this.settingsContainer, this.statusBarUpdater);
+        if (this.isClusteringContext) {
+            this.profileView = new ClusterProfileView();
+            this.initializeProfileView();
+        }
         this.initializeControls();
         this.updateTitle();
         this.fillControls();
@@ -369,8 +435,9 @@ public class DescriptorHistogramViewController {
      * Shows the histogram of the given run, e.g. after "Finer", "Coarser", "Use" in the parameter scan or clustering the
      * source again: the applied descriptor is kept if the new raw matrix has a descriptor column with its name (otherwise
      * the first one is shown), the number of bins is kept, and cluster 1 is shown, since the clusters are numbered by
-     * size and a kept number would silently show another cluster; the info line says that the clustering changed.
-     * Nothing happens in the context of the descriptors tab or if the window is not shown.
+     * size and a kept number would silently show another cluster; the info line says that the clustering changed. A
+     * shown profile stays shown, with cluster 1. Nothing happens in the context of the descriptors tab or if the window
+     * is not shown.
      *
      * @param aRun new run of the clustering tab
      * @param aTitleSource name of the source in the window title, e.g. the new title of the clustering tab
@@ -401,6 +468,95 @@ public class DescriptorHistogramViewController {
         this.updateTitle();
         this.fillControls();
         this.updateChart();
+    }
+    //
+    /**
+     * Shows the profile of the given cluster, e.g. chosen in the overview of the cluster representatives. Nothing
+     * happens in the context of the descriptors tab or if the window is not shown.
+     *
+     * @param aClusterNumber cluster number (1 to n); another value gives cluster 1
+     */
+    public void showProfile(int aClusterNumber) {
+        if (!this.isClusteringContext || this.view == null) {
+            return;
+        }
+        this.isProfileShown = true;
+        this.appliedClusterNumber = DescriptorHistogramViewController.getValidClusterNumber(aClusterNumber,
+                this.run.getResult().getNumberOfClusters());
+        this.clusteringChangedNote = "";
+        this.fillControls();
+        this.updateChart();
+    }
+    //
+    /**
+     * Shows the histogram of the given descriptor column for the applied cluster with all molecules as second series,
+     * e.g. after a double click on its row of the profile. Nothing happens if the window is not shown or the column is
+     * no descriptor column of the choice.
+     *
+     * @param aColumnIndex index of a descriptor column of the matrix
+     * @return true if the histogram is shown
+     */
+    public boolean showDescriptorHistogram(int aColumnIndex) {
+        if (this.view == null || Arrays.stream(this.selectableColumnIndices).noneMatch(anIndex -> anIndex == aColumnIndex)) {
+            return false;
+        }
+        this.isProfileShown = false;
+        this.appliedColumnIndex = aColumnIndex;
+        this.clusteringChangedNote = "";
+        this.isFillingControls = true;
+        try {
+            this.view.getAllMoleculesCheckBox().setSelected(true);
+        } finally {
+            this.isFillingControls = false;
+        }
+        this.fillControls();
+        this.updateChart();
+        return true;
+    }
+    //
+    /**
+     * Returns whether the profile of the cluster is shown instead of a histogram.
+     *
+     * @return true if the profile is shown
+     */
+    public boolean isProfileShown() {
+        return this.isProfileShown;
+    }
+    //
+    /**
+     * Returns the view of the profile.
+     *
+     * @return profile view, null if the window is not shown or in the context of the descriptors tab
+     */
+    public ClusterProfileView getProfileView() {
+        return this.profileView;
+    }
+    //
+    /**
+     * Returns the fragmentation of the shown profile.
+     *
+     * @return fragmentation name, null if there is none
+     */
+    public String getProfileFragmentationName() {
+        return this.profileFragmentationName;
+    }
+    //
+    /**
+     * Returns the descriptor differences of the shown profile.
+     *
+     * @return unmodifiable list, empty if no profile was shown
+     */
+    public List<ClusterProfile.DescriptorDifference> getDescriptorDifferences() {
+        return this.descriptorDifferenceList;
+    }
+    //
+    /**
+     * Returns the fragment comparison of the shown profile.
+     *
+     * @return comparison, null if there is no fragmentation or no profile was shown
+     */
+    public ClusterProfile.FragmentComparison getFragmentComparison() {
+        return this.fragmentComparison;
     }
     //
     /**
@@ -464,6 +620,16 @@ public class DescriptorHistogramViewController {
         if (tmpColumnIndex == null) {
             return false;
         }
+        if (tmpColumnIndex == DescriptorHistogramViewController.PROFILE_ITEM) {
+            //the profile has no bins, only the cluster is applied
+            Integer tmpClusterNumber = this.view.getClusterComboBox().getValue();
+            if (this.run != null && tmpClusterNumber != null) {
+                this.appliedClusterNumber = tmpClusterNumber;
+            }
+            this.isProfileShown = true;
+            this.updateChart();
+            return true;
+        }
         int tmpNumberOfBins = this.appliedNumberOfBins;
         if (!this.view.getBinsTextField().isDisabled()) {
             Integer tmpParsed = DescriptorHistogramViewController.parseNumberOfBins(this.view.getBinsTextField().getText());
@@ -478,6 +644,7 @@ public class DescriptorHistogramViewController {
         }
         this.appliedColumnIndex = tmpColumnIndex;
         this.appliedNumberOfBins = tmpNumberOfBins;
+        this.isProfileShown = false;
         Integer tmpClusterNumber = this.view.getClusterComboBox().getValue();
         if (this.run != null && tmpClusterNumber != null) {
             this.appliedClusterNumber = tmpClusterNumber;
@@ -594,16 +761,28 @@ public class DescriptorHistogramViewController {
         this.view.getDescriptorComboBox().setCellFactory(aListView -> this.createDescriptorCell());
         this.view.getDescriptorComboBox().setButtonCell(this.createDescriptorCell());
         this.view.getDescriptorComboBox().valueProperty().addListener((anObservable, anOldValue, aNewValue) -> {
-            if (aNewValue != null) {
-                this.view.getDescriptorComboBox().setTooltip(GuiUtil.createTooltip(
-                        FeatureTableUtil.getDescriptorDisplayName(this.matrix.getColumn(aNewValue))));
-                this.updateBinsControl(aNewValue);
-                //the choice takes effect at once, with the applied number of bins
-                if (!this.isFillingControls && aNewValue != this.appliedColumnIndex) {
-                    this.appliedColumnIndex = aNewValue;
+            if (aNewValue == null) {
+                return;
+            }
+            if (aNewValue == DescriptorHistogramViewController.PROFILE_ITEM) {
+                this.view.getDescriptorComboBox().setTooltip(GuiUtil.createTooltip(Message.get("DescriptorHistogramViewController.profileItem.tooltip")));
+                //the choice takes effect at once
+                if (!this.isFillingControls && !this.isProfileShown) {
+                    this.isProfileShown = true;
                     this.clusteringChangedNote = "";
                     this.updateChart();
                 }
+                return;
+            }
+            this.view.getDescriptorComboBox().setTooltip(GuiUtil.createTooltip(
+                    FeatureTableUtil.getDescriptorDisplayName(this.matrix.getColumn(aNewValue))));
+            this.updateBinsControl(aNewValue);
+            //the choice takes effect at once, with the applied number of bins
+            if (!this.isFillingControls && (aNewValue != this.appliedColumnIndex || this.isProfileShown)) {
+                this.appliedColumnIndex = aNewValue;
+                this.isProfileShown = false;
+                this.clusteringChangedNote = "";
+                this.updateChart();
             }
         });
         this.view.getClusterComboBox().setCellFactory(aListView -> this.createClusterCell());
@@ -620,7 +799,19 @@ public class DescriptorHistogramViewController {
                 this.appliedNumberOfBins, GuiUtil.getPositiveIntegerFilter(false)));
         this.view.getBinsTextField().setOnAction(anEvent -> this.apply());
         this.view.getApplyButton().setOnAction(anEvent -> this.apply());
-        this.view.getAllMoleculesCheckBox().selectedProperty().addListener((anObservable, anOldValue, aNewValue) -> this.updateChart());
+        this.view.getAllMoleculesCheckBox().selectedProperty().addListener((anObservable, anOldValue, aNewValue) -> {
+            if (!this.isFillingControls) {
+                this.updateChart();
+            }
+        });
+        this.view.getFragmentationComboBox().valueProperty().addListener((anObservable, anOldValue, aNewValue) -> {
+            //the choice takes effect at once
+            if (!this.isFillingControls && aNewValue != null && !aNewValue.equals(this.profileFragmentationName)) {
+                this.profileFragmentationName = aNewValue;
+                this.clusteringChangedNote = "";
+                this.updateChart();
+            }
+        });
         this.view.getCsvButton().disableProperty().bind(this.csvExportRunner.isRunningProperty());
         this.view.getCsvButton().setOnAction(anEvent -> this.exportCsv());
         this.view.getPngButton().setOnAction(anEvent -> this.savePng());
@@ -643,12 +834,15 @@ public class DescriptorHistogramViewController {
      * Sets the items and values of the controls, see {@link #fillControls()}.
      */
     private void fillControlsWithAppliedValues() {
-        List<Integer> tmpColumns = new ArrayList<>(this.selectableColumnIndices.length);
+        List<Integer> tmpColumns = new ArrayList<>(this.selectableColumnIndices.length + 1);
+        if (this.isClusteringContext) {
+            tmpColumns.add(DescriptorHistogramViewController.PROFILE_ITEM);
+        }
         for (int tmpIndex : this.selectableColumnIndices) {
             tmpColumns.add(tmpIndex);
         }
         this.view.getDescriptorComboBox().setItems(FXCollections.observableArrayList(tmpColumns));
-        this.view.getDescriptorComboBox().setValue(this.appliedColumnIndex);
+        this.view.getDescriptorComboBox().setValue(this.isProfileShown ? DescriptorHistogramViewController.PROFILE_ITEM : this.appliedColumnIndex);
         this.updateBinsControl(this.appliedColumnIndex);
         this.view.getBinsTextField().setText(Integer.toString(this.appliedNumberOfBins));
         if (this.run != null) {
@@ -677,11 +871,21 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
-     * Creates the histogram of the applied values and shows it as bar chart.
+     * Creates the histogram of the applied values and shows it as bar chart, or shows the profile, see
+     * {@link #updateProfile()}.
      */
     private void updateChart() {
         if (this.view == null) {
             return;
+        }
+        if (this.isClusteringContext) {
+            this.view.setProfileControlsShown(this.isProfileShown);
+            if (this.isProfileShown) {
+                this.updateProfile();
+                return;
+            }
+            //the controls of the bins after the profile
+            this.updateBinsControl(this.appliedColumnIndex);
         }
         List<DescriptorHistogram.Scope> tmpScopes = new ArrayList<>(2);
         String tmpAllMoleculesName = Message.get("DescriptorHistogramViewController.allMolecules");
@@ -759,7 +963,8 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
-     * Creates a cell of the descriptor choice: the column name, the display name of the descriptor as tooltip.
+     * Creates a cell of the descriptor choice: the column name, the display name of the descriptor as tooltip; the entry
+     * of the profile in the context of a clustering tab.
      *
      * @return new cell
      */
@@ -771,6 +976,9 @@ public class DescriptorHistogramViewController {
                 if (anIsEmpty || anItem == null) {
                     this.setText(null);
                     this.setTooltip(null);
+                } else if (anItem == DescriptorHistogramViewController.PROFILE_ITEM) {
+                    this.setText(Message.get("DescriptorHistogramViewController.profileItem.text"));
+                    this.setTooltip(GuiUtil.createTooltip(Message.get("DescriptorHistogramViewController.profileItem.tooltip")));
                 } else {
                     FeatureColumn tmpColumn = DescriptorHistogramViewController.this.matrix.getColumn(anItem);
                     this.setText(tmpColumn.name());
@@ -807,11 +1015,14 @@ public class DescriptorHistogramViewController {
     //
     /**
      * Exports the bins of the shown histogram with the frequencies of the shown series and a last row with the molecules
-     * without a value.
+     * without a value; with the profile, its tables, see {@link #exportProfileCsv()}.
      *
      * @return true if the export was started
      */
     private boolean exportCsv() {
+        if (this.isProfileShown) {
+            return this.exportProfileCsv();
+        }
         if (this.histogram == null) {
             return false;
         }
@@ -821,7 +1032,8 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
-     * Saves a snapshot of the chart as PNG file chosen by the user, as the screenshot of the overview: the file chooser
+     * Saves a snapshot of the chart (or of the profile as shown) as PNG file chosen by the user, as the screenshot of the
+     * overview: the file chooser
      * starts in the recent directory, the file is written in a background thread, and the outcome is reported in an
      * alert.
      */
@@ -834,8 +1046,9 @@ public class DescriptorHistogramViewController {
         if (!tmpRecentDirectory.isDirectory()) {
             tmpRecentDirectory = new File(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
         }
-        String tmpBaseName = FileUtil.replaceIllegalFileNameCharacters(String.format(Message.get("DescriptorHistogramViewController.csvFileName"),
-                this.histogram.getColumn().name(), this.titleSource).replaceAll("\\s+", "_"), "_");
+        String tmpBaseName = FileUtil.replaceIllegalFileNameCharacters((this.isProfileShown ? this.getProfileFileName()
+                : String.format(Message.get("DescriptorHistogramViewController.csvFileName"), this.histogram.getColumn().name(), this.titleSource))
+                .replaceAll("\\s+", "_"), "_");
         String tmpProposal = FileUtil.getNonExistingFilePath(tmpRecentDirectory + File.separator + tmpBaseName, Exporter.FileExtension.PNG.toString());
         FileChooser tmpFileChooser = new FileChooser();
         tmpFileChooser.setTitle(Message.get("OverviewView.screenshotButton.fileChooser.title"));
@@ -884,12 +1097,225 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
+     * Sets up the profile view: a double click on a descriptor row or its context menu entry shows the histogram of the
+     * descriptor, a double click on a fragment row or its context menu entry opens the molecules of the cluster that
+     * contain the fragment.
+     */
+    private void initializeProfileView() {
+        TableView<ClusterProfile.DescriptorDifference> tmpDescriptorTable = this.profileView.getDescriptorTableView();
+        tmpDescriptorTable.setOnMouseClicked(anEvent -> {
+            if (anEvent.getButton() == MouseButton.PRIMARY && anEvent.getClickCount() == 2) {
+                this.showHistogramOfSelectedDescriptor();
+            }
+        });
+        this.profileView.getShowHistogramMenuItem().setOnAction(anEvent -> this.showHistogramOfSelectedDescriptor());
+        TableView<ClusterProfile.FragmentDifference> tmpFragmentTable = this.profileView.getFragmentTableView();
+        tmpFragmentTable.setOnMouseClicked(anEvent -> {
+            if (anEvent.getButton() == MouseButton.PRIMARY && anEvent.getClickCount() == 2) {
+                //after the mouse event, so that its further events do not reach the window blocked by the overview
+                Platform.runLater(this::openMoleculesOfSelectedFragment);
+            }
+        });
+        this.profileView.getShowMoleculesMenuItem().setOnAction(anEvent -> Platform.runLater(this::openMoleculesOfSelectedFragment));
+    }
+    //
+    /**
+     * Shows the histogram of the descriptor of the selected row of the profile, see {@link #showDescriptorHistogram(int)}.
+     *
+     * @return true if the histogram is shown
+     */
+    private boolean showHistogramOfSelectedDescriptor() {
+        if (this.profileView == null) {
+            return false;
+        }
+        ClusterProfile.DescriptorDifference tmpDifference = this.profileView.getDescriptorTableView().getSelectionModel().getSelectedItem();
+        if (tmpDifference == null || tmpDifference.columnPosition() >= this.selectableColumnIndices.length) {
+            return false;
+        }
+        return this.showDescriptorHistogram(this.selectableColumnIndices[tmpDifference.columnPosition()]);
+    }
+    //
+    /**
+     * Opens the molecules of the applied cluster that contain the fragment of the selected row of the profile in the
+     * overview, the representative first if it contains the fragment, owned by this window.
+     *
+     * @return true if the overview was opened
+     */
+    private boolean openMoleculesOfSelectedFragment() {
+        if (this.profileView == null || this.stage == null || this.run == null || this.appliedClusterNumber == 0
+                || this.profileFragmentationName == null) {
+            return false;
+        }
+        ClusterProfile.FragmentDifference tmpDifference = this.profileView.getFragmentTableView().getSelectionModel().getSelectedItem();
+        if (tmpDifference == null) {
+            return false;
+        }
+        String tmpFragmentationName = this.profileFragmentationName;
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        ClusterSummary tmpSummary = this.run.getResult().getClusterSummary(this.appliedClusterNumber - 1);
+        for (MoleculeDataModel tmpMolecule : ClusteringTableUtil.getClusterMolecules(this.run.getMolecules(), tmpSummary)) {
+            Collection<String> tmpKeys = DescriptorHistogramViewController.getFragmentKeys(tmpMolecule, tmpFragmentationName);
+            if (tmpKeys != null && tmpKeys.contains(tmpDifference.key())) {
+                tmpMolecules.add(tmpMolecule);
+            }
+        }
+        if (tmpMolecules.isEmpty()) {
+            return false;
+        }
+        this.tabController.openMoleculesOverview(this.stage, String.format(Message.get("DescriptorHistogramViewController.fragmentMolecules.title"),
+                this.titleSource, this.appliedClusterNumber, tmpDifference.key()), tmpMolecules);
+        return true;
+    }
+    //
+    /**
+     * Builds the profile of the applied cluster and shows it in place of the chart: the descriptor differences of the
+     * descriptor columns of the choice, the fragmentations of the molecules (read again, so that a fragmentation made in
+     * the meantime appears; the applied one is kept if it is still there, otherwise see
+     * {@link #getPreselectedFragmentationName(List)}), the fragment differences of the applied fragmentation, and the
+     * info line with what is compared.
+     */
+    private void updateProfile() {
+        ClusteringResult tmpResult = this.run.getResult();
+        int[] tmpClusterRows = this.appliedClusterNumber > 0 ? tmpResult.getMemberRows(this.appliedClusterNumber - 1) : new int[0];
+        //descriptors
+        List<float[]> tmpColumnValues = new ArrayList<>(this.selectableColumnIndices.length);
+        List<FeatureColumn> tmpColumns = new ArrayList<>(this.selectableColumnIndices.length);
+        for (int tmpIndex : this.selectableColumnIndices) {
+            tmpColumnValues.add(this.matrix.getColumnValues(tmpIndex));
+            tmpColumns.add(this.matrix.getColumn(tmpIndex));
+        }
+        this.descriptorDifferenceList = this.appliedClusterNumber > 0
+                ? ClusterProfile.compareDescriptors(tmpColumnValues, tmpClusterRows) : List.of();
+        this.profileView.setDescriptorDifferences(this.descriptorDifferenceList, tmpColumns, Message.get(this.appliedClusterNumber > 0
+                ? "DescriptorHistogramViewController.profile.noDescriptorDifference" : "DescriptorHistogramViewController.profile.noCluster"));
+        //fragmentations, read again every time
+        List<String> tmpFragmentationNames = this.getAvailableFragmentationNames();
+        if (this.profileFragmentationName == null || !tmpFragmentationNames.contains(this.profileFragmentationName)) {
+            this.profileFragmentationName = this.getPreselectedFragmentationName(tmpFragmentationNames);
+        }
+        this.isFillingControls = true;
+        try {
+            this.view.getFragmentationComboBox().setItems(FXCollections.observableArrayList(tmpFragmentationNames));
+            this.view.getFragmentationComboBox().setValue(this.profileFragmentationName);
+            this.view.getFragmentationComboBox().setDisable(tmpFragmentationNames.isEmpty());
+        } finally {
+            this.isFillingControls = false;
+        }
+        //fragments
+        String tmpFragmentsPlaceholder;
+        Map<String, FragmentDataModel> tmpFragmentMap = new HashMap<>();
+        if (this.profileFragmentationName == null) {
+            this.fragmentComparison = null;
+            tmpFragmentsPlaceholder = Message.get("DescriptorHistogramViewController.profile.notFragmented");
+        } else {
+            List<Collection<String>> tmpFragmentKeys = new ArrayList<>(this.run.getMolecules().size());
+            for (MoleculeDataModel tmpMolecule : this.run.getMolecules()) {
+                tmpFragmentKeys.add(DescriptorHistogramViewController.collectFragments(tmpMolecule, this.profileFragmentationName, tmpFragmentMap));
+            }
+            this.fragmentComparison = ClusterProfile.compareFragments(tmpFragmentKeys, tmpClusterRows);
+            tmpFragmentsPlaceholder = Message.get(this.appliedClusterNumber == 0 ? "DescriptorHistogramViewController.profile.noCluster"
+                    : this.fragmentComparison.clusterFragmentedCount() == 0 ? "DescriptorHistogramViewController.profile.clusterNotFragmented"
+                    : "DescriptorHistogramViewController.profile.noFragments");
+        }
+        this.profileView.setFragmentDifferences(this.fragmentComparison == null ? List.of() : this.fragmentComparison.differences(),
+                tmpFragmentMap, tmpFragmentsPlaceholder);
+        this.view.setChart(this.profileView);
+        //info line
+        String tmpComparedText = this.appliedClusterNumber == 0 ? "" : String.format(Message.get("DescriptorHistogramViewController.profile.compared"),
+                this.appliedClusterNumber, tmpClusterRows.length, this.matrix.getRowCount());
+        String tmpUnfragmentedText = this.fragmentComparison == null || this.fragmentComparison.allUnfragmentedCount() == 0 ? ""
+                : String.format(Message.get("DescriptorHistogramViewController.profile.unfragmented"), this.fragmentComparison.allUnfragmentedCount(),
+                        this.profileFragmentationName, this.fragmentComparison.clusterUnfragmentedCount());
+        String tmpInfoText = DescriptorHistogramViewController.joinInfoTexts(this.clusteringChangedNote, tmpComparedText, tmpUnfragmentedText);
+        this.view.getInfoLabel().setText(tmpInfoText);
+        this.view.getInfoLabel().setVisible(!tmpInfoText.isEmpty());
+        this.view.getInfoLabel().setManaged(!tmpInfoText.isEmpty());
+    }
+    //
+    /**
+     * Returns the fragmentations that at least one molecule of the run underwent, in the order in which they were done
+     * (see {@link ClusteringTabController#getFragmentationNamesInCreationOrder()}); a fragmentation that is still running
+     * has no tab yet and is not offered.
+     *
+     * @return new list of fragmentation names, the most recent one last
+     */
+    private List<String> getAvailableFragmentationNames() {
+        List<String> tmpNames = new ArrayList<>();
+        for (String tmpName : this.tabController.getFragmentationNamesInCreationOrder()) {
+            for (MoleculeDataModel tmpMolecule : this.run.getMolecules()) {
+                if (tmpMolecule.hasMoleculeUndergoneSpecificFragmentation(tmpName)) {
+                    tmpNames.add(tmpName);
+                    break;
+                }
+            }
+        }
+        return tmpNames;
+    }
+    //
+    /**
+     * Returns the fragmentation that is chosen when the profile has none yet: the fragmentation of the source of the
+     * clustering tab (a fragments or items tab), otherwise the one of the fragment fingerprint of the run, otherwise the
+     * most recent one; each only if it is available.
+     *
+     * @param anAvailableNameList available fragmentation names, the most recent one last
+     * @return fragmentation name, null if none is available
+     */
+    private String getPreselectedFragmentationName(List<String> anAvailableNameList) {
+        if (anAvailableNameList.isEmpty()) {
+            return null;
+        }
+        String tmpSourceName = this.tabController.getSourceFragmentationName();
+        if (tmpSourceName != null && anAvailableNameList.contains(tmpSourceName)) {
+            return tmpSourceName;
+        }
+        String tmpFingerprintName = this.run.getFragmentationName();
+        if (tmpFingerprintName != null && anAvailableNameList.contains(tmpFingerprintName)) {
+            return tmpFingerprintName;
+        }
+        return anAvailableNameList.getLast();
+    }
+    //
+    /**
+     * Exports the two tables of the shown profile in their default order with one file chooser: the descriptor table
+     * under the chosen name and, if there is a fragmentation, the fragment table under the chosen name with the suffix
+     * {@value #FRAGMENTS_CSV_FILE_NAME_SUFFIX}; see {@link ClusterProfile#getDescriptorTableRows(List, List)} and
+     * {@link ClusterProfile#getFragmentTableRows(List)}.
+     *
+     * @return true if the export was started
+     */
+    private boolean exportProfileCsv() {
+        List<String> tmpColumnNames = new ArrayList<>(this.selectableColumnIndices.length);
+        for (int tmpIndex : this.selectableColumnIndices) {
+            tmpColumnNames.add(this.matrix.getColumn(tmpIndex).name());
+        }
+        List<CsvExportRunner.Table> tmpTables = new ArrayList<>(2);
+        tmpTables.add(new CsvExportRunner.Table("", ClusterProfile.getDescriptorTableHeader(),
+                ClusterProfile.getDescriptorTableRows(this.descriptorDifferenceList, tmpColumnNames)));
+        if (this.fragmentComparison != null) {
+            tmpTables.add(new CsvExportRunner.Table(DescriptorHistogramViewController.FRAGMENTS_CSV_FILE_NAME_SUFFIX,
+                    ClusterProfile.getFragmentTableHeader(), ClusterProfile.getFragmentTableRows(this.fragmentComparison.differences())));
+        }
+        return this.csvExportRunner.exportTables(FileUtil.replaceIllegalFileNameCharacters(this.getProfileFileName(), "_"), tmpTables);
+    }
+    //
+    /**
+     * Returns the proposed file name (without extension) of the exports of the profile, e.g.
+     * "ClusterProfile_2_Clustering - Molecules (12)".
+     *
+     * @return file name proposal
+     */
+    private String getProfileFileName() {
+        return String.format(Message.get("DescriptorHistogramViewController.profileFileName"), this.appliedClusterNumber, this.titleSource);
+    }
+    //
+    /**
      * Forgets the window after it was closed and stops observing the tab.
      */
     private void dispose() {
         this.removeTabListener();
         this.stage = null;
         this.view = null;
+        this.profileView = null;
     }
     //
     /**
@@ -919,6 +1345,44 @@ public class DescriptorHistogramViewController {
             }
         }
         return String.join(" ", tmpParts);
+    }
+    //
+    /**
+     * Returns the unique SMILES of the fragments of the given molecule from the given fragmentation.
+     *
+     * @param aMolecule molecule
+     * @param aFragmentationName fragmentation name
+     * @return unique SMILES of the fragments, null if the molecule did not undergo the fragmentation
+     */
+    private static Collection<String> getFragmentKeys(MoleculeDataModel aMolecule, String aFragmentationName) {
+        return DescriptorHistogramViewController.collectFragments(aMolecule, aFragmentationName, new HashMap<>());
+    }
+    //
+    /**
+     * Returns the unique SMILES of the fragments of the given molecule from the given fragmentation and adds the
+     * fragments that are not in the given map yet to it.
+     *
+     * @param aMolecule molecule
+     * @param aFragmentationName fragmentation name
+     * @param aFragmentMap fragments by their unique SMILES, extended
+     * @return unique SMILES of the fragments, null if the molecule did not undergo the fragmentation
+     */
+    private static Collection<String> collectFragments(MoleculeDataModel aMolecule, String aFragmentationName,
+                                                       Map<String, FragmentDataModel> aFragmentMap) {
+        if (!aMolecule.hasMoleculeUndergoneSpecificFragmentation(aFragmentationName)) {
+            return null;
+        }
+        List<FragmentDataModel> tmpFragments = aMolecule.getFragmentsOfSpecificFragmentation(aFragmentationName);
+        if (tmpFragments == null) {
+            //removed in the meantime
+            return null;
+        }
+        List<String> tmpKeys = new ArrayList<>(tmpFragments.size());
+        for (FragmentDataModel tmpFragment : List.copyOf(tmpFragments)) {
+            tmpKeys.add(tmpFragment.getUniqueSmiles());
+            aFragmentMap.putIfAbsent(tmpFragment.getUniqueSmiles(), tmpFragment);
+        }
+        return tmpKeys;
     }
     //
     /**

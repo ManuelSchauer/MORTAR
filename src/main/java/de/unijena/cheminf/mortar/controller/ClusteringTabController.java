@@ -43,15 +43,19 @@ import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.io.ClusteringCsvTables;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.concurrent.Task;
 import javafx.scene.control.Button;
 import javafx.scene.control.Pagination;
+import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.input.MouseButton;
+import javafx.stage.Modality;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,7 +75,10 @@ import java.util.logging.Logger;
  * reached, cancelled). The resolution value of the run is not shown.
  * <p>
  * The bar of the tab: "CSV" in the first action row; "Finer", "Coarser", "Scan..." and the "Cancel" button of the
- * running job in the second action row; "Overview" and "Hist" in the view buttons. "Scan..." opens the parameter scan
+ * running job in the second action row; "Overview" and "Hist" in the view buttons. If switched on in the clustering
+ * settings, the overview of the cluster representatives opens by itself whenever the tab shows a new run with at least
+ * one cluster (see {@link #showRun(ClusteringRun)}); its context menu also opens the profile of a cluster in the
+ * histogram window (see {@link #openClusterProfile(int)}). "Scan..." opens the parameter scan
  * window of the tab ({@link ParameterScanViewController}), which works on {@link #getRun()} and takes a result back via
  * {@link #showRun(ClusteringRun)} with {@link ClusteringRun#withResult(ClusteringResult)}; "Hist" opens the histogram
  * window of the tab ({@link DescriptorHistogramViewController}). Both windows exist at most once per tab, follow a new
@@ -117,6 +124,10 @@ public class ClusteringTabController {
      * Name of the source shown in the title, e.g. "Molecules" or the name of a fragmentation.
      */
     private final String sourceDisplayName;
+    /**
+     * Name of the fragmentation whose fragments or items tab is the source, null for another source.
+     */
+    private final String sourceFragmentationName;
     /**
      * Table of the clusters.
      */
@@ -179,17 +190,21 @@ public class ClusteringTabController {
      * @param aStatusBarUpdater updates the status bar of the main view with a thread that starts or ends and the message
      *                          to show (for the CSV export)
      * @param aSourceDisplayName name of the source shown in the title
-     * @throws NullPointerException if a parameter is null
+     * @param aSourceFragmentationName name of the fragmentation whose fragments or items tab is the source; null for
+     *                                 another source (molecules or descriptors tab)
+     * @throws NullPointerException if a parameter other than the source fragmentation name is null
      */
     public ClusteringTabController(ClusteringViewController aClusteringViewController, Stage aMainStage, TabPane aMainTabPane,
                                    SettingsContainer aSettingsContainer, IConfiguration aConfiguration,
-                                   BiConsumer<Thread, String> aStatusBarUpdater, String aSourceDisplayName) throws NullPointerException {
+                                   BiConsumer<Thread, String> aStatusBarUpdater, String aSourceDisplayName,
+                                   String aSourceFragmentationName) throws NullPointerException {
         this.clusteringViewController = Objects.requireNonNull(aClusteringViewController, "Given clustering view controller is null.");
         this.mainStage = Objects.requireNonNull(aMainStage, "Given main stage is null.");
         this.mainTabPane = Objects.requireNonNull(aMainTabPane, "Given main tab pane is null.");
         this.settingsContainer = Objects.requireNonNull(aSettingsContainer, "Given settings container is null.");
         Objects.requireNonNull(aConfiguration, "Given configuration is null.");
         this.sourceDisplayName = Objects.requireNonNull(aSourceDisplayName, "Given source display name is null.");
+        this.sourceFragmentationName = aSourceFragmentationName;
         this.csvExportRunner = new CsvExportRunner(aMainStage, aSettingsContainer, aStatusBarUpdater);
         this.isFinerUnavailable = new SimpleBooleanProperty(this, "isFinerUnavailable", true);
         this.isCoarserUnavailable = new SimpleBooleanProperty(this, "isCoarserUnavailable", true);
@@ -231,7 +246,9 @@ public class ClusteringTabController {
      * page, and the availability of the steps (also from a resolution between two steps of the scale, e.g. taken over
      * from the parameter scan), see {@link #updateStepAvailability()}. The tab keeps its position. An open histogram
      * window follows the new run and shows cluster 1, since the cluster numbers changed; an open parameter scan window
-     * removes its rows if the run has another prepared matrix (the source was clustered again).
+     * removes its rows if the run has another prepared matrix (the source was clustered again). If switched on in the
+     * clustering settings and the run has a cluster, the overview of the cluster representatives is opened after the
+     * current event, see {@link #openRepresentativesOverviewOfShownRun(ClusteringRun)}.
      *
      * @param aRun clustering run
      * @throws NullPointerException if the run is null
@@ -253,6 +270,10 @@ public class ClusteringTabController {
         }
         if (this.histogramViewController != null && this.histogramViewController.isShowing()) {
             this.histogramViewController.followRun(aRun, this.tab.getTitle());
+        }
+        if (this.clusteringViewController.getClusteringService().isOverviewOpenedAfterClustering() && tmpResult.getNumberOfClusters() > 0) {
+            //after the current event, e.g. when the tab is selected and the job is finished
+            Platform.runLater(() -> this.openRepresentativesOverviewOfShownRun(aRun));
         }
     }
     //
@@ -322,7 +343,9 @@ public class ClusteringTabController {
     /**
      * Opens the overview of the representatives of all clusters, in the order of the clusters, with the cluster number,
      * the number of molecules and the share below every structure and a bar whose length is the size of the cluster
-     * relative to the largest cluster; a double click or the context menu opens the molecules of a cluster.
+     * relative to the largest cluster; a double click or the context menu opens the molecules of a cluster, and a
+     * second entry of the context menu closes the overview and shows the profile of the cluster in the histogram window
+     * (see {@link #openClusterProfile(int)}).
      */
     public void openRepresentativesOverview() {
         if (this.run == null || this.run.getResult().getNumberOfClusters() == 0) {
@@ -342,7 +365,29 @@ public class ClusteringTabController {
                     this.openClusterOverview(tmpRun, tmpSummaries.get(anIndex), tmpTitle,
                             tmpOwner != null && tmpOwner.isShowing() ? tmpOwner : this.mainStage);
                 },
-                Message.get("OverviewView.contextMenu.clusterMoleculesMenuItem"));
+                Message.get("OverviewView.contextMenu.clusterMoleculesMenuItem"),
+                anIndex -> this.openClusterProfile(tmpSummaries.get(anIndex).clusterNumber()),
+                Message.get("OverviewView.contextMenu.clusterProfileMenuItem"));
+    }
+    //
+    /**
+     * Opens the histogram window of this tab in the profile of the given cluster, or brings the open window to the
+     * front and switches it to the profile of that cluster. A message is shown if the features of the run contain no
+     * molecular descriptor.
+     *
+     * @param aClusterNumber cluster number (1 to n); another value gives cluster 1
+     * @return true if the window shows the profile
+     */
+    public boolean openClusterProfile(int aClusterNumber) {
+        if (this.run == null) {
+            return false;
+        }
+        if (this.histogramViewController != null && this.histogramViewController.isShowing()) {
+            this.histogramViewController.showProfile(aClusterNumber);
+            this.histogramViewController.toFront();
+            return true;
+        }
+        return this.openHistogramWindow(aClusterNumber);
     }
     //
     /**
@@ -386,8 +431,8 @@ public class ClusteringTabController {
     //
     /**
      * Opens the histogram window of this tab for the current run, with the cluster of the selected table row (cluster 1
-     * if no row is selected), or brings the open one to the front. A message is shown if the features of the run
-     * contain no molecular descriptor.
+     * if no row is selected) in the profile, or brings the open one to the front. A message is shown if the features of
+     * the run contain no molecular descriptor.
      *
      * @return true if the window is shown
      */
@@ -400,16 +445,7 @@ public class ClusteringTabController {
             return true;
         }
         ClusterSummary tmpSelectedCluster = this.tableView.getSelectedCluster();
-        DescriptorHistogramViewController tmpController = new DescriptorHistogramViewController(this.mainStage, this.settingsContainer,
-                this.clusteringViewController.getConfiguration(), this.clusteringViewController.getStatusBarUpdater(), this.run,
-                this.tab.getTitle(), tmpSelectedCluster == null ? 1 : tmpSelectedCluster.clusterNumber());
-        if (!tmpController.hasDescriptorColumns()) {
-            DescriptorHistogramViewController.showNoDescriptorColumnsMessage();
-            return false;
-        }
-        this.histogramViewController = tmpController;
-        tmpController.show();
-        return true;
+        return this.openHistogramWindow(tmpSelectedCluster == null ? 1 : tmpSelectedCluster.clusterNumber());
     }
     //
     /**
@@ -442,6 +478,51 @@ public class ClusteringTabController {
      */
     public DescriptorHistogramViewController getHistogramViewController() {
         return this.histogramViewController;
+    }
+    //
+    /**
+     * Returns the name of the fragmentation whose fragments or items tab is the source of this tab.
+     *
+     * @return fragmentation name, null for another source
+     */
+    public String getSourceFragmentationName() {
+        return this.sourceFragmentationName;
+    }
+    //
+    /**
+     * Returns the names of the fragmentations in the order in which they were done, i.e. in the order of their
+     * fragments tabs in the main tab pane (fragmentation tabs cannot be closed).
+     *
+     * @return new list of fragmentation names, the most recent one last
+     */
+    public List<String> getFragmentationNamesInCreationOrder() {
+        List<String> tmpNames = new ArrayList<>();
+        for (Tab tmpTab : this.mainTabPane.getTabs()) {
+            if (tmpTab instanceof GridTabForTableView tmpGridTab && TabNames.FRAGMENTS.name().equals(tmpGridTab.getId())) {
+                String tmpName = tmpGridTab.getFragmentationNameOutOfTitle();
+                if (tmpName != null && !tmpNames.contains(tmpName)) {
+                    tmpNames.add(tmpName);
+                }
+            }
+        }
+        return tmpNames;
+    }
+    //
+    /**
+     * Opens the given molecules of a cluster in a new overview, e.g. the members of a cluster that contain a fragment,
+     * without highlighting the first structure.
+     *
+     * @param anOwnerStage owner of the overview window, e.g. the histogram window
+     * @param aTitle title of the overview, naming the cluster
+     * @param aMoleculeList molecules
+     * @throws NullPointerException if a parameter is null
+     */
+    public void openMoleculesOverview(Stage anOwnerStage, String aTitle, List<MoleculeDataModel> aMoleculeList) throws NullPointerException {
+        Objects.requireNonNull(anOwnerStage, "Given owner stage is null.");
+        Objects.requireNonNull(aTitle, "Given title is null.");
+        Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
+        this.clusteringViewController.createOverviewViewController().initializeAndShowOverviewView(anOwnerStage,
+                OverviewViewController.DataSources.CLUSTER_SELECTION, aTitle, aMoleculeList);
     }
     //
     /**
@@ -593,6 +674,43 @@ public class ClusteringTabController {
     }
     //
     /**
+     * Opens a new histogram window of this tab for the current run in the profile of the given cluster. A message is
+     * shown if the features of the run contain no molecular descriptor.
+     *
+     * @param aClusterNumber cluster number (1 to n); another value gives cluster 1
+     * @return true if the window is shown
+     */
+    private boolean openHistogramWindow(int aClusterNumber) {
+        DescriptorHistogramViewController tmpController = new DescriptorHistogramViewController(this.mainStage, this.settingsContainer,
+                this.clusteringViewController.getConfiguration(), this.clusteringViewController.getStatusBarUpdater(), this.run,
+                this.tab.getTitle(), aClusterNumber, this);
+        if (!tmpController.hasDescriptorColumns()) {
+            DescriptorHistogramViewController.showNoDescriptorColumnsMessage();
+            return false;
+        }
+        this.histogramViewController = tmpController;
+        tmpController.show();
+        return true;
+    }
+    //
+    /**
+     * Opens the overview of the cluster representatives of the given run after it was shown by
+     * {@link #showRun(ClusteringRun)}, if the tab still shows this run, the tab is in the main tab pane, the run has a
+     * cluster and no modal window of the main window is showing (e.g. an overview or the settings).
+     *
+     * @param aRun run shown by the tab
+     * @return true if the overview was opened
+     */
+    private boolean openRepresentativesOverviewOfShownRun(ClusteringRun aRun) {
+        if (this.run != aRun || this.tab.getTabPane() == null || aRun.getResult().getNumberOfClusters() == 0
+                || ClusteringTabController.isModalWindowShowing(this.mainStage)) {
+            return false;
+        }
+        this.openRepresentativesOverview();
+        return true;
+    }
+    //
+    /**
      * Opens the molecules of the cluster of the selected cell of the table in the overview.
      */
     private void openSelectedClusterOverview() {
@@ -632,6 +750,32 @@ public class ClusteringTabController {
     //</editor-fold>
     //
     //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Returns whether a modal window that blocks the given main window is showing: an application-modal window, or a
+     * window-modal window whose owner is the main window or a window owned by it.
+     *
+     * @param aMainWindow main window
+     * @return true if such a window is showing
+     */
+    static boolean isModalWindowShowing(Window aMainWindow) {
+        for (Window tmpWindow : Window.getWindows()) {
+            if (tmpWindow == aMainWindow || !tmpWindow.isShowing() || !(tmpWindow instanceof Stage tmpStage)
+                    || tmpStage.getModality() == Modality.NONE) {
+                continue;
+            }
+            if (tmpStage.getModality() == Modality.APPLICATION_MODAL) {
+                return true;
+            }
+            for (Window tmpOwner = tmpStage.getOwner(); tmpOwner != null;
+                    tmpOwner = tmpOwner instanceof Stage tmpOwnerStage ? tmpOwnerStage.getOwner() : null) {
+                if (tmpOwner == aMainWindow) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    //
     /**
      * Returns the tooltip of a clustering tab: algorithm, numbers of molecules and clusters, molecules that could not be
      * clustered, feature columns used and removed by the filter, COUNT columns left untransformed because of negative
