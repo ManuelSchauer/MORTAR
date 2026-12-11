@@ -28,6 +28,7 @@ package de.unijena.cheminf.mortar.model.settings;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.io.Exporter;
+import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldGraphState;
 import de.unijena.cheminf.mortar.model.util.BasicDefinitions;
 import de.unijena.cheminf.mortar.model.util.CollectionUtil;
 import de.unijena.cheminf.mortar.model.util.FileUtil;
@@ -68,7 +69,7 @@ public class SettingsContainer {
     /**
      * Number of different settings wrapped by the container.
      */
-    public static final int NUMBER_OF_SETTINGS = 8;
+    public static final int NUMBER_OF_SETTINGS = 9;
 
     /**
      * Name of the settings container file that persists the global settings.
@@ -124,6 +125,11 @@ public class SettingsContainer {
      * Default value of whether to keep last fragment.
      */
     public static final boolean KEEP_LAST_FRAGMENT_SETTING_DEFAULT = false;
+
+    /**
+     * Default value of the maximum number of scaffolds drawn in the scaffold graph.
+     */
+    public static final int SCAFFOLD_GRAPH_NODE_LIMIT_SETTING_DEFAULT = ScaffoldGraphState.NODE_LIMIT;
     //</editor-fold>
     //
     //<editor-fold desc="private static final constants" defaultstate="collapsed">
@@ -146,6 +152,8 @@ public class SettingsContainer {
     private SimpleIntegerProperty rowsPerPageSetting;
 
     private SimpleIntegerProperty numberOfTasksForFragmentationSetting;
+
+    private SimpleIntegerProperty scaffoldGraphNodeLimitSetting;
 
     private SimpleStringProperty recentDirectoryPathSetting;
 
@@ -283,6 +291,24 @@ public class SettingsContainer {
      */
     public int getNumberOfTasksForFragmentationSettingDefault() {
         return this.nrOfTasksForFragmentationSettingDefault;
+    }
+
+    /**
+     * Returns the current value of the maximum number of scaffolds drawn in the scaffold graph.
+     *
+     * @return scaffold graph node limit setting value
+     */
+    public int getScaffoldGraphNodeLimitSetting() {
+        return this.scaffoldGraphNodeLimitSetting.get();
+    }
+
+    /**
+     * Returns the property wrapping the maximum number of scaffolds drawn in the scaffold graph.
+     *
+     * @return scaffold graph node limit setting property
+     */
+    public SimpleIntegerProperty scaffoldGraphNodeLimitSettingProperty() {
+        return this.scaffoldGraphNodeLimitSetting;
     }
 
     /**
@@ -481,6 +507,23 @@ public class SettingsContainer {
     }
 
     /**
+     * Sets the setting for how many scaffolds the scaffold tree and the scaffold network draw at most.
+     *
+     * @param anInteger the maximum number of drawn scaffolds
+     * @throws IllegalArgumentException if the parameter is lower than {@link ScaffoldGraphState#MINIMUM_NODE_LIMIT} or
+     * higher than {@link ScaffoldGraphState#MAXIMUM_NODE_LIMIT}
+     */
+    public void setScaffoldGraphNodeLimitSetting(int anInteger) throws IllegalArgumentException {
+        if (this.isLegalScaffoldGraphNodeLimitSetting(anInteger)) {
+            //synchronises the preference also
+            this.scaffoldGraphNodeLimitSetting.set(anInteger);
+        } else {
+            throw new IllegalArgumentException("The given maximum number of scaffolds in the scaffold graph is lower than "
+                    + ScaffoldGraphState.MINIMUM_NODE_LIMIT + " or higher than " + ScaffoldGraphState.MAXIMUM_NODE_LIMIT + ".");
+        }
+    }
+
+    /**
      * Sets the recent directory path, i.e. the path that was opened last to import or export a file.
      *
      * @param aPath the last used path
@@ -582,6 +625,7 @@ public class SettingsContainer {
     public void restoreDefaultSettings() {
         this.rowsPerPageSetting.set(SettingsContainer.ROWS_PER_PAGE_SETTING_DEFAULT);
         this.numberOfTasksForFragmentationSetting.set(this.nrOfTasksForFragmentationSettingDefault);
+        this.scaffoldGraphNodeLimitSetting.set(SettingsContainer.SCAFFOLD_GRAPH_NODE_LIMIT_SETTING_DEFAULT);
         this.recentDirectoryPathSetting.set(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
         this.addImplicitHydrogensAtImportSetting.set(SettingsContainer.ADD_IMPLICIT_HYDROGENS_AT_IMPORT_SETTING_DEFAULT);
         this.importAromaticsAsKekuleStructuresSetting.set(SettingsContainer.IMPORT_AROMATICS_AS_KEKULE_STRUCTURES_DEFAULT);
@@ -677,7 +721,7 @@ public class SettingsContainer {
      * to the list of settings for display to the user.
      */
     private void initialiseSettings() {
-        int tmpNumberOfSettings = 7;
+        int tmpNumberOfSettings = 8;
         int tmpInitialCapacityForSettingNameMaps = CollectionUtil.calculateInitialHashCollectionCapacity(
                 tmpNumberOfSettings,
                 BasicDefinitions.DEFAULT_HASH_COLLECTION_LOAD_FACTOR);
@@ -728,6 +772,31 @@ public class SettingsContainer {
                 String.format(Message.get("SettingsContainer.numberOfTasksForFragmentationSetting.tooltip"), SettingsContainer.MAX_AVAILABLE_THREADS));
         this.settingNameDisplayNameMap.put(this.numberOfTasksForFragmentationSetting.getName(),
                 Message.get("SettingsContainer.numberOfTasksForFragmentationSetting.displayName"));
+        this.scaffoldGraphNodeLimitSetting = new SimpleIntegerProperty(this,
+                "Scaffold graph node limit setting",
+                SettingsContainer.SCAFFOLD_GRAPH_NODE_LIMIT_SETTING_DEFAULT) {
+            @Override
+            public void set(int newValue) throws IllegalArgumentException {
+                if (SettingsContainer.this.isLegalScaffoldGraphNodeLimitSetting(newValue)) {
+                    super.set(newValue);
+                } else {
+                    IllegalArgumentException tmpException = new IllegalArgumentException("An illegal maximum number of scaffolds in the scaffold graph was given: "
+                            + newValue);
+                    SettingsContainer.LOGGER.log(Level.WARNING, tmpException.toString(), tmpException);
+                    GuiUtil.guiExceptionAlert(Message.get("SettingsContainer.Error.invalidSettingArgument.Title"),
+                            Message.get("SettingsContainer.Error.invalidSettingArgument.Header"),
+                            tmpException.toString(),
+                            tmpException);
+                    //re-throws the exception to properly reset the binding
+                    throw tmpException;
+                }
+            }
+        };
+        this.settingNameTooltipTextMap.put(this.scaffoldGraphNodeLimitSetting.getName(),
+                String.format(Message.get("SettingsContainer.scaffoldGraphNodeLimitSetting.tooltip"), ScaffoldGraphState.MINIMUM_NODE_LIMIT,
+                        ScaffoldGraphState.MAXIMUM_NODE_LIMIT));
+        this.settingNameDisplayNameMap.put(this.scaffoldGraphNodeLimitSetting.getName(),
+                Message.get("SettingsContainer.scaffoldGraphNodeLimitSetting.displayName"));
         this.recentDirectoryPathSetting = new SimpleStringProperty(this,
                 "Recent directory path setting",
                 SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT) {
@@ -831,6 +900,7 @@ public class SettingsContainer {
         //DEPRECATED
         //this.settings.add(this.keepLastFragmentSetting);
         this.settings.add(this.csvExportSeparatorSetting);
+        this.settings.add(this.scaffoldGraphNodeLimitSetting);
         //note: recent directory path is only internal, all settings in the list are for the user
     }
 
@@ -870,6 +940,17 @@ public class SettingsContainer {
      */
     private boolean isLegalNumberOfTasksForFragmentationSetting(int anInteger) {
         return !(anInteger <= 0 || anInteger > SettingsContainer.MAX_AVAILABLE_THREADS);
+    }
+
+    /**
+     * Tests whether an integer value would be an allowed argument for the scaffold graph node limit setting. For this, it
+     * must be from {@link ScaffoldGraphState#MINIMUM_NODE_LIMIT} to {@link ScaffoldGraphState#MAXIMUM_NODE_LIMIT}.
+     *
+     * @param anInteger the integer to test
+     * @return true if the given parameter is a legal value for the setting
+     */
+    private boolean isLegalScaffoldGraphNodeLimitSetting(int anInteger) {
+        return ScaffoldGraphState.isLegalNodeLimit(anInteger);
     }
 
     /**

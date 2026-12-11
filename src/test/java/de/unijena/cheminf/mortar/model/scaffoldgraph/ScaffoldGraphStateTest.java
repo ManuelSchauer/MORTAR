@@ -183,6 +183,50 @@ class ScaffoldGraphStateTest {
     }
     //
     /**
+     * Tests the adjustable node limit: default {@link ScaffoldGraphState#NODE_LIMIT}, the bounds, kept by a copy and by
+     * clearing, and used by the reduction of the tree, the network and the network of one scaffold.
+     */
+    @Test
+    void testNodeLimit() {
+        int tmpNumberOfScaffolds = ScaffoldGraphState.MAXIMUM_NODE_LIMIT + 20;
+        List<String[]> tmpChains = new ArrayList<>();
+        List<ScaffoldNetworkBuilder.MoleculeNetwork> tmpNetworks = new ArrayList<>();
+        for (int i = 0; i < tmpNumberOfScaffolds; i++) {
+            tmpChains.add(new String[] {"S" + i, "R"});
+            tmpNetworks.add(ScaffoldNetworkBuilder.MoleculeNetwork.ofChain(new String[] {"C1CC" + "C".repeat(i) + "1"},
+                    ScaffoldNetworkBuilder.Reduction.NONE));
+        }
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains.toArray(new String[0][]), aSmiles -> true);
+        ScaffoldNetwork tmpNetwork = ScaffoldNetworkBuilder.build(tmpNetworks.toArray(new ScaffoldNetworkBuilder.MoleculeNetwork[0]), aSmiles -> true);
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        Assertions.assertEquals(ScaffoldGraphState.NODE_LIMIT, tmpState.getNodeLimit());
+        Assertions.assertEquals(ScaffoldGraphState.NODE_LIMIT, tmpState.selectShownTree(tmpTree, 1).getNodes().size());
+        Assertions.assertEquals(ScaffoldGraphState.NODE_LIMIT, tmpState.selectShownNetwork(tmpNetwork, 1).getNodes().size());
+        Assertions.assertEquals(tmpState.selectShownNetwork(tmpNetwork, 1).getNodes(), tmpNetwork.selectFrequent(1, ScaffoldGraphState.NODE_LIMIT).getNodes());
+        for (int tmpLimit : new int[] {ScaffoldGraphState.MINIMUM_NODE_LIMIT, 500, ScaffoldGraphState.MAXIMUM_NODE_LIMIT}) {
+            tmpState.setNodeLimit(tmpLimit);
+            Assertions.assertEquals(tmpLimit, tmpState.getNodeLimit());
+            Assertions.assertEquals(tmpLimit, tmpState.selectShownTree(tmpTree, 1).getNodes().size());
+            Assertions.assertTrue(tmpState.selectShownTree(tmpTree, 1).isNodeLimitApplied());
+            Assertions.assertEquals(tmpLimit, tmpState.selectShownNetwork(tmpNetwork, 1).getNodes().size());
+            Assertions.assertEquals(tmpLimit, tmpState.getShownSmiles(null, tmpNetwork, 1).size());
+            Assertions.assertEquals(tmpLimit, tmpState.copy().getNodeLimit());
+        }
+        //the network of one scaffold: the lineage of the root of the chain network is reduced by the limit as well
+        ScaffoldNetwork tmpChain = ScaffoldGraphStateTest.createChainNetwork(40);
+        tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT);
+        tmpState.focus(tmpChain.getNodes().get(0).smiles());
+        Assertions.assertEquals(ScaffoldGraphState.MINIMUM_NODE_LIMIT, tmpState.selectShownNetwork(tmpChain, 1).getNodes().size());
+        tmpState.clear();
+        Assertions.assertEquals(ScaffoldGraphState.MINIMUM_NODE_LIMIT, tmpState.getNodeLimit());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT - 1));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpState.setNodeLimit(ScaffoldGraphState.MAXIMUM_NODE_LIMIT + 1));
+        Assertions.assertEquals(ScaffoldGraphState.MINIMUM_NODE_LIMIT, tmpState.getNodeLimit());
+        Assertions.assertTrue(ScaffoldGraphState.MINIMUM_NODE_LIMIT >= ScaffoldGraphState.DEFAULT_NUMBER_OF_SCAFFOLDS);
+        Assertions.assertTrue(ScaffoldGraphState.MINIMUM_NODE_LIMIT >= ScaffoldGraphState.DEFAULT_NUMBER_OF_NETWORK_SCAFFOLDS);
+    }
+    //
+    /**
      * Returns a bit set with the given indices.
      *
      * @param anIndices indices

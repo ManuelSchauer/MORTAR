@@ -51,7 +51,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Compares the merged scaffold tree and network of MORTAR (see {@link ScaffoldTreeBuilder} and
  * {@link ScaffoldNetworkBuilder}) with the merged forest and network of cdk-scaffold itself for molecules of the tutorial
- * data set, and tests special structures: a molecule of two components, a charged scaffold, a molecule whose network
+ * data set in every scaffold mode, and tests special structures: a molecule of two components, a charged scaffold, a molecule whose network
  * cannot be enumerated, and that the calculator can be cleared while a calculation holds its lock.
  *
  * @author Manuel Schauer
@@ -87,22 +87,35 @@ class ScaffoldGraphLibraryComparisonTest {
     }
     //
     /**
-     * Tests that the merged scaffold tree has the same scaffolds with the same parents as the Schuffenhauer forest that
-     * cdk-scaffold builds of the same molecules with the same generator.
+     * Tests for every scaffold mode that the merged scaffold tree has the same scaffolds with the same parents as the
+     * Schuffenhauer forest that cdk-scaffold builds of the same molecules with the same generator.
      *
      * @throws Exception if a structure cannot be processed
      */
     @Test
     void testTreeEqualsLibraryForest() throws Exception {
+        for (ScaffoldGenerator.ScaffoldModeOption tmpMode : ScaffoldGenerator.ScaffoldModeOption.values()) {
+            ScaffoldGraphLibraryComparisonTest.assertTreeEqualsLibraryForest(tmpMode);
+        }
+    }
+    //
+    /**
+     * Asserts for the given scaffold mode that the merged scaffold tree equals the Schuffenhauer forest of cdk-scaffold.
+     *
+     * @param aMode scaffold mode
+     * @throws Exception if a structure cannot be processed
+     */
+    private static void assertTreeEqualsLibraryForest(ScaffoldGenerator.ScaffoldModeOption aMode) throws Exception {
         List<MoleculeDataModel> tmpMolecules = ScaffoldGraphLibraryComparisonTest.createMolecules(ScaffoldGraphLibraryComparisonTest.TUTORIAL_SMILES);
-        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(new ScaffoldGraphCalculator().getScaffoldTreeChains(tmpMolecules, false), ScaffoldValidity::isValid);
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(new ScaffoldGraphCalculator().getScaffoldTreeChains(tmpMolecules, aMode, false),
+                ScaffoldValidity::isValid);
         Map<String, String> tmpParentOfScaffold = new TreeMap<>();
         for (ScaffoldTree.Node tmpNode : tmpTree.getNodes()) {
             tmpParentOfScaffold.put(tmpNode.smiles(), tmpNode.isRoot() ? "" : tmpTree.getNodes().get(tmpNode.parentIndex()).smiles());
         }
         Map<String, String> tmpLibraryParentOfScaffold = new TreeMap<>();
         for (org.openscience.cdk.tools.scaffold.ScaffoldTree tmpLibraryTree
-                : new CorrectedScaffoldGenerator().generateSchuffenhauerForest(ScaffoldGraphLibraryComparisonTest.getAtomContainers(tmpMolecules))) {
+                : new CorrectedScaffoldGenerator(aMode).generateSchuffenhauerForest(ScaffoldGraphLibraryComparisonTest.getAtomContainers(tmpMolecules))) {
             for (Object tmpObject : tmpLibraryTree.getAllNodes()) {
                 TreeNode<?> tmpNode = (TreeNode<?>) tmpObject;
                 String tmpSmiles = ScaffoldGraphLibraryComparisonTest.getSmiles(tmpNode.getMolecule());
@@ -112,22 +125,37 @@ class ScaffoldGraphLibraryComparisonTest {
                 }
             }
         }
-        Assertions.assertFalse(tmpParentOfScaffold.isEmpty());
-        Assertions.assertEquals(tmpLibraryParentOfScaffold, tmpParentOfScaffold);
-        Assertions.assertArrayEquals(new int[] {ScaffoldGraphLibraryComparisonTest.TUTORIAL_SMILES.length - 1}, tmpTree.getAcyclicMoleculeIndices());
+        Assertions.assertFalse(tmpParentOfScaffold.isEmpty(), aMode.name());
+        Assertions.assertEquals(tmpLibraryParentOfScaffold, tmpParentOfScaffold, aMode.name());
+        Assertions.assertArrayEquals(new int[] {ScaffoldGraphLibraryComparisonTest.TUTORIAL_SMILES.length - 1}, tmpTree.getAcyclicMoleculeIndices(),
+                aMode.name());
+        Assertions.assertEquals(0, tmpTree.getNumberOfInvalidScaffolds(), aMode.name());
     }
     //
     /**
-     * Tests that the merged scaffold network has the same scaffolds with the same parents as the scaffold network that
-     * cdk-scaffold builds of the same molecules with the same generator.
+     * Tests for every scaffold mode that the merged scaffold network has the same scaffolds with the same parents as the
+     * scaffold network that cdk-scaffold builds of the same molecules with the same generator.
      *
      * @throws Exception if a structure cannot be processed
      */
     @Test
     void testNetworkEqualsLibraryNetwork() throws Exception {
+        for (ScaffoldGenerator.ScaffoldModeOption tmpMode : ScaffoldGenerator.ScaffoldModeOption.values()) {
+            ScaffoldGraphLibraryComparisonTest.assertNetworkEqualsLibraryNetwork(tmpMode);
+        }
+    }
+    //
+    /**
+     * Asserts for the given scaffold mode that the merged scaffold network equals the scaffold network of cdk-scaffold.
+     *
+     * @param aMode scaffold mode
+     * @throws Exception if a structure cannot be processed
+     */
+    private static void assertNetworkEqualsLibraryNetwork(ScaffoldGenerator.ScaffoldModeOption aMode) throws Exception {
         List<MoleculeDataModel> tmpMolecules = ScaffoldGraphLibraryComparisonTest.createMolecules(ScaffoldGraphLibraryComparisonTest.TUTORIAL_SMILES);
         de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldNetwork tmpNetwork = ScaffoldNetworkBuilder.build(
-                new ScaffoldGraphCalculator().getScaffoldNetworks(tmpMolecules, ScaffoldGraphState.NETWORK_RING_LIMIT, false), ScaffoldValidity::isValid);
+                new ScaffoldGraphCalculator().getScaffoldNetworks(tmpMolecules, ScaffoldGraphState.NETWORK_RING_LIMIT, aMode, false),
+                ScaffoldValidity::isValid);
         Map<String, Set<String>> tmpParentsOfScaffold = new TreeMap<>();
         for (de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldNetwork.Node tmpNode : tmpNetwork.getNodes()) {
             Set<String> tmpParents = new TreeSet<>();
@@ -136,7 +164,7 @@ class ScaffoldGraphLibraryComparisonTest {
             }
             tmpParentsOfScaffold.put(tmpNode.smiles(), tmpParents);
         }
-        ScaffoldNetwork tmpLibraryNetwork = new CorrectedScaffoldGenerator().generateScaffoldNetwork(
+        ScaffoldNetwork tmpLibraryNetwork = new CorrectedScaffoldGenerator(aMode).generateScaffoldNetwork(
                 ScaffoldGraphLibraryComparisonTest.getAtomContainers(tmpMolecules));
         Map<String, Set<String>> tmpLibraryParentsOfScaffold = new TreeMap<>();
         for (Object tmpObject : tmpLibraryNetwork.getAllNodes()) {
@@ -150,8 +178,9 @@ class ScaffoldGraphLibraryComparisonTest {
                 tmpParents.add(ScaffoldGraphLibraryComparisonTest.getSmiles(tmpParent.getMolecule()));
             }
         }
-        Assertions.assertFalse(tmpParentsOfScaffold.isEmpty());
-        Assertions.assertEquals(tmpLibraryParentsOfScaffold, tmpParentsOfScaffold);
+        Assertions.assertFalse(tmpParentsOfScaffold.isEmpty(), aMode.name());
+        Assertions.assertEquals(tmpLibraryParentsOfScaffold, tmpParentsOfScaffold, aMode.name());
+        Assertions.assertEquals(0, tmpNetwork.getNumberOfInvalidScaffolds(), aMode.name());
     }
     //
     /**

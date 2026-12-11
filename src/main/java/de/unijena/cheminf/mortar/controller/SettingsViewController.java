@@ -82,6 +82,10 @@ public class SettingsViewController {
      * Boolean value to check if the keepAtomContainerInDataModel property has changed.
      */
     private boolean hasKeepAtomContainerInDataModelChanged;
+    /**
+     * Boolean value to check if the scaffoldGraphNodeLimit property has changed.
+     */
+    private boolean hasScaffoldGraphNodeLimitChanged;
     //</editor-fold>
     //
     /**
@@ -143,6 +147,8 @@ public class SettingsViewController {
                     != (int) this.recentProperties.get(this.settingsContainer.rowsPerPageSettingProperty().getName());
             this.hasKeepAtomContainerInDataModelChanged = this.settingsContainer.keepAtomContainerInDataModelSettingProperty().getValue()
                     != this.recentProperties.get(this.settingsContainer.keepAtomContainerInDataModelSettingProperty().getName());
+            this.hasScaffoldGraphNodeLimitChanged = this.settingsContainer.scaffoldGraphNodeLimitSettingProperty().getValue()
+                    != (int) this.recentProperties.get(this.settingsContainer.scaffoldGraphNodeLimitSettingProperty().getName());
             this.settingsViewStage.close();
         });
         //cancel button
@@ -185,6 +191,15 @@ public class SettingsViewController {
      */
     public boolean hasKeepAtomContainerInDataModelChanged() {
         return this.hasKeepAtomContainerInDataModelChanged;
+    }
+    //
+    /**
+     * Returns boolean value whether if scaffoldGraphNodeLimit property has changed or not.
+     *
+     * @return hasScaffoldGraphNodeLimitChanged
+     */
+    public boolean hasScaffoldGraphNodeLimitChanged() {
+        return this.hasScaffoldGraphNodeLimitChanged;
     }
     //</editor-fold>
 }

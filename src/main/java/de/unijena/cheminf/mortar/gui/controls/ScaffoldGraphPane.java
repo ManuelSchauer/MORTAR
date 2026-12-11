@@ -75,6 +75,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.stream.IntStream;
 
 /**
  * Graph area of the scaffold graph window: draws a scaffold tree or a scaffold network (see {@link ScaffoldTree} and
@@ -83,7 +84,9 @@ import java.util.function.IntConsumer;
  * (smallest ring systems) at the top and its trees distributed over rows so that they fill the area; the scaffold
  * network by {@link LayeredNetworkLayout} in layers by the number of rings, the smallest at the top; the separate area
  * by {@link TileGridLayout}. Every node shows the drawn scaffold and the number and share of the molecules that contain
- * it; frequent scaffolds have a thicker border and a light fill. Hovering a node shows its unique SMILES and counts, a
+ * it; frequent scaffolds have a thicker border and a light fill; a small "+n" in the top right corner of a node counts
+ * its larger scaffolds that the reduction of the graph left out (see {@link ScaffoldTree#getNumberOfHiddenChildren(int)}
+ * and {@link ScaffoldNetwork#getNumberOfHiddenChildren(int)}). Hovering a node shows its unique SMILES and counts, a
  * click selects it, a double click or the context menu opens its molecules; in the network, hovering or selecting a node
  * emphasises its edges, parents and children and dims the rest, and the context menu of a node shows the network of
  * this scaffold only (its ancestors and descendants, the chosen scaffold with an orange frame) or the whole network
@@ -216,6 +219,11 @@ public final class ScaffoldGraphPane extends Pane {
      * Font size of the number of molecules below a scaffold, large enough to be read in a fitted tree.
      */
     private static final double LABEL_FONT_SIZE = 12.0;
+    /**
+     * Distance of the number of hidden children from the top and right edge of a node: the inner distance of the content,
+     * so that it stays inside the thickest border.
+     */
+    private static final double HIDDEN_CHILDREN_MARGIN = ScaffoldGraphPane.NODE_PADDING;
     /**
      * Margin around the graph when it is fitted into the area.
      */
@@ -533,6 +541,7 @@ public final class ScaffoldGraphPane extends Pane {
                 .toArray(int[][]::new);
         this.showNodes(tmpNodes.stream().map(ScaffoldTree.Node::smiles).toList(),
                 tmpNodes.stream().mapToInt(ScaffoldTree.Node::getNumberOfMolecules).toArray(),
+                IntStream.range(0, tmpNodes.size()).map(aTree == null ? anIndex -> 0 : aTree::getNumberOfHiddenChildren).toArray(),
                 aTree == null ? 1 : aTree.getNumberOfMolecules(), anImageFunction, aTileArea);
     }
     //
@@ -560,7 +569,8 @@ public final class ScaffoldGraphPane extends Pane {
         List<ScaffoldNetwork.Node> tmpNodes = aNetwork.getNodes();
         this.parentIndices = aNetwork.getParentIndices();
         this.showNodes(tmpNodes.stream().map(ScaffoldNetwork.Node::smiles).toList(),
-                tmpNodes.stream().mapToInt(ScaffoldNetwork.Node::getNumberOfMolecules).toArray(), aNetwork.getNumberOfMolecules(),
+                tmpNodes.stream().mapToInt(ScaffoldNetwork.Node::getNumberOfMolecules).toArray(),
+                IntStream.range(0, tmpNodes.size()).map(aNetwork::getNumberOfHiddenChildren).toArray(), aNetwork.getNumberOfMolecules(),
                 anImageFunction, aTileArea);
         //hovering emphasises the neighbourhood of a node, leaving it that of the selected node
         for (int i = 0; i < this.nodeRegions.length; i++) {
@@ -791,11 +801,13 @@ public final class ScaffoldGraphPane extends Pane {
      *
      * @param aSmilesList unique SMILES of every node
      * @param aCounts number of molecules of every node
+     * @param aHiddenChildCounts number of hidden children of every node
      * @param aTotal number of molecules of the graph, the reference of the shares
      * @param anImageFunction returns the drawn scaffold of a unique SMILES
      * @param aTileArea separate area, null for none
      */
-    private void showNodes(List<String> aSmilesList, int[] aCounts, int aTotal, Function<String, Image> anImageFunction, TileArea aTileArea) {
+    private void showNodes(List<String> aSmilesList, int[] aCounts, int[] aHiddenChildCounts, int aTotal, Function<String, Image> anImageFunction,
+                           TileArea aTileArea) {
         this.selectedIndex = -1;
         this.tileArea = aTileArea;
         int tmpLargestCount = 1;
@@ -804,8 +816,8 @@ public final class ScaffoldGraphPane extends Pane {
         }
         this.nodeRegions = new Region[aSmilesList.size()];
         for (int i = 0; i < this.nodeRegions.length; i++) {
-            this.nodeRegions[i] = this.createNodeRegion(i, aSmilesList.get(i), aCounts[i], aTotal, anImageFunction.apply(aSmilesList.get(i)),
-                    tmpLargestCount);
+            this.nodeRegions[i] = this.createNodeRegion(i, aSmilesList.get(i), aCounts[i], aHiddenChildCounts[i], aTotal,
+                    anImageFunction.apply(aSmilesList.get(i)), tmpLargestCount);
         }
         this.nodeGroup.getChildren().setAll(this.nodeRegions);
         this.applyLayout();
@@ -833,18 +845,21 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Creates the drawn node: the scaffold, below it the number and share of the molecules that contain it; border and
-     * fill by its frequency; tooltip, selection, double click and context menu.
+     * Creates the drawn node: the scaffold, below it the number and share of the molecules that contain it, in the top
+     * right corner the number of its hidden children if there are any; border and fill by its frequency; tooltip,
+     * selection, double click and context menu.
      *
      * @param anIndex index of the node
      * @param aSmiles unique SMILES of the scaffold
      * @param aNumberOfMolecules number of molecules that contain the scaffold
+     * @param aNumberOfHiddenChildren number of children of the scaffold that are not drawn
      * @param aTotal number of molecules, the reference of the share
      * @param anImage drawn scaffold
      * @param aLargestCount number of molecules of the most frequent shown scaffold
      * @return drawn node of fixed size
      */
-    private Region createNodeRegion(int anIndex, String aSmiles, int aNumberOfMolecules, int aTotal, Image anImage, int aLargestCount) {
+    private Region createNodeRegion(int anIndex, String aSmiles, int aNumberOfMolecules, int aNumberOfHiddenChildren, int aTotal, Image anImage,
+                                    int aLargestCount) {
         int tmpTotal = Math.max(1, aTotal);
         double tmpPercent = 100.0 * aNumberOfMolecules / tmpTotal;
         StackPane tmpNodePane = ScaffoldGraphPane.createBox(anImage, String.format(Locale.getDefault(), Message.get("ScaffoldGraphView.node.label"),
@@ -855,6 +870,13 @@ public final class ScaffoldGraphPane extends Pane {
         //frequency: share of the most frequent shown scaffold, for the border and the fill
         double tmpFrequency = (double) aNumberOfMolecules / Math.max(1, aLargestCount);
         tmpNodePane.getProperties().put(ScaffoldGraphPane.FREQUENCY_KEY, tmpFrequency);
+        if (aNumberOfHiddenChildren > 0) {
+            tmpNodePane.getChildren().add(ScaffoldGraphPane.createHiddenChildrenLabel(aNumberOfHiddenChildren, tmpFrequency));
+            //in the whole network, the network of the scaffold shows them; in the tree and the network of one scaffold, a lower minimum or limit
+            String tmpKey = (this.network != null && !this.isFocused ? "ScaffoldGraphView.hiddenChildren.network" : "ScaffoldGraphView.hiddenChildren.minimum")
+                    + (aNumberOfHiddenChildren == 1 ? ".one" : ".other");
+            tmpTooltipText += "\n" + String.format(Locale.getDefault(), Message.get(tmpKey), aNumberOfHiddenChildren);
+        }
         Tooltip.install(tmpNodePane, GuiUtil.createTooltip(tmpTooltipText));
         tmpNodePane.setOnMouseClicked(anEvent -> {
             if (anEvent.getButton() != MouseButton.PRIMARY || !anEvent.isStillSincePress()) {
@@ -1168,6 +1190,38 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
+     * Creates the small number of hidden children in the top right corner of a node, inside its border, in the font of
+     * the number of molecules below the scaffold, on the fill of the node, so that it stays legible where the drawing
+     * reaches the corner; it does not change the size of the node and lets the mouse events through to the node.
+     *
+     * @param aNumberOfHiddenChildren number of hidden children, at least 1
+     * @param aFrequency number of molecules relative to the most frequent shown scaffold, for the fill (see
+     *                   {@link #applyNodeStyle(Region, double, boolean, boolean)})
+     * @return label to add to the node
+     */
+    private static Label createHiddenChildrenLabel(int aNumberOfHiddenChildren, double aFrequency) {
+        Label tmpLabel = new Label(String.format(Locale.getDefault(), Message.get("ScaffoldGraphView.hiddenChildren.label"), aNumberOfHiddenChildren));
+        tmpLabel.setFont(Font.font(ScaffoldGraphPane.LABEL_FONT_SIZE));
+        tmpLabel.setPadding(new Insets(0.0, 1.0, 0.0, 2.0));
+        tmpLabel.setBackground(new Background(new BackgroundFill(ScaffoldGraphPane.getFill(aFrequency), new CornerRadii(ScaffoldGraphPane.CORNER_RADIUS),
+                Insets.EMPTY)));
+        tmpLabel.setMouseTransparent(true);
+        StackPane.setAlignment(tmpLabel, Pos.TOP_RIGHT);
+        StackPane.setMargin(tmpLabel, new Insets(ScaffoldGraphPane.HIDDEN_CHILDREN_MARGIN, ScaffoldGraphPane.HIDDEN_CHILDREN_MARGIN, 0.0, 0.0));
+        return tmpLabel;
+    }
+    //
+    /**
+     * Returns the fill of a node: a mixture of white and {@link #FREQUENT_FILL_COLOR} by its frequency.
+     *
+     * @param aFrequency number of molecules relative to the most frequent shown scaffold, in [0, 1]
+     * @return fill colour
+     */
+    private static Color getFill(double aFrequency) {
+        return Color.WHITE.interpolate(ScaffoldGraphPane.FREQUENT_FILL_COLOR, aFrequency);
+    }
+    //
+    /**
      * Sets border and fill of a node: the more frequent, the thicker the border and the stronger the light fill; the
      * selected node has a blue border, the scaffold whose network is shown an orange one unless it is selected.
      *
@@ -1178,7 +1232,7 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private static void applyNodeStyle(Region aRegion, double aFrequency, boolean anIsSelected, boolean anIsFocused) {
         CornerRadii tmpRadii = new CornerRadii(ScaffoldGraphPane.CORNER_RADIUS);
-        Color tmpFill = Color.WHITE.interpolate(ScaffoldGraphPane.FREQUENT_FILL_COLOR, aFrequency);
+        Color tmpFill = ScaffoldGraphPane.getFill(aFrequency);
         double tmpWidth;
         Color tmpColor;
         if (anIsSelected) {

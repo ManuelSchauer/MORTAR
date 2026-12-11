@@ -29,12 +29,15 @@ import de.unijena.cheminf.mortar.gui.controls.ScaffoldGraphPane;
 import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ScaffoldGeneratorFragmenter;
 
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.Spinner;
@@ -54,12 +57,13 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import javafx.util.StringConverter;
 
 import java.util.List;
 
 /**
  * View of the window with the scaffold graph of molecules: one row of controls (the graph type "Tree | Network", the
- * minimum number of molecules per scaffold, the progress and the cancel button of a running calculation, "Save
+ * scaffold type, i.e. the scaffold mode of the scaffold generator, the minimum number of molecules per scaffold, the progress and the cancel button of a running calculation, "Save
  * Image..." with the choice of the visible part or the whole graph), a summary, a line on the shown network of one
  * scaffold, a line on the molecules that are not drawn, a line on the molecules that contribute only their scaffold tree
  * chain to the network, a line if the node limit applies and one sentence on how to read the graph; below, the graph
@@ -130,6 +134,10 @@ public final class ScaffoldGraphView extends BorderPane {
      * Shows the scaffold network.
      */
     private final ToggleButton networkToggleButton;
+    /**
+     * Chooses the scaffold mode with which the scaffolds are generated.
+     */
+    private final ComboBox<ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption> scaffoldModeComboBox;
     /**
      * Minimum number of molecules that contain a shown scaffold.
      */
@@ -209,6 +217,7 @@ public final class ScaffoldGraphView extends BorderPane {
         this.treeToggleButton.setToggleGroup(tmpGraphTypeGroup);
         this.networkToggleButton.setToggleGroup(tmpGraphTypeGroup);
         this.treeToggleButton.setSelected(true);
+        this.scaffoldModeComboBox = ScaffoldGraphView.createScaffoldModeComboBox();
         this.minimumSpinner = new Spinner<>(1, Integer.MAX_VALUE, 1);
         this.minimumSpinner.setEditable(true);
         this.minimumSpinner.setPrefWidth(GuiDefinitions.GUI_TEXT_FIELD_PREF_WIDTH_VALUE + 30.0);
@@ -374,6 +383,15 @@ public final class ScaffoldGraphView extends BorderPane {
     }
     //
     /**
+     * Returns the combo box of the scaffold mode with which the scaffolds are generated.
+     *
+     * @return scaffold mode combo box
+     */
+    public ComboBox<ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption> getScaffoldModeComboBox() {
+        return this.scaffoldModeComboBox;
+    }
+    //
+    /**
      * Returns the spinner of the minimum number of molecules of a shown scaffold.
      *
      * @return minimum spinner
@@ -448,13 +466,17 @@ public final class ScaffoldGraphView extends BorderPane {
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
-     * Creates the row of controls: graph type, minimum, progress, cancel and save button.
+     * Creates the row of controls: graph type, scaffold type, minimum, progress, cancel and save button.
      *
      * @return row of controls
      */
     private HBox createControlBox() {
         HBox tmpGraphTypeBox = new HBox(GuiDefinitions.GUI_BUTTON_SPACING_VALUE, this.treeToggleButton, this.networkToggleButton);
         tmpGraphTypeBox.setMinWidth(Region.USE_PREF_SIZE);
+        Label tmpScaffoldModeLabel = new Label(Message.get("ScaffoldGraphView.scaffoldMode.label"));
+        tmpScaffoldModeLabel.setMinWidth(Region.USE_PREF_SIZE);
+        tmpScaffoldModeLabel.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.scaffoldMode.tooltip")));
+        tmpScaffoldModeLabel.setLabelFor(this.scaffoldModeComboBox);
         Label tmpMinimumLabel = new Label(Message.get("ScaffoldGraphView.minimum.label"));
         tmpMinimumLabel.setMinWidth(Region.USE_PREF_SIZE);
         tmpMinimumLabel.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.minimum.tooltip")));
@@ -462,9 +484,10 @@ public final class ScaffoldGraphView extends BorderPane {
         tmpMinimumUnitLabel.setMinWidth(Region.USE_PREF_SIZE);
         Region tmpSpacer = new Region();
         HBox.setHgrow(tmpSpacer, Priority.ALWAYS);
-        HBox tmpControlBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpGraphTypeBox, tmpMinimumLabel, this.minimumSpinner,
-                tmpMinimumUnitLabel, tmpSpacer, this.progressBar, this.cancelButton, this.saveImageButton);
+        HBox tmpControlBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpGraphTypeBox, tmpScaffoldModeLabel, this.scaffoldModeComboBox,
+                tmpMinimumLabel, this.minimumSpinner, tmpMinimumUnitLabel, tmpSpacer, this.progressBar, this.cancelButton, this.saveImageButton);
         tmpControlBox.setAlignment(Pos.CENTER_LEFT);
+        HBox.setMargin(tmpScaffoldModeLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         HBox.setMargin(tmpMinimumLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         HBox.setMargin(this.saveImageButton, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         return tmpControlBox;
@@ -507,6 +530,44 @@ public final class ScaffoldGraphView extends BorderPane {
         ScaffoldGraphView.setTextWidthAndStandardHeight(tmpToggleButton);
         tmpToggleButton.setTooltip(GuiUtil.createTooltip(Message.get(aMessageKey + ".tooltip")));
         return tmpToggleButton;
+    }
+    //
+    /**
+     * Returns the combo box of the scaffold modes with their display names and, on every entry, their tooltips, as
+     * defined for the "Scaffold Generator" fragmenter; the default mode, the scaffold, is chosen.
+     *
+     * @return new combo box
+     */
+    private static ComboBox<ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption> createScaffoldModeComboBox() {
+        ComboBox<ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption> tmpComboBox = new ComboBox<>();
+        tmpComboBox.getItems().setAll(ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.values());
+        tmpComboBox.setValue(ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.SCAFFOLD);
+        tmpComboBox.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption anOption) {
+                return anOption == null ? "" : anOption.getDisplayName();
+            }
+            @Override
+            public ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption fromString(String aString) {
+                for (ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpOption : ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.values()) {
+                    if (tmpOption.getDisplayName().equals(aString)) {
+                        return tmpOption;
+                    }
+                }
+                return null;
+            }
+        });
+        tmpComboBox.setCellFactory(aListView -> new ListCell<>() {
+            @Override
+            protected void updateItem(ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption anOption, boolean anIsEmpty) {
+                super.updateItem(anOption, anIsEmpty);
+                this.setText(anIsEmpty || anOption == null ? null : anOption.getDisplayName());
+                this.setTooltip(anIsEmpty || anOption == null ? null : GuiUtil.createTooltip(anOption.getTooltipText()));
+            }
+        });
+        tmpComboBox.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.scaffoldMode.tooltip")));
+        tmpComboBox.setMinWidth(Region.USE_PREF_SIZE);
+        return tmpComboBox;
     }
     //
     /**

@@ -48,7 +48,9 @@ import java.util.stream.IntStream;
  * could not be enumerated (see {@link ScaffoldNetworkBuilder}). The whole network is reduced for the display by
  * {@link #selectFrequent(int, int, int)}, which keeps every drawn scaffold connected to a drawn parent where it has one;
  * the network of one scaffold, i.e. the scaffold with all its ancestors and descendants, is selected by
- * {@link #selectLineage(int)}. Instances are immutable; the arrays of the nodes are copied when they are handed out.
+ * {@link #selectLineage(int)}. A reduced network keeps for every node the number of its children that the reduction
+ * left out (see {@link #getNumberOfHiddenChildren(int)}). Instances are immutable; the arrays of the nodes are copied
+ * when they are handed out.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -178,6 +180,11 @@ public final class ScaffoldNetwork {
      * Number of scaffolds of the whole network contained in at least the minimum number of molecules.
      */
     private final int numberOfScaffoldsAtMinimum;
+    /**
+     * Number of children of every node that are part of the network this one was reduced from but were left out by
+     * {@link #selectFrequent(int, int, int)}, in the order of the nodes; all 0 if nothing was left out.
+     */
+    private final int[] numbersOfHiddenChildren;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -193,12 +200,34 @@ public final class ScaffoldNetwork {
      */
     ScaffoldNetwork(List<Node> aNodeList, MoleculeCounts aMoleculeCounts, int aNumberOfScaffolds, int aNumberOfEdges, int aMinimum,
                     int aNumberOfScaffoldsAtMinimum) {
+        this(aNodeList, aMoleculeCounts, aNumberOfScaffolds, aNumberOfEdges, aMinimum, aNumberOfScaffoldsAtMinimum,
+                new int[Objects.requireNonNull(aNodeList, "aNodeList is null").size()]);
+    }
+    //
+    /**
+     * Constructor of a reduced network, used by the selections.
+     *
+     * @param aNodeList nodes in the order of the class description
+     * @param aMoleculeCounts molecules of the whole network that are not or only partly part of it
+     * @param aNumberOfScaffolds number of scaffolds of the whole network
+     * @param aNumberOfEdges number of edges of the whole network
+     * @param aMinimum minimum number of molecules of the kept scaffolds
+     * @param aNumberOfScaffoldsAtMinimum number of scaffolds in at least the minimum number of molecules
+     * @param aNumbersOfHiddenChildren number of left out children of every node, in the order of the nodes; copied
+     * @throws IllegalArgumentException if the number of hidden children is not given for every node
+     */
+    ScaffoldNetwork(List<Node> aNodeList, MoleculeCounts aMoleculeCounts, int aNumberOfScaffolds, int aNumberOfEdges, int aMinimum,
+                    int aNumberOfScaffoldsAtMinimum, int[] aNumbersOfHiddenChildren) throws IllegalArgumentException {
         this.nodes = List.copyOf(Objects.requireNonNull(aNodeList, "aNodeList is null"));
         this.moleculeCounts = Objects.requireNonNull(aMoleculeCounts, "aMoleculeCounts is null");
         this.numberOfScaffolds = aNumberOfScaffolds;
         this.numberOfEdges = aNumberOfEdges;
         this.minimum = aMinimum;
         this.numberOfScaffoldsAtMinimum = aNumberOfScaffoldsAtMinimum;
+        if (Objects.requireNonNull(aNumbersOfHiddenChildren, "aNumbersOfHiddenChildren is null").length != this.nodes.size()) {
+            throw new IllegalArgumentException("The number of hidden children must be given for every node.");
+        }
+        this.numbersOfHiddenChildren = aNumbersOfHiddenChildren.clone();
     }
     //</editor-fold>
     //
@@ -224,7 +253,9 @@ public final class ScaffoldNetwork {
      * The other scaffolds are taken in the order above, each as soon as it has no parent reaching the minimum or one of
      * its parents is kept, until the limit is reached; below the limit, all scaffolds reaching the minimum are kept. All
      * edges between kept scaffolds are kept. To be called on the whole network or a lineage; the counts of the whole
-     * network are kept.
+     * network are kept. Every kept scaffold gets the number of its children in this network that are left out, i.e.
+     * that do not reach the minimum or are beyond the limit (see {@link #getNumberOfHiddenChildren(int)}), added to the
+     * number it has in this network.
      *
      * @param aMinimum minimum number of molecules that contain a kept scaffold, at least 1
      * @param aNodeLimit maximum number of kept scaffolds, at least 1
@@ -282,7 +313,7 @@ public final class ScaffoldNetwork {
             ScaffoldNetwork.queueChildren(this.nodes.get(tmpNode), tmpIsEligible, tmpIsQueued, tmpAvailableQueue);
         }
         return new ScaffoldNetwork(this.selectInduced(tmpIsKept), this.moleculeCounts, this.numberOfScaffolds, this.numberOfEdges, aMinimum,
-                tmpNumberOfEligible);
+                tmpNumberOfEligible, this.countHiddenChildren(tmpIsKept));
     }
     //
     /**
@@ -293,7 +324,9 @@ public final class ScaffoldNetwork {
      * sub-network). The nodes keep their order, their molecules and their numbers of molecules, so that they are not
      * recounted; the counts of this network (molecules, scaffolds, edges, molecules without scaffold) are kept as well.
      * The result has the minimum 1 and can be reduced for the display by {@link #selectFrequent(int, int, int)}. To be
-     * called on the whole network, so that the lineage is complete.
+     * called on the whole network, so that the lineage is complete. The selection itself hides nothing: the children of
+     * the ancestors outside the lineage are not part of it and therefore not counted as hidden children; the kept nodes
+     * keep their numbers of hidden children of this network.
      *
      * @param aNodeIndex index of the node in this network
      * @return network of the scaffold, with its nodes in the order of this network
@@ -310,7 +343,8 @@ public final class ScaffoldNetwork {
             tmpIsKept[tmpDescendant] = true;
         }
         List<Node> tmpKeptList = this.selectInduced(tmpIsKept);
-        return new ScaffoldNetwork(tmpKeptList, this.moleculeCounts, this.numberOfScaffolds, this.numberOfEdges, 1, tmpKeptList.size());
+        int[] tmpHidden = IntStream.range(0, this.nodes.size()).filter(i -> tmpIsKept[i]).map(i -> this.numbersOfHiddenChildren[i]).toArray();
+        return new ScaffoldNetwork(tmpKeptList, this.moleculeCounts, this.numberOfScaffolds, this.numberOfEdges, 1, tmpKeptList.size(), tmpHidden);
     }
     //
     /**
@@ -501,6 +535,21 @@ public final class ScaffoldNetwork {
     public boolean isNodeLimitApplied() {
         return this.nodes.size() < this.numberOfScaffoldsAtMinimum;
     }
+    //
+    /**
+     * Returns the number of children (scaffolds with one ring more that contain it) of the node with the given index that
+     * belong to the network this one was reduced from, i.e. the whole network or the network of one scaffold, but are not
+     * part of this one because {@link #selectFrequent(int, int, int)} left them out: they have fewer molecules than the
+     * minimum or are beyond the node limit. Children of an ancestor outside the network of one scaffold are not counted.
+     *
+     * @param aNodeIndex index of the node
+     * @return number of hidden children, 0 for the whole network and the unreduced network of one scaffold
+     * @throws IndexOutOfBoundsException if the index is not the index of a node
+     */
+    public int getNumberOfHiddenChildren(int aNodeIndex) throws IndexOutOfBoundsException {
+        Objects.checkIndex(aNodeIndex, this.nodes.size());
+        return this.numbersOfHiddenChildren[aNodeIndex];
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
@@ -570,6 +619,18 @@ public final class ScaffoldNetwork {
                     GraphSelectionUtil.reindex(tmpNode.childIndices, tmpNewIndexOfOld), tmpNode.moleculeIndices));
         }
         return tmpKeptList;
+    }
+    //
+    /**
+     * Returns the number of hidden children of every kept node: its children in this network that are not kept, added to
+     * the number it has in this network.
+     *
+     * @param anIsKept whether every node is kept
+     * @return number of hidden children of every kept node, in the order of the kept nodes
+     */
+    private int[] countHiddenChildren(boolean[] anIsKept) {
+        return IntStream.range(0, this.nodes.size()).filter(i -> anIsKept[i]).map(i -> this.numbersOfHiddenChildren[i]
+                + (int) Arrays.stream(this.nodes.get(i).childIndices).filter(aChild -> !anIsKept[aChild]).count()).toArray();
     }
     //</editor-fold>
     //

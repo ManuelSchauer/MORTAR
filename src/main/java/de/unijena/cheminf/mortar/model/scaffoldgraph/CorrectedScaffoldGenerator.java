@@ -32,15 +32,18 @@ import org.openscience.cdk.graph.Cycles;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.interfaces.IAtomType;
+import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.tools.scaffold.ScaffoldGenerator;
 
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * Scaffold generator of the CDK (module cdk-scaffold, checked with version 2.14) with a correction for amide-type
  * nitrogen atoms, used for the scaffold graph. The settings are the defaults of the CDK generator with the aromaticity
  * model of the "Scaffold Generator" fragmenter of MORTAR in its default settings, so that the scaffolds equal its
- * fragments, apart from the correction.
+ * fragments, apart from the correction. The scaffold mode can be chosen (see
+ * {@link #CorrectedScaffoldGenerator(ScaffoldModeOption)}); all other settings stay fixed.
  * <p>
  * The defect: when {@code ScaffoldGenerator.getScaffoldInternal} cuts out a scaffold (the scaffold of a molecule and every
  * parent scaffold of the Schuffenhauer rules and of the scaffold network), a nitrogen atom that loses its acyl or
@@ -58,6 +61,18 @@ import java.util.Set;
  * hybridisation of all atoms is not enough: pyrrole-type nitrogen atoms of imidazoles and purines that lose a substituent
  * would then be typed as pyridine-type nitrogen atoms and lose their hydrogen instead. The correction changes no
  * scaffold of the tutorial data set of MORTAR; the corrected cases are covered by the tests of this class.
+ * <p>
+ * The same defect affects the scaffold modes that remove all side chains, i.e. all modes except
+ * {@link ScaffoldModeOption#SCAFFOLD}: an atom of the Murcko framework that loses a multiple bond to a removed side chain
+ * atom, e.g. the carbonyl carbon atom of a cyclohexanone, keeps its hybridisation SP2 and is returned as a radical
+ * ("[CH]1CCCCC1" instead of "C1CCCCC1" for the Murcko framework of cyclohexanone), which {@link ScaffoldValidity} then
+ * rejects; the carbonyl carbon atom of a chromone also keeps its aromaticity flag. In these modes, the correction also
+ * resets the hybridisation and removes the aromaticity flags (of the atom and its bonds) of the atoms of the Murcko
+ * framework of the copy that have a multiple bond to an atom outside of it. In the mode
+ * {@link ScaffoldModeOption#BASIC_FRAMEWORK}, it does so as well for the hetero atoms of the framework, which become
+ * carbon atoms but would otherwise keep the hybridisation of the hetero atom (e.g. the oxygen atom of a chromone returned
+ * as "[C]"), and removes their formal charge, so that a charged nitrogen atom does not become a carbocation ("[c+]"). In
+ * the mode {@link ScaffoldModeOption#SCAFFOLD}, the atoms with multiple bonds keep them, so that nothing changes there.
  * <p>
  * This class can be removed once the scaffold generator of the CDK contains the correction. Instances are not
  * thread-safe, like the scaffold generator.
@@ -79,8 +94,20 @@ final class CorrectedScaffoldGenerator extends ScaffoldGenerator {
      * Generator" fragmenter of MORTAR in its default settings.
      */
     CorrectedScaffoldGenerator() {
+        this(ScaffoldModeOption.SCAFFOLD);
+    }
+    //
+    /**
+     * Constructor, creates a generator with the given scaffold mode and otherwise the default settings of the CDK and the
+     * aromaticity model of the "Scaffold Generator" fragmenter of MORTAR in its default settings.
+     *
+     * @param aScaffoldMode scaffold mode, e.g. {@link ScaffoldModeOption#MURCKO_FRAMEWORK}
+     * @throws NullPointerException if the mode is null
+     */
+    CorrectedScaffoldGenerator(ScaffoldModeOption aScaffoldMode) throws NullPointerException {
         super();
         this.setAromaticityModelSetting(CorrectedScaffoldGenerator.createAromaticityModel());
+        this.setScaffoldModeSetting(Objects.requireNonNull(aScaffoldMode, "aScaffoldMode is null"));
     }
     //</editor-fold>
     //
@@ -96,10 +123,29 @@ final class CorrectedScaffoldGenerator extends ScaffoldGenerator {
     }
     //</editor-fold>
     //
+    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Resets the hybridisation of the given atom and removes the aromaticity flags of the atom and its bonds, so that its
+     * atom type follows from its remaining neighbours and bond orders, e.g. for the carbonyl carbon atom of a chromone,
+     * whose ring is no longer aromatic without the carbonyl group; the aromaticity model is applied again to the scaffold.
+     *
+     * @param aMolecule molecule of the atom (IS CHANGED)
+     * @param anAtom atom (IS CHANGED)
+     */
+    private static void resetHybridisationAndAromaticity(IAtomContainer aMolecule, IAtom anAtom) {
+        anAtom.setHybridization((IAtomType.Hybridization) CDKConstants.UNSET);
+        anAtom.setIsAromatic(false);
+        for (IBond tmpBond : aMolecule.getConnectedBondsList(anAtom)) {
+            tmpBond.setIsAromatic(false);
+        }
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="overridden methods" defaultstate="collapsed">
     /**
      * Cuts out the scaffold like the scaffold generator of the CDK, after resetting the hybridisation of the amide-type
-     * nitrogen atoms of a copy of the given molecule (see the class description).
+     * nitrogen atoms of a copy of the given molecule and, in the modes that remove all side chains, of the framework atoms
+     * that lose a multiple bond (see the class description).
      *
      * @param aMolecule molecule whose scaffold is cut out (IS NOT CHANGED)
      * @param anAddImplicitHydrogens true to saturate open valences with hydrogen
@@ -118,6 +164,29 @@ final class CorrectedScaffoldGenerator extends ScaffoldGenerator {
         for (IAtom tmpAtom : tmpCopy.atoms()) {
             if (tmpAtom.getAtomTypeName() != null && CorrectedScaffoldGenerator.AMIDE_NITROGEN_ATOM_TYPE_NAMES.contains(tmpAtom.getAtomTypeName())) {
                 tmpAtom.setHybridization((IAtomType.Hybridization) CDKConstants.UNSET);
+            }
+        }
+        if (aScaffoldModeOption != ScaffoldModeOption.SCAFFOLD) {
+            //the framework atoms that lose a multiple bond to a removed side chain atom
+            IAtomContainer tmpFramework = this.getMurckoFragment(tmpCopy);
+            for (IBond tmpBond : tmpCopy.bonds()) {
+                if (tmpBond.getOrder() == null || tmpBond.getOrder() == IBond.Order.SINGLE || tmpBond.getOrder() == IBond.Order.UNSET) {
+                    continue;
+                }
+                boolean tmpIsBeginInFramework = tmpFramework.contains(tmpBond.getBegin());
+                boolean tmpIsEndInFramework = tmpFramework.contains(tmpBond.getEnd());
+                if (tmpIsBeginInFramework != tmpIsEndInFramework) {
+                    CorrectedScaffoldGenerator.resetHybridisationAndAromaticity(tmpCopy, tmpIsBeginInFramework ? tmpBond.getBegin() : tmpBond.getEnd());
+                }
+            }
+            //the hetero atoms that become carbon atoms, without the charge of the hetero atom
+            if (aScaffoldModeOption == ScaffoldModeOption.BASIC_FRAMEWORK) {
+                for (IAtom tmpAtom : tmpCopy.atoms()) {
+                    if (!"C".equals(tmpAtom.getSymbol()) && tmpFramework.contains(tmpAtom)) {
+                        CorrectedScaffoldGenerator.resetHybridisationAndAromaticity(tmpCopy, tmpAtom);
+                        tmpAtom.setFormalCharge(0);
+                    }
+                }
             }
         }
         return super.getScaffoldInternal(tmpCopy, anAddImplicitHydrogens, anIsAromaticitySet, anAromaticity, aScaffoldModeOption);

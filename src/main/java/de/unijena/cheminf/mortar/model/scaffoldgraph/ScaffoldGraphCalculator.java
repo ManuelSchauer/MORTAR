@@ -55,8 +55,11 @@ import java.util.stream.IntStream;
  * apart. They are not checked for validity (see {@link ScaffoldValidity}), which the builders do.
  * <p>
  * The molecules are never changed: the scaffold generator works on a clone of the atom container of every molecule, so
- * that the calculation can run while a fragmentation or another calculation reads the same molecules. The results are
- * kept per molecule, by identity of the data model, until {@link #clear()}. The calculating methods are synchronized,
+ * that the calculation can run while a fragmentation or another calculation reads the same molecules. The scaffold mode
+ * of the generator can be chosen per call (see {@link ScaffoldGenerator.ScaffoldModeOption}), the default is
+ * {@link ScaffoldGenerator.ScaffoldModeOption#SCAFFOLD}. The results are kept per scaffold mode, for the
+ * {@link #NUMBER_OF_CACHED_MODES} most recently used modes, and per molecule, by identity of the data model, until
+ * {@link #clear()}. The calculating methods are synchronized,
  * since the calculations run in background threads; {@link #clear()} is not, so that it never waits for a running
  * calculation, e.g. on the JavaFX application thread when new molecules are imported.
  *
@@ -71,10 +74,18 @@ public class ScaffoldGraphCalculator {
     private static final Logger LOGGER = Logger.getLogger(ScaffoldGraphCalculator.class.getName());
     //</editor-fold>
     //
+    //<editor-fold desc="public static final class constants" defaultstate="collapsed">
+    /**
+     * Largest number of scaffold modes whose results are kept, the most recently used ones, since the scaffold networks
+     * of a large data set take some megabytes per mode.
+     */
+    public static final int NUMBER_OF_CACHED_MODES = 3;
+    //</editor-fold>
+    //
     //<editor-fold desc="private static final class Cache" defaultstate="collapsed">
     /**
-     * Cached results; replaced as a whole by {@link #clear()}, so that a running calculation that still writes into the
-     * replaced cache does not affect the new one.
+     * Cached results of one scaffold mode; the caches of all modes are replaced as a whole by {@link #clear()}, so that a
+     * running calculation that still writes into a replaced cache does not affect the new ones.
      */
     private static final class Cache {
         /**
@@ -96,9 +107,10 @@ public class ScaffoldGraphCalculator {
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
     /**
-     * Current cache, read once at the start of every calculating method.
+     * Current caches by scaffold mode, the most recently used last, at most {@link #NUMBER_OF_CACHED_MODES}; the map is
+     * read once at the start of every calculating method.
      */
-    private volatile Cache cache;
+    private volatile Map<ScaffoldGenerator.ScaffoldModeOption, Cache> cacheMap;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -106,7 +118,7 @@ public class ScaffoldGraphCalculator {
      * Constructor, creates a calculator with empty caches.
      */
     public ScaffoldGraphCalculator() {
-        this.cache = new Cache();
+        this.cacheMap = ScaffoldGraphCalculator.createCacheMap();
     }
     //</editor-fold>
     //
@@ -123,10 +135,27 @@ public class ScaffoldGraphCalculator {
      * scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
      * @throws NullPointerException if the molecule list is null
      */
-    public synchronized String[][] getScaffoldTreeChains(List<? extends MoleculeDataModel> aMoleculeList, boolean anIsParallelCalculation)
+    public String[][] getScaffoldTreeChains(List<? extends MoleculeDataModel> aMoleculeList, boolean anIsParallelCalculation)
             throws NullPointerException {
+        return this.getScaffoldTreeChains(aMoleculeList, ScaffoldGenerator.ScaffoldModeOption.SCAFFOLD, anIsParallelCalculation);
+    }
+    //
+    /**
+     * Returns the scaffold tree chain of every given molecule for the given scaffold mode, see
+     * {@link #getScaffoldTreeChains(List, boolean)}.
+     *
+     * @param aMoleculeList molecules (ARE NOT CHANGED)
+     * @param aScaffoldMode scaffold mode of the generator
+     * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
+     * @return new array of the chain of every molecule in the order of the molecules: empty for a molecule without
+     * scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
+     * @throws NullPointerException if the molecule list or the mode is null
+     */
+    public synchronized String[][] getScaffoldTreeChains(List<? extends MoleculeDataModel> aMoleculeList, ScaffoldGenerator.ScaffoldModeOption aScaffoldMode,
+                                                         boolean anIsParallelCalculation) throws NullPointerException {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
-        String[][] tmpChains = ScaffoldGraphCalculator.getChains(this.cache, aMoleculeList, anIsParallelCalculation);
+        Objects.requireNonNull(aScaffoldMode, "Given scaffold mode is null.");
+        String[][] tmpChains = ScaffoldGraphCalculator.getChains(this.getCache(aScaffoldMode), aScaffoldMode, aMoleculeList, anIsParallelCalculation);
         //copies, so that the cache cannot be changed
         for (int i = 0; i < tmpChains.length; i++) {
             tmpChains[i] = tmpChains[i] == null ? null : tmpChains[i].clone();
@@ -151,15 +180,35 @@ public class ScaffoldGraphCalculator {
      * without scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
      * @throws NullPointerException if the molecule list is null
      */
+    public ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aRingLimit,
+                                                                       boolean anIsParallelCalculation) throws NullPointerException {
+        return this.getScaffoldNetworks(aMoleculeList, aRingLimit, ScaffoldGenerator.ScaffoldModeOption.SCAFFOLD, anIsParallelCalculation);
+    }
+    //
+    /**
+     * Returns the scaffold network of every given molecule for the given scaffold mode, see
+     * {@link #getScaffoldNetworks(List, int, boolean)}; the chains are taken from the cache of the scaffold tree of the
+     * same mode.
+     *
+     * @param aMoleculeList molecules (ARE NOT CHANGED)
+     * @param aRingLimit largest number of rings of a scaffold whose network is enumerated
+     * @param aScaffoldMode scaffold mode of the generator
+     * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
+     * @return new array of the network of every molecule in the order of the molecules: without scaffolds for a molecule
+     * without scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
+     * @throws NullPointerException if the molecule list or the mode is null
+     */
     public synchronized ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aRingLimit,
+                                                                                    ScaffoldGenerator.ScaffoldModeOption aScaffoldMode,
                                                                                     boolean anIsParallelCalculation) throws NullPointerException {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
-        Cache tmpCache = this.cache;
+        Objects.requireNonNull(aScaffoldMode, "Given scaffold mode is null.");
+        Cache tmpCache = this.getCache(aScaffoldMode);
         if (aRingLimit != tmpCache.networkRingLimit) {
             tmpCache.networkOfMoleculeMap.clear();
             tmpCache.networkRingLimit = aRingLimit;
         }
-        String[][] tmpChains = ScaffoldGraphCalculator.getChains(tmpCache, aMoleculeList, anIsParallelCalculation);
+        String[][] tmpChains = ScaffoldGraphCalculator.getChains(tmpCache, aScaffoldMode, aMoleculeList, anIsParallelCalculation);
         List<Integer> tmpMissingList = new ArrayList<>();
         for (int i = 0; i < aMoleculeList.size(); i++) {
             if (!tmpCache.networkOfMoleculeMap.containsKey(aMoleculeList.get(i))) {
@@ -168,7 +217,7 @@ public class ScaffoldGraphCalculator {
         }
         if (!tmpMissingList.isEmpty()) {
             ScaffoldNetworkBuilder.MoleculeNetwork[] tmpDetermined = new ScaffoldNetworkBuilder.MoleculeNetwork[tmpMissingList.size()];
-            ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(CorrectedScaffoldGenerator::new);
+            ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(() -> new CorrectedScaffoldGenerator(aScaffoldMode));
             IntStream tmpIndices = IntStream.range(0, tmpDetermined.length);
             (anIsParallelCalculation ? tmpIndices.parallel() : tmpIndices).forEach(k -> {
                 int i = tmpMissingList.get(k);
@@ -186,11 +235,39 @@ public class ScaffoldGraphCalculator {
     }
     //
     /**
-     * Discards all cached scaffolds, e.g. when new molecules are imported. Does not wait for a running calculation, whose
-     * results are not kept.
+     * Discards all cached scaffolds of all modes, e.g. when new molecules are imported. Does not wait for a running
+     * calculation, whose results are not kept.
      */
     public void clear() {
-        this.cache = new Cache();
+        this.cacheMap = ScaffoldGraphCalculator.createCacheMap();
+    }
+    //
+    /**
+     * Returns the scaffold modes whose results are kept, the least recently used first.
+     *
+     * @return new list of the modes
+     */
+    public List<ScaffoldGenerator.ScaffoldModeOption> getCachedModes() {
+        Map<ScaffoldGenerator.ScaffoldModeOption, Cache> tmpCacheMap = this.cacheMap;
+        synchronized (tmpCacheMap) {
+            return new ArrayList<>(tmpCacheMap.keySet());
+        }
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Returns the cache of the given mode in the current caches, a new one if there is none; the least recently used mode
+     * is discarded if more than {@link #NUMBER_OF_CACHED_MODES} would be kept.
+     *
+     * @param aScaffoldMode scaffold mode
+     * @return cache of the mode
+     */
+    private Cache getCache(ScaffoldGenerator.ScaffoldModeOption aScaffoldMode) {
+        Map<ScaffoldGenerator.ScaffoldModeOption, Cache> tmpCacheMap = this.cacheMap;
+        synchronized (tmpCacheMap) {
+            return tmpCacheMap.computeIfAbsent(aScaffoldMode, aMode -> new Cache());
+        }
     }
     //</editor-fold>
     //
@@ -301,16 +378,33 @@ public class ScaffoldGraphCalculator {
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
+     * Creates an empty map of the caches by scaffold mode that keeps the {@link #NUMBER_OF_CACHED_MODES} most recently
+     * used modes.
+     *
+     * @return new map with access order
+     */
+    private static Map<ScaffoldGenerator.ScaffoldModeOption, Cache> createCacheMap() {
+        return new LinkedHashMap<>(8, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<ScaffoldGenerator.ScaffoldModeOption, Cache> anEldest) {
+                return this.size() > ScaffoldGraphCalculator.NUMBER_OF_CACHED_MODES;
+            }
+        };
+    }
+    //
+    /**
      * Returns the scaffold tree chains of the given molecules, from the cache or determined now and added to it.
      *
      * @param aCache cache to read from and write to
+     * @param aScaffoldMode scaffold mode of the cache
      * @param aMoleculeList molecules
      * @param anIsParallelCalculation true: the missing molecules are processed in parallel, each thread with its own
      *                                generator
      * @return unique SMILES of the chain of every molecule in the order of the molecules, null for a molecule whose
      * scaffolds cannot be determined; the arrays of the cache, not copies
      */
-    private static String[][] getChains(Cache aCache, List<? extends MoleculeDataModel> aMoleculeList, boolean anIsParallelCalculation) {
+    private static String[][] getChains(Cache aCache, ScaffoldGenerator.ScaffoldModeOption aScaffoldMode, List<? extends MoleculeDataModel> aMoleculeList,
+                                        boolean anIsParallelCalculation) {
         List<MoleculeDataModel> tmpMissingList = new ArrayList<>();
         for (MoleculeDataModel tmpMolecule : aMoleculeList) {
             if (!aCache.chainOfMoleculeMap.containsKey(tmpMolecule)) {
@@ -319,7 +413,7 @@ public class ScaffoldGraphCalculator {
         }
         if (!tmpMissingList.isEmpty()) {
             String[][] tmpDetermined = new String[tmpMissingList.size()][];
-            ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(CorrectedScaffoldGenerator::new);
+            ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(() -> new CorrectedScaffoldGenerator(aScaffoldMode));
             IntStream tmpIndices = IntStream.range(0, tmpDetermined.length);
             (anIsParallelCalculation ? tmpIndices.parallel() : tmpIndices).forEach(i ->
                     tmpDetermined[i] = ScaffoldGraphCalculator.determineScaffoldTreeChain(tmpMissingList.get(i), tmpGenerator.get()));

@@ -30,6 +30,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.IntStream;
 
 /**
  * Merged scaffold tree (a forest) of a set of molecules, built by {@link ScaffoldTreeBuilder}: every node is a unique
@@ -40,8 +41,9 @@ import java.util.Objects;
  * The nodes are kept in preorder: the roots and the children of every node ordered by the number of molecules that
  * contain them, the most frequent first (ties by the unique SMILES), each node followed by its subtree. The molecules
  * without scaffold (acyclic) and those without a valid scaffold are not part of the tree, but counted. The whole tree
- * is reduced for the display by {@link #selectFrequent(int, int)}, which keeps it connected. Instances are immutable;
- * the arrays of the nodes are copied when they are handed out.
+ * is reduced for the display by {@link #selectFrequent(int, int)}, which keeps it connected; a reduced tree keeps for
+ * every node the number of its children that the reduction left out (see {@link #getNumberOfHiddenChildren(int)}).
+ * Instances are immutable; the arrays of the nodes are copied when they are handed out.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -158,6 +160,11 @@ public final class ScaffoldTree {
      * Number of scaffolds of the whole tree contained in at least the minimum number of molecules.
      */
     private final int numberOfScaffoldsAtMinimum;
+    /**
+     * Number of children of every node that are part of the whole tree but were left out by
+     * {@link #selectFrequent(int, int)}, in the order of the nodes; all 0 for the whole tree.
+     */
+    private final int[] numbersOfHiddenChildren;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -173,12 +180,34 @@ public final class ScaffoldTree {
      */
     ScaffoldTree(List<Node> aNodeList, MoleculeCounts aMoleculeCounts, int aNumberOfScaffolds, int aNumberOfTrees, int aMinimum,
                  int aNumberOfScaffoldsAtMinimum) {
+        this(aNodeList, aMoleculeCounts, aNumberOfScaffolds, aNumberOfTrees, aMinimum, aNumberOfScaffoldsAtMinimum,
+                new int[Objects.requireNonNull(aNodeList, "aNodeList is null").size()]);
+    }
+    //
+    /**
+     * Constructor of a reduced tree, used by {@link #selectFrequent(int, int)}.
+     *
+     * @param aNodeList nodes in preorder
+     * @param aMoleculeCounts molecules of the whole tree that are not part of it
+     * @param aNumberOfScaffolds number of scaffolds of the whole tree
+     * @param aNumberOfTrees number of roots of the whole tree
+     * @param aMinimum minimum number of molecules of the kept scaffolds
+     * @param aNumberOfScaffoldsAtMinimum number of scaffolds in at least the minimum number of molecules
+     * @param aNumbersOfHiddenChildren number of left out children of every node, in the order of the nodes; copied
+     * @throws IllegalArgumentException if the number of hidden children is not given for every node
+     */
+    ScaffoldTree(List<Node> aNodeList, MoleculeCounts aMoleculeCounts, int aNumberOfScaffolds, int aNumberOfTrees, int aMinimum,
+                 int aNumberOfScaffoldsAtMinimum, int[] aNumbersOfHiddenChildren) throws IllegalArgumentException {
         this.nodes = List.copyOf(Objects.requireNonNull(aNodeList, "aNodeList is null"));
         this.moleculeCounts = Objects.requireNonNull(aMoleculeCounts, "aMoleculeCounts is null");
         this.numberOfScaffolds = aNumberOfScaffolds;
         this.numberOfTrees = aNumberOfTrees;
         this.minimum = aMinimum;
         this.numberOfScaffoldsAtMinimum = aNumberOfScaffoldsAtMinimum;
+        if (Objects.requireNonNull(aNumbersOfHiddenChildren, "aNumbersOfHiddenChildren is null").length != this.nodes.size()) {
+            throw new IllegalArgumentException("The number of hidden children must be given for every node.");
+        }
+        this.numbersOfHiddenChildren = aNumbersOfHiddenChildren.clone();
     }
     //</editor-fold>
     //
@@ -187,7 +216,9 @@ public final class ScaffoldTree {
      * Returns the reduced tree for the display: the scaffolds contained in at least the given number of molecules and, if
      * these are more than the given limit, only the most frequent of them (ties: the smaller depth, then the preorder),
      * so that the parent of every kept scaffold is kept as well and the tree stays connected. To be called on the whole
-     * tree; the counts of the whole tree are kept.
+     * tree; the counts of the whole tree are kept. Every kept scaffold gets the number of its children that are left
+     * out, i.e. that do not reach the minimum or are beyond the limit (see {@link #getNumberOfHiddenChildren(int)}),
+     * added to the number it has in this tree.
      *
      * @param aMinimum minimum number of molecules that contain a kept scaffold, at least 1
      * @param aNodeLimit maximum number of kept scaffolds, at least 1
@@ -222,7 +253,10 @@ public final class ScaffoldTree {
             tmpKeptList.add(new Node(tmpNode.smiles(), tmpParent, GraphSelectionUtil.reindex(tmpNode.childIndices, tmpNewIndexOfOld),
                     tmpNode.depth(), tmpNode.moleculeIndices));
         }
-        return new ScaffoldTree(tmpKeptList, this.moleculeCounts, this.numberOfScaffolds, this.numberOfTrees, aMinimum, tmpEligibleList.size());
+        int[] tmpHidden = IntStream.range(0, this.nodes.size()).filter(i -> tmpIsKept[i]).map(i -> this.numbersOfHiddenChildren[i]
+                + (int) Arrays.stream(this.nodes.get(i).childIndices).filter(aChild -> !tmpIsKept[aChild]).count()).toArray();
+        return new ScaffoldTree(tmpKeptList, this.moleculeCounts, this.numberOfScaffolds, this.numberOfTrees, aMinimum, tmpEligibleList.size(),
+                tmpHidden);
     }
     //
     /**
@@ -336,6 +370,20 @@ public final class ScaffoldTree {
      */
     public boolean isNodeLimitApplied() {
         return this.nodes.size() < this.numberOfScaffoldsAtMinimum;
+    }
+    //
+    /**
+     * Returns the number of children (scaffolds with one ring more whose parent it is) of the node with the given index
+     * that belong to the whole tree but are not part of this one because {@link #selectFrequent(int, int)} left them
+     * out: they have fewer molecules than the minimum or are beyond the node limit.
+     *
+     * @param aNodeIndex index of the node
+     * @return number of hidden children, 0 for the whole tree
+     * @throws IndexOutOfBoundsException if the index is not the index of a node
+     */
+    public int getNumberOfHiddenChildren(int aNodeIndex) throws IndexOutOfBoundsException {
+        Objects.checkIndex(aNodeIndex, this.nodes.size());
+        return this.numbersOfHiddenChildren[aNodeIndex];
     }
     //</editor-fold>
 }

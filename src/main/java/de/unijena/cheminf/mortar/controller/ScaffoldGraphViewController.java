@@ -33,6 +33,7 @@ import de.unijena.cheminf.mortar.gui.views.ScaffoldGraphView;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.depict.DepictionUtil;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ScaffoldGeneratorFragmenter;
 import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldGraphCalculator;
 import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldGraphState;
 import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldNetwork;
@@ -66,12 +67,14 @@ import javafx.util.StringConverter;
 
 import org.openscience.cdk.exception.CDKException;
 import org.openscience.cdk.interfaces.IAtomContainer;
+import org.openscience.cdk.tools.scaffold.ScaffoldGenerator;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -81,6 +84,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -95,18 +99,21 @@ import java.util.stream.Collectors;
  * window, a second call brings it to the front. Unlike the other view tools, the window is not modal: it follows the
  * check boxes of the Molecules tab, so that the main window must stay usable while it is open. A changed selection
  * updates the graph (several changes at once cause one update), and the window closes when the molecules are discarded,
- * i.e. on a new import or when the GUI is cleared. The chosen graph type and part of a saved image are settings of the
- * view tool and are kept between sessions.
+ * i.e. on a new import or when the GUI is cleared. The chosen graph type, scaffold type and part of a saved image are
+ * settings of the view tool and are kept between sessions.
  * <p>
  * The scaffold chains and networks of the molecules are determined by a {@link ScaffoldGraphCalculator}, independent of
- * the settings of the "Scaffold Generator" fragmenter and without stereochemistry, which works on clones of the atom
- * containers, so that the molecules are only read and a running fragmentation is not disturbed; they are kept until the
+ * the settings of the "Scaffold Generator" fragmenter (only the scaffold type, i.e. the scaffold mode of the generator,
+ * is chosen in the window) and without stereochemistry, which works on clones of the atom containers, so that the
+ * molecules are only read and a running fragmentation is not disturbed; they are kept per scaffold type until the
  * molecules are discarded, so that a reopened window and a changed selection calculate only what is missing. The graph
  * is built in a background task with as many threads as the setting of the number of tasks for the fragmentation allows;
- * it shows its progress, can be cancelled, and is cancelled when another graph type or selection is requested. The built
- * graphs are kept per selection and graph type while the window is open, as are the validity of the scaffolds and the
- * drawings of the recently shown ones. The minimum number of molecules per shown scaffold and the network of one
- * scaffold are handled by a {@link ScaffoldGraphState}. A double click on a scaffold opens the selected molecules that
+ * it shows its progress, can be cancelled, and is cancelled when another graph type, scaffold type or selection is
+ * requested. The built graphs are kept per selection, graph type and scaffold type while the window is open, as are the
+ * validity of the scaffolds and the drawings of the recently shown ones by their unique SMILES, which do not depend on
+ * the scaffold type. The minimum number of molecules per shown scaffold, the network of one scaffold and the largest
+ * number of drawn scaffolds, a setting of the preferences (see {@link #applyNodeLimitSetting()}), are handled by a
+ * {@link ScaffoldGraphState}. A double click on a scaffold opens the selected molecules that
  * contain it in an overview window, unless a modal window of the main window, e.g. its own overview, is open.
  *
  * @author Manuel Schauer
@@ -181,6 +188,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     public static final ImageExtent DEFAULT_IMAGE_EXTENT = ImageExtent.VISIBLE_PART;
     /**
+     * Default of the scaffold type, i.e. the scaffold mode of the scaffold generator: the scaffold (see
+     * {@link ScaffoldGraphState#DEFAULT_SCAFFOLD_MODE}).
+     */
+    public static final ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption DEFAULT_SCAFFOLD_MODE =
+            ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.SCAFFOLD;
+    /**
      * Largest number of characters of the unique SMILES of a scaffold named in the line of the network of one scaffold
      * and in the title of the overview of its molecules; a longer one is shortened, the tooltip of the line has the whole
      * one.
@@ -203,11 +216,11 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private static final int NUMBER_OF_NAMED_MOLECULES_IN_TOOLTIP = 60;
     /**
-     * Number of drawings kept for the window; more than one graph can show, so that the drawings of the shown graph and
-     * of the separate area stay while the minimum or the selection changes, but bounded, since every drawing takes about
-     * 220 KB.
+     * Number of drawings kept for the window in addition to the node limit and the tiles of the separate area, so that
+     * the drawings of the shown graph and of the separate area stay while the minimum or the selection changes, but
+     * bounded, since every drawing takes about 220 KB (see {@link #getNumberOfKeptImages(int)}).
      */
-    private static final int NUMBER_OF_KEPT_IMAGES = ScaffoldGraphState.NODE_LIMIT + ScaffoldGraphState.NO_RING_SYSTEM_TILE_LIMIT + 100;
+    private static final int NUMBER_OF_EXTRA_KEPT_IMAGES = 100;
     /**
      * Number of built whole graphs kept for the window, the most recently used ones, since every change of the selection
      * gives a new graph.
@@ -252,6 +265,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Part of the graph that "Save Image..." saves, the last chosen one.
      */
     private final SimpleIDisplayEnumConstantProperty imageExtentSetting;
+    /**
+     * Scaffold type, i.e. the scaffold mode of the scaffold generator, the last chosen one.
+     */
+    private final SimpleIDisplayEnumConstantProperty scaffoldModeSetting;
     /**
      * Listener of the observed molecule list: replacing or clearing it closes the window and discards the cached
      * scaffolds, a changed check box updates the open window.
@@ -298,9 +315,14 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private Map<String, Boolean> validityMap;
     /**
-     * Drawn scaffold or molecule by its unique SMILES, the most recently used ones (see {@link #NUMBER_OF_KEPT_IMAGES}).
+     * Drawn scaffold or molecule by its unique SMILES, the most recently used ones (see {@link #numberOfKeptImages}).
      */
     private Map<String, Image> imageMap;
+    /**
+     * Number of drawings kept in {@link #imageMap}, by the node limit of the preferences (see
+     * {@link #getNumberOfKeptImages(int)}); read by the calculation thread as well.
+     */
+    private volatile int numberOfKeptImages;
     /**
      * Running calculation of the window, null if none.
      */
@@ -349,7 +371,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                 ScaffoldGraphViewController.DEFAULT_GRAPH_TYPE, ScaffoldGraphState.GraphType.class);
         this.imageExtentSetting = new SimpleIDisplayEnumConstantProperty(this, "Image extent setting",
                 ScaffoldGraphViewController.DEFAULT_IMAGE_EXTENT, ImageExtent.class);
-        this.settings = List.of(this.graphTypeSetting, this.imageExtentSetting);
+        this.scaffoldModeSetting = new SimpleIDisplayEnumConstantProperty(this, "Scaffold mode setting",
+                ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE, ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.class);
+        this.settings = List.of(this.graphTypeSetting, this.imageExtentSetting, this.scaffoldModeSetting);
         this.moleculeList = List.of();
         this.shownRowIndices = new int[0];
         this.moleculeListListener = aChange -> {
@@ -384,13 +408,14 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * {@inheritDoc}
      *
      * <p>
-     *     Note: An open window keeps its graph type until it is reopened.
+     *     Note: An open window keeps its graph type and scaffold type until it is reopened.
      * </p>
      */
     @Override
     public void restoreDefaultSettings() {
         this.graphTypeSetting.set(ScaffoldGraphViewController.DEFAULT_GRAPH_TYPE);
         this.imageExtentSetting.set(ScaffoldGraphViewController.DEFAULT_IMAGE_EXTENT);
+        this.scaffoldModeSetting.set(ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE);
     }
     //
     /**
@@ -466,6 +491,28 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     public boolean isWindowShowing() {
         return this.stage != null && this.stage.isShowing();
     }
+    //
+    /**
+     * Applies the maximum number of drawn scaffolds of the preferences (see
+     * {@link SettingsContainer#getScaffoldGraphNodeLimitSetting()}) to the open window: the graph is reduced and drawn
+     * again with it, without calculating the scaffolds again; the drawings of newly shown scaffolds are made in the
+     * background. Does nothing without window; a window opened later reads the setting itself.
+     */
+    public void applyNodeLimitSetting() {
+        if (!this.isWindowShowing()) {
+            return;
+        }
+        this.readNodeLimitSetting();
+        //fewer kept drawings: the least recently used ones are discarded at once
+        synchronized (this.imageMap) {
+            Iterator<String> tmpIterator = this.imageMap.keySet().iterator();
+            for (int i = this.imageMap.size(); i > this.numberOfKeptImages && tmpIterator.hasNext(); i--) {
+                tmpIterator.next();
+                tmpIterator.remove();
+            }
+        }
+        this.update();
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
@@ -478,8 +525,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         this.treeMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_GRAPHS);
         this.networkMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_GRAPHS);
         this.validityMap = new ConcurrentHashMap<>();
-        this.imageMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_IMAGES);
         this.state.clear();
+        this.readNodeLimitSetting();
+        this.imageMap = ScaffoldGraphViewController.createBoundedMap(() -> this.numberOfKeptImages);
         this.shownRowIndices = new int[0];
         this.shownKey = null;
         this.isUpdateScheduled = false;
@@ -498,6 +546,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             (tmpIsTree ? this.view.getTreeToggleButton() : this.view.getNetworkToggleButton()).setSelected(true);
             (this.imageExtentSetting.get() == ImageExtent.WHOLE_GRAPH ? this.view.getWholeGraphMenuItem() : this.view.getVisiblePartMenuItem())
                     .setSelected(true);
+            this.view.getScaffoldModeComboBox().setValue(this.getScaffoldModeOption());
         } finally {
             this.isControlChangedByController = false;
         }
@@ -511,6 +560,19 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                 this.release();
             }
         });
+    }
+    //
+    /**
+     * Sets the node limit of the state and the number of kept drawings from the maximum number of drawn scaffolds of the
+     * preferences; a value outside the allowed range, e.g. of an old settings file, gives the default.
+     */
+    private void readNodeLimitSetting() {
+        int tmpNodeLimit = this.settingsContainer.getScaffoldGraphNodeLimitSetting();
+        if (!ScaffoldGraphState.isLegalNodeLimit(tmpNodeLimit)) {
+            tmpNodeLimit = ScaffoldGraphState.NODE_LIMIT;
+        }
+        this.state.setNodeLimit(tmpNodeLimit);
+        this.numberOfKeptImages = ScaffoldGraphViewController.getNumberOfKeptImages(tmpNodeLimit);
     }
     //
     /**
@@ -536,6 +598,16 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             this.state.clearFocus();
             this.stage.setTitle(this.getTitle());
             this.updateHint();
+            this.update();
+        });
+        this.view.getScaffoldModeComboBox().valueProperty().addListener((anObservable, anOldValue, aNewValue) -> {
+            if (this.isControlChangedByController || aNewValue == null || aNewValue == anOldValue) {
+                return;
+            }
+            this.scaffoldModeSetting.set(aNewValue);
+            //the scaffold of a shown network of one scaffold may not exist with the other scaffold type
+            this.state.clearFocus();
+            this.stage.setTitle(this.getTitle());
             this.update();
         });
         this.view.getMinimumSpinner().valueProperty().addListener((anObservable, anOldValue, aNewValue) -> this.chooseMinimum(aNewValue));
@@ -631,13 +703,27 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Returns the title of the window: the chosen graph type and the name of the source of the molecules.
+     * Returns the chosen scaffold type.
+     *
+     * @return scaffold mode option of the setting
+     */
+    private ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption getScaffoldModeOption() {
+        return this.scaffoldModeSetting.get() instanceof ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpOption ? tmpOption
+                : ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE;
+    }
+    //
+    /**
+     * Returns the title of the window: the chosen graph type, the scaffold type unless it is the default, and the name of
+     * the source of the molecules.
      *
      * @return window title
      */
     private String getTitle() {
-        return String.format(Message.get(this.getGraphType() == ScaffoldGraphState.GraphType.TREE ? "ScaffoldGraphView.tree.window.title"
+        String tmpTitle = String.format(Message.get(this.getGraphType() == ScaffoldGraphState.GraphType.TREE ? "ScaffoldGraphView.tree.window.title"
                 : "ScaffoldGraphView.network.window.title"), this.sourceName);
+        ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpMode = this.getScaffoldModeOption();
+        return tmpMode == ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE ? tmpTitle
+                : String.format(Message.get("ScaffoldGraphView.scaffoldMode.window.title"), tmpTitle, tmpMode.getDisplayName());
     }
     //
     /**
@@ -705,8 +791,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             return;
         }
         boolean tmpIsTree = this.getGraphType() == ScaffoldGraphState.GraphType.TREE;
+        ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpMode = this.shownKey == null ? this.getScaffoldModeOption()
+                : ScaffoldGraphViewController.getModeOption(this.shownKey.scaffoldMode());
+        //the scaffold type unless it is the default, e.g. "ScaffoldTree_Murcko-framework_[source]"
+        String tmpModePart = tmpMode == ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE ? "" : "_" + tmpMode.getDisplayName().trim().replaceAll("\\s+", "-");
         String tmpBaseName = FileUtil.replaceIllegalFileNameCharacters((Message.get(tmpIsTree ? "ScaffoldGraphView.tree.fileName.text"
-                : "ScaffoldGraphView.network.fileName.text") + "_" + this.sourceName).replaceAll("\\s+", ""), "_");
+                : "ScaffoldGraphView.network.fileName.text") + tmpModePart + "_" + this.sourceName).replaceAll("\\s+", ""), "_");
         File tmpFile = OverviewViewController.showPngSaveDialog(this.settingsContainer, tmpBaseName, Message.get(tmpIsTree
                 ? "ScaffoldGraphView.tree.saveImageButton.fileChooser.title" : "ScaffoldGraphView.network.saveImageButton.fileChooser.title"), this.stage);
         if (tmpFile == null || !tmpGraphPane.isShowingContent()) {
@@ -874,7 +964,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                     for (int tmpStart = 0; tmpStart < tmpMolecules.size() && !this.isCancelled(); tmpStart += ScaffoldGraphViewController.CHAIN_BATCH_SIZE) {
                         int tmpEnd = Math.min(tmpMolecules.size(), tmpStart + ScaffoldGraphViewController.CHAIN_BATCH_SIZE);
                         List<MoleculeDataModel> tmpBatch = tmpMolecules.subList(tmpStart, tmpEnd);
-                        System.arraycopy(tmpCalculator.getScaffoldTreeChains(tmpBatch, tmpIsParallel), 0, tmpChains, tmpStart, tmpBatch.size());
+                        System.arraycopy(tmpCalculator.getScaffoldTreeChains(tmpBatch, anInput.key().scaffoldMode(), tmpIsParallel), 0, tmpChains, tmpStart,
+                                tmpBatch.size());
                         this.updateProgress(tmpEnd, tmpTotalWork);
                     }
                     tmpWholeTree = this.isCancelled() ? null : ScaffoldTreeBuilder.build(tmpChains, aSmiles -> tmpValidityMap.computeIfAbsent(aSmiles,
@@ -884,7 +975,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                     for (int tmpStart = 0; tmpStart < tmpMolecules.size() && !this.isCancelled(); tmpStart += ScaffoldGraphViewController.CHAIN_BATCH_SIZE) {
                         int tmpEnd = Math.min(tmpMolecules.size(), tmpStart + ScaffoldGraphViewController.CHAIN_BATCH_SIZE);
                         List<MoleculeDataModel> tmpBatch = tmpMolecules.subList(tmpStart, tmpEnd);
-                        System.arraycopy(tmpCalculator.getScaffoldNetworks(tmpBatch, ScaffoldGraphState.NETWORK_RING_LIMIT, tmpIsParallel), 0,
+                        System.arraycopy(tmpCalculator.getScaffoldNetworks(tmpBatch, ScaffoldGraphState.NETWORK_RING_LIMIT, anInput.key().scaffoldMode(), tmpIsParallel), 0,
                                 tmpNetworks, tmpStart, tmpBatch.size());
                         this.updateProgress(tmpEnd, tmpTotalWork);
                     }
@@ -943,7 +1034,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             this.isControlChangedByController = false;
         }
         ScaffoldNetwork tmpLineage = this.state.selectLineage(aWholeNetwork);
-        ScaffoldTree tmpShownTree = aWholeTree == null ? null : ScaffoldGraphState.selectShownTree(aWholeTree, aMinimum);
+        ScaffoldTree tmpShownTree = aWholeTree == null ? null : this.state.selectShownTree(aWholeTree, aMinimum);
         ScaffoldNetwork tmpShownNetwork = aWholeNetwork == null ? null : this.state.selectShownNetwork(aWholeNetwork, aMinimum);
         boolean tmpIsFocused = tmpLineage != null;
         int tmpShownFocusIndex = tmpIsFocused ? tmpShownNetwork.indexOf(this.state.getFocusedSmiles()) : -1;
@@ -1017,7 +1108,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * @return summary
      */
     private String getTreeSummary(ScaffoldTree aWholeTree, ScaffoldTree aShownTree, int aMinimum) {
-        String tmpSummary = String.format(Message.get("ScaffoldGraphView.tree.summary.text"), Message.get("ScaffoldGraphView.scopeName"),
+        String tmpSummary = String.format(Message.get("ScaffoldGraphView.tree.summary.text"), this.getScopeName(),
                 ScaffoldGraphViewController.count(this.shownRowIndices.length, "molecules"),
                 ScaffoldGraphViewController.count(aWholeTree.getNumberOfScaffolds(), "scaffolds"),
                 ScaffoldGraphViewController.count(aWholeTree.getNumberOfTrees(), "trees"),
@@ -1036,13 +1127,26 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * @return summary
      */
     private String getNetworkSummary(ScaffoldNetwork aWholeNetwork, ScaffoldNetwork aShownNetwork, int aMinimum) {
-        String tmpSummary = String.format(Message.get("ScaffoldGraphView.network.summary.text"), Message.get("ScaffoldGraphView.scopeName"),
+        String tmpSummary = String.format(Message.get("ScaffoldGraphView.network.summary.text"), this.getScopeName(),
                 ScaffoldGraphViewController.count(this.shownRowIndices.length, "molecules"),
                 ScaffoldGraphViewController.count(aWholeNetwork.getNumberOfScaffolds(), "scaffolds"),
                 ScaffoldGraphViewController.count(aWholeNetwork.getNumberOfEdges(), "connections"),
                 ScaffoldGraphViewController.count(aShownNetwork.getNodes().size(), "scaffolds"), ScaffoldGraphViewController.count(aMinimum, "molecules"));
         return tmpSummary + ScaffoldGraphViewController.getSummarySuffix(aWholeNetwork.getNumberOfInvalidScaffolds(),
                 aWholeNetwork.getNodes().stream().map(ScaffoldNetwork.Node::smiles).toList());
+    }
+    //
+    /**
+     * Returns the name of the shown molecules at the start of the summary, with the scaffold type of the shown graph
+     * unless it is the default.
+     *
+     * @return scope name
+     */
+    private String getScopeName() {
+        ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpMode = this.shownKey == null ? ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE
+                : ScaffoldGraphViewController.getModeOption(this.shownKey.scaffoldMode());
+        return tmpMode == ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE ? Message.get("ScaffoldGraphView.scopeName")
+                : String.format(Message.get("ScaffoldGraphView.scaffoldMode.scopeName"), Message.get("ScaffoldGraphView.scopeName"), tmpMode.getDisplayName());
     }
     //
     /**
@@ -1233,7 +1337,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                 tmpRowIndices.set(i);
             }
         }
-        return tmpRowIndices.isEmpty() ? null : new ScaffoldGraphState.GraphKey(this.getGraphType(), tmpRowIndices);
+        return tmpRowIndices.isEmpty() ? null : new ScaffoldGraphState.GraphKey(this.getGraphType(), this.getScaffoldModeOption().getScaffoldModeOption(),
+                tmpRowIndices);
     }
     //
     /**
@@ -1400,12 +1505,51 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * @return synchronized map with access order
      */
     private static <K, V> Map<K, V> createBoundedMap(int aCapacity) {
+        return ScaffoldGraphViewController.createBoundedMap(() -> aCapacity);
+    }
+    //
+    /**
+     * Creates a map that keeps the most recently used entries, as many as the given capacity returns when an entry is
+     * added; a lowered capacity removes one eldest entry per added one.
+     *
+     * @param aCapacity returns the largest number of entries
+     * @param <K> type of the keys
+     * @param <V> type of the values
+     * @return synchronized map with access order
+     */
+    private static <K, V> Map<K, V> createBoundedMap(IntSupplier aCapacity) {
         return Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<K, V> anEldest) {
-                return this.size() > aCapacity;
+                return this.size() > aCapacity.getAsInt();
             }
         });
+    }
+    //
+    /**
+     * Returns the scaffold type of the given scaffold mode of the generator.
+     *
+     * @param aScaffoldMode scaffold mode
+     * @return scaffold mode option of the "Scaffold Generator" fragmenter that wraps it, the default if there is none
+     */
+    private static ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption getModeOption(ScaffoldGenerator.ScaffoldModeOption aScaffoldMode) {
+        for (ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpOption : ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.values()) {
+            if (tmpOption.getScaffoldModeOption() == aScaffoldMode) {
+                return tmpOption;
+            }
+        }
+        return ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE;
+    }
+    //
+    /**
+     * Returns the number of drawings kept for the window: as many as the given node limit and the tiles of the separate
+     * area need, and {@link #NUMBER_OF_EXTRA_KEPT_IMAGES} more.
+     *
+     * @param aNodeLimit largest number of shown scaffolds
+     * @return number of kept drawings
+     */
+    private static int getNumberOfKeptImages(int aNodeLimit) {
+        return aNodeLimit + ScaffoldGraphState.NO_RING_SYSTEM_TILE_LIMIT + ScaffoldGraphViewController.NUMBER_OF_EXTRA_KEPT_IMAGES;
     }
     //
     /**

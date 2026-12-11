@@ -170,6 +170,12 @@ public class ViewToolsManager {
         this.scaffoldGraphViewController.openScaffoldGraphView(aMainStage, aMoleculeDataModelList, aSourceName);
     }
     /**
+     * See {@link ScaffoldGraphViewController#applyNodeLimitSetting()}.
+     */
+    public void applyScaffoldGraphNodeLimitSetting() {
+        this.scaffoldGraphViewController.applyNodeLimitSetting();
+    }
+    /**
      * See {@link OverviewViewController#getCachedIndexOfStructureInMoleculeDataModelList()}.
      *
      * @return Integer value of the cached index of structure or -1
