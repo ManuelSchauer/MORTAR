@@ -43,9 +43,10 @@ import java.util.stream.IntStream;
  * <p>
  * The nodes are ordered by their number of rings, the smallest first, then by the number of molecules that contain them,
  * the most frequent first, then by the unique SMILES; parents therefore come before their children. The molecules
- * without scaffold (acyclic) and those without a valid scaffold are not part of the network, but counted, as are the
- * molecules that contribute only their scaffold tree chain because they have too many rings or because their network
- * could not be enumerated (see {@link ScaffoldNetworkBuilder}). The whole network is reduced for the display by
+ * without scaffold (acyclic), those without a valid scaffold and those left out because they have more rings than the
+ * limit of the molecules are not part of the network, but counted, as are the molecules that contribute only their
+ * scaffold tree chain because they have too many rings for the enumeration or because their network could not be
+ * enumerated (see {@link ScaffoldNetworkBuilder}). The whole network is reduced for the display by
  * {@link #selectFrequent(int, int, int)}, which keeps every drawn scaffold connected to a drawn parent where it has one;
  * the network of one scaffold, i.e. the scaffold with all its ancestors and descendants, is selected by
  * {@link #selectLineage(int)}. A reduced network keeps for every node the number of its children that the reduction
@@ -459,6 +460,17 @@ public final class ScaffoldNetwork {
      */
     public int[] getMoleculeIndicesWithoutValidScaffold() {
         return this.moleculeCounts.getMoleculeIndicesWithoutValidScaffold();
+    }
+    //
+    /**
+     * Returns the indices of the molecules left out because they have more rings than the limit of the molecules (see
+     * {@link ScaffoldGraphCalculator#countRings(de.unijena.cheminf.mortar.model.data.MoleculeDataModel)}); like the
+     * molecules without valid scaffold, they count for the number of molecules but are not part of any scaffold.
+     *
+     * @return new array of the indices in ascending order
+     */
+    public int[] getLeftOutMoleculeIndices() {
+        return this.moleculeCounts.getLeftOutMoleculeIndices();
     }
     //
     /**

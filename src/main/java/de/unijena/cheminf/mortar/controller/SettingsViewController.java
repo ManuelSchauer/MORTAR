@@ -86,6 +86,10 @@ public class SettingsViewController {
      * Boolean value to check if the scaffoldGraphNodeLimit property has changed.
      */
     private boolean hasScaffoldGraphNodeLimitChanged;
+    /**
+     * Boolean value to check if the scaffoldGraphMoleculeRingLimit property has changed.
+     */
+    private boolean hasScaffoldGraphMoleculeRingLimitChanged;
     //</editor-fold>
     //
     /**
@@ -149,6 +153,8 @@ public class SettingsViewController {
                     != this.recentProperties.get(this.settingsContainer.keepAtomContainerInDataModelSettingProperty().getName());
             this.hasScaffoldGraphNodeLimitChanged = this.settingsContainer.scaffoldGraphNodeLimitSettingProperty().getValue()
                     != (int) this.recentProperties.get(this.settingsContainer.scaffoldGraphNodeLimitSettingProperty().getName());
+            this.hasScaffoldGraphMoleculeRingLimitChanged = this.settingsContainer.scaffoldGraphMoleculeRingLimitSettingProperty().getValue()
+                    != (int) this.recentProperties.get(this.settingsContainer.scaffoldGraphMoleculeRingLimitSettingProperty().getName());
             this.settingsViewStage.close();
         });
         //cancel button
@@ -200,6 +206,15 @@ public class SettingsViewController {
      */
     public boolean hasScaffoldGraphNodeLimitChanged() {
         return this.hasScaffoldGraphNodeLimitChanged;
+    }
+    //
+    /**
+     * Returns boolean value whether if scaffoldGraphMoleculeRingLimit property has changed or not.
+     *
+     * @return hasScaffoldGraphMoleculeRingLimitChanged
+     */
+    public boolean hasScaffoldGraphMoleculeRingLimitChanged() {
+        return this.hasScaffoldGraphMoleculeRingLimitChanged;
     }
     //</editor-fold>
 }

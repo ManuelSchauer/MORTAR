@@ -27,6 +27,7 @@ package de.unijena.cheminf.mortar.model.scaffoldgraph;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -49,7 +50,8 @@ import java.util.function.Predicate;
  *     parents (through further invalid ones) instead. A molecule with an empty network has no scaffold (acyclic), a
  *     molecule whose network is unknown or contains only invalid scaffolds has no valid scaffold; both are counted, not
  *     drawn. A molecule whose network was reduced to its scaffold tree chain (too many rings, or the enumeration failed)
- *     is counted as well.</li>
+ *     is counted as well, as is a molecule left out because it has more rings than the limit of the molecules (see
+ *     {@link ScaffoldGraphCalculator#getLeftOutIndices(List, int)}), whose network is not used.</li>
  *     <li>The networks are merged by the unique SMILES of the scaffolds; a scaffold gets every parent that one of the
  *     molecules gives it. Every parent has fewer rings than its child (see {@link #countRings(String)}); an edge that
  *     does not, impossible by construction, is left out.</li>
@@ -211,7 +213,8 @@ public final class ScaffoldNetworkBuilder {
     //
     //<editor-fold desc="public static methods" defaultstate="collapsed">
     /**
-     * Builds the whole merged scaffold network of the given molecule networks, see the class description.
+     * Builds the whole merged scaffold network of the given molecule networks without left out molecules, see the class
+     * description.
      *
      * @param aNetworks scaffold network of every molecule, null if its scaffolds could not be determined
      * @param anIsValidScaffold tells for a unique SMILES whether the scaffold is valid; asked once per unique scaffold
@@ -219,9 +222,28 @@ public final class ScaffoldNetworkBuilder {
      * @throws NullPointerException if the networks or the validity check are null
      */
     public static ScaffoldNetwork build(MoleculeNetwork[] aNetworks, Predicate<String> anIsValidScaffold) throws NullPointerException {
+        return ScaffoldNetworkBuilder.build(aNetworks, new int[0], anIsValidScaffold);
+    }
+    //
+    /**
+     * Builds the whole merged scaffold network of the given molecule networks, see the class description; the given
+     * molecules are left out, e.g. since they have more rings than the limit of the molecules: they count for the number
+     * of molecules, their networks are not used.
+     *
+     * @param aNetworks scaffold network of every molecule, null if its scaffolds could not be determined or the molecule
+     *                  is left out
+     * @param aLeftOutIndices indices of the left out molecules, e.g. of {@link ScaffoldGraphCalculator#getLeftOutIndices(List, int)}
+     * @param anIsValidScaffold tells for a unique SMILES whether the scaffold is valid; asked once per unique scaffold
+     * @return whole scaffold network, minimum 1
+     * @throws NullPointerException if the networks, the indices or the validity check are null
+     * @throws IndexOutOfBoundsException if an index of a left out molecule is out of range
+     */
+    public static ScaffoldNetwork build(MoleculeNetwork[] aNetworks, int[] aLeftOutIndices, Predicate<String> anIsValidScaffold)
+            throws NullPointerException, IndexOutOfBoundsException {
         Objects.requireNonNull(aNetworks, "aNetworks is null");
         Objects.requireNonNull(anIsValidScaffold, "anIsValidScaffold is null");
-        MergedScaffolds tmpMerged = ScaffoldNetworkBuilder.mergeValidScaffolds(aNetworks, anIsValidScaffold);
+        MergedScaffolds tmpMerged = ScaffoldNetworkBuilder.mergeValidScaffolds(aNetworks, ScaffoldTreeBuilder.toBitSet(aLeftOutIndices, aNetworks.length),
+                anIsValidScaffold);
         Map<String, List<Integer>> tmpMoleculesMap = tmpMerged.moleculesMap();
         //order: fewer rings first, then the more frequent, then the unique SMILES
         Map<String, Integer> tmpRingsMap = new HashMap<>();
@@ -302,23 +324,29 @@ public final class ScaffoldNetworkBuilder {
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
      * Merges the valid scaffolds of all molecules by their unique SMILES with their molecules and parents and sorts out
-     * the molecules without (valid) scaffold and the reduced ones.
+     * the left out molecules, the molecules without (valid) scaffold and the reduced ones.
      *
      * @param aNetworks scaffold network of every molecule, null if its scaffolds could not be determined
+     * @param anIsLeftOut left out molecules, whose networks are not used
      * @param anIsValidScaffold validity check, asked once per unique scaffold
      * @return merged scaffolds and counts
      */
-    private static MergedScaffolds mergeValidScaffolds(MoleculeNetwork[] aNetworks, Predicate<String> anIsValidScaffold) {
+    private static MergedScaffolds mergeValidScaffolds(MoleculeNetwork[] aNetworks, BitSet anIsLeftOut, Predicate<String> anIsValidScaffold) {
         Map<String, Boolean> tmpIsValidMap = new HashMap<>();
         Set<String> tmpInvalidSet = new HashSet<>();
         List<Integer> tmpAcyclicList = new ArrayList<>();
         List<Integer> tmpWithoutValidList = new ArrayList<>();
+        List<Integer> tmpLeftOutList = new ArrayList<>();
         List<Integer> tmpReducedList = new ArrayList<>();
         List<Integer> tmpFailedList = new ArrayList<>();
         //molecules and parents of every valid scaffold, sorted for a result independent of the order of the molecules
         Map<String, List<Integer>> tmpMoleculesMap = new TreeMap<>();
         Map<String, Set<String>> tmpParentsMap = new HashMap<>();
         for (int i = 0; i < aNetworks.length; i++) {
+            if (anIsLeftOut.get(i)) {
+                tmpLeftOutList.add(i);
+                continue;
+            }
             MoleculeNetwork tmpNetwork = aNetworks[i];
             if (tmpNetwork == null) {
                 tmpWithoutValidList.add(i);
@@ -359,7 +387,7 @@ public final class ScaffoldNetworkBuilder {
             }
         }
         MoleculeCounts tmpCounts = new MoleculeCounts(aNetworks.length, ScaffoldNetworkBuilder.toArray(tmpAcyclicList),
-                ScaffoldNetworkBuilder.toArray(tmpWithoutValidList), ScaffoldNetworkBuilder.toArray(tmpReducedList),
+                ScaffoldNetworkBuilder.toArray(tmpWithoutValidList), ScaffoldNetworkBuilder.toArray(tmpLeftOutList), ScaffoldNetworkBuilder.toArray(tmpReducedList),
                 ScaffoldNetworkBuilder.toArray(tmpFailedList), tmpInvalidSet.size());
         return new MergedScaffolds(tmpMoleculesMap, tmpParentsMap, tmpCounts);
     }

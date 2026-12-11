@@ -68,8 +68,9 @@ import java.util.List;
  * "auto" for the default, the button "Build" that builds the graph of these choices, the progress and the cancel button
  * of a running calculation, "Save Image..." with the choice of the visible part or the whole graph), a notice when the
  * choices differ from the shown graph, a summary, a line on the shown network of one scaffold, a line on the molecules
- * that are not drawn, a line on the molecules that contribute only their scaffold tree chain to the network, a line if
- * the node limit applies and one sentence on how to read the graph; below, the graph area (see
+ * that are not drawn, a line on the molecules left out because they have too many rings, a line on the molecules that
+ * contribute only their scaffold tree chain to the network, a line if the node limit applies and one sentence on how to
+ * read the graph; below, the graph area (see
  * {@link ScaffoldGraphPane}) and a message shown instead of the graph. The view only holds and displays the controls;
  * the window controller connects them.
  *
@@ -96,11 +97,13 @@ public final class ScaffoldGraphView extends BorderPane {
      * @param focus line on the shown network of one scaffold, e.g. with the whole unique SMILES of the scaffold in its
      *              tooltip; null for none (the whole graph is shown)
      * @param molecules line on the molecules that are not drawn, with all their names in its tooltip; null for none
+     * @param leftOut line on the molecules left out because they have more rings than the limit of the preferences, with
+     *                more of their names in its tooltip; null for none
      * @param reduced line on the molecules that contribute only their scaffold tree chain to the network, with all their
      *                names in its tooltip; null for none
      * @param limit line shown when the node limit applies or no scaffold reaches the minimum, null for none
      */
-    public record Information(String summary, Line focus, Line molecules, Line reduced, String limit) {
+    public record Information(String summary, Line focus, Line molecules, Line leftOut, Line reduced, String limit) {
     }
     //</editor-fold>
     //
@@ -200,6 +203,10 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     private final Label moleculesLabel;
     /**
+     * Line on the molecules left out because they have too many rings.
+     */
+    private final Label leftOutLabel;
+    /**
      * Line on the molecules that contribute only their scaffold tree chain to the network.
      */
     private final Label reducedLabel;
@@ -280,19 +287,20 @@ public final class ScaffoldGraphView extends BorderPane {
         this.focusBox.managedProperty().bind(this.focusBox.visibleProperty());
         this.focusBox.setVisible(false);
         this.moleculesLabel = new Label();
+        this.leftOutLabel = new Label();
         this.reducedLabel = new Label();
         this.limitLabel = new Label();
         this.limitLabel.setStyle(ScaffoldGraphView.WARNING_TEXT_STYLE);
         this.hintLabel = new Label(Message.get("ScaffoldGraphView.tree.hint.text"));
         this.hintLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
         this.hintLabel.setWrapText(true);
-        for (Label tmpLabel : List.of(this.noticeLabel, this.summaryLabel, this.moleculesLabel, this.reducedLabel, this.limitLabel)) {
+        for (Label tmpLabel : List.of(this.noticeLabel, this.summaryLabel, this.moleculesLabel, this.leftOutLabel, this.reducedLabel, this.limitLabel)) {
             tmpLabel.setMinWidth(0.0);
             tmpLabel.managedProperty().bind(tmpLabel.visibleProperty());
             tmpLabel.setVisible(false);
         }
         VBox tmpTopBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, this.createControlBox(), this.noticeLabel, this.summaryLabel, this.focusBox,
-                this.moleculesLabel, this.reducedLabel, this.limitLabel, this.hintLabel);
+                this.moleculesLabel, this.leftOutLabel, this.reducedLabel, this.limitLabel, this.hintLabel);
         tmpTopBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
         this.setTop(tmpTopBox);
         //graph area with the message in front of it
@@ -335,7 +343,7 @@ public final class ScaffoldGraphView extends BorderPane {
      * @param anInformation information lines, null to hide them all
      */
     public void setInformation(Information anInformation) {
-        Information tmpInformation = anInformation == null ? new Information(null, null, null, null, null) : anInformation;
+        Information tmpInformation = anInformation == null ? new Information(null, null, null, null, null, null) : anInformation;
         ScaffoldGraphView.setLine(this.summaryLabel, tmpInformation.summary(), null);
         String tmpFocusText = tmpInformation.focus() == null ? null : tmpInformation.focus().text();
         this.focusLabel.setText(tmpFocusText);
@@ -343,6 +351,7 @@ public final class ScaffoldGraphView extends BorderPane {
                 : GuiUtil.createTooltip(tmpInformation.focus().tooltip()));
         this.focusBox.setVisible(tmpFocusText != null && !tmpFocusText.isEmpty());
         ScaffoldGraphView.setLine(this.moleculesLabel, tmpInformation.molecules());
+        ScaffoldGraphView.setLine(this.leftOutLabel, tmpInformation.leftOut());
         ScaffoldGraphView.setLine(this.reducedLabel, tmpInformation.reduced());
         ScaffoldGraphView.setLine(this.limitLabel, tmpInformation.limit(), null);
     }

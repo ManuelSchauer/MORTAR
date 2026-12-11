@@ -176,6 +176,12 @@ public class ViewToolsManager {
         this.scaffoldGraphViewController.applyNodeLimitSetting();
     }
     /**
+     * See {@link ScaffoldGraphViewController#applyMoleculeRingLimitSetting()}.
+     */
+    public void applyScaffoldGraphMoleculeRingLimitSetting() {
+        this.scaffoldGraphViewController.applyMoleculeRingLimitSetting();
+    }
+    /**
      * See {@link OverviewViewController#getCachedIndexOfStructureInMoleculeDataModelList()}.
      *
      * @return Integer value of the cached index of structure or -1

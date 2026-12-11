@@ -40,6 +40,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.IntStream;
@@ -59,8 +62,13 @@ import java.util.stream.IntStream;
  * of the generator can be chosen per call (see {@link ScaffoldGenerator.ScaffoldModeOption}), the default is
  * {@link ScaffoldGenerator.ScaffoldModeOption#SCAFFOLD}. The results are kept per scaffold mode, for the
  * {@link #NUMBER_OF_CACHED_MODES} most recently used modes, and per molecule, by identity of the data model, until
- * {@link #clear()}. The calculating methods are synchronized,
- * since the calculations run in background threads; {@link #clear()} is not, so that it never waits for a running
+ * {@link #clear()}. A molecule with more rings than a given limit (see {@link #countRings(MoleculeDataModel)}) can be
+ * left out: its scaffolds take very long to determine, so that it is never passed to the generator.
+ * <p>
+ * The calculating methods process the molecules not yet in the cache in one run, in parallel if requested; they report
+ * the number of finished molecules and can be cancelled between two molecules, and every result is put into the cache
+ * as soon as it is determined, so that a cancelled calculation keeps what it determined. They are synchronized, since
+ * the calculations run in background threads; {@link #clear()} is not, so that it never waits for a running
  * calculation, e.g. on the JavaFX application thread when new molecules are imported.
  *
  * @author Manuel Schauer
@@ -80,12 +88,17 @@ public class ScaffoldGraphCalculator {
      * of a large data set take some megabytes per mode.
      */
     public static final int NUMBER_OF_CACHED_MODES = 3;
+    /**
+     * Limit of the number of rings of the molecules that leaves no molecule out.
+     */
+    public static final int NO_RING_LIMIT = Integer.MAX_VALUE;
     //</editor-fold>
     //
     //<editor-fold desc="private static final class Cache" defaultstate="collapsed">
     /**
      * Cached results of one scaffold mode; the caches of all modes are replaced as a whole by {@link #clear()}, so that a
-     * running calculation that still writes into a replaced cache does not affect the new ones.
+     * running calculation that still writes into a replaced cache does not affect the new ones. Its maps and fields are
+     * accessed only while holding the lock of the cache, since the threads of a parallel calculation add their results.
      */
     private static final class Cache {
         /**
@@ -127,7 +140,7 @@ public class ScaffoldGraphCalculator {
      * Returns the scaffold tree chain of every given molecule: the unique SMILES of the scaffold of the molecule first,
      * then its parent scaffolds under the rules of Schuffenhauer et al. (2007), each with one ring fewer than the one
      * before, down to the last, smallest ring system. The scaffolds are not checked for validity (see
-     * {@link ScaffoldValidity}).
+     * {@link ScaffoldValidity}). No molecule is left out.
      *
      * @param aMoleculeList molecules (ARE NOT CHANGED)
      * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
@@ -142,7 +155,7 @@ public class ScaffoldGraphCalculator {
     //
     /**
      * Returns the scaffold tree chain of every given molecule for the given scaffold mode, see
-     * {@link #getScaffoldTreeChains(List, boolean)}.
+     * {@link #getScaffoldTreeChains(List, boolean)}. No molecule is left out.
      *
      * @param aMoleculeList molecules (ARE NOT CHANGED)
      * @param aScaffoldMode scaffold mode of the generator
@@ -151,14 +164,75 @@ public class ScaffoldGraphCalculator {
      * scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
      * @throws NullPointerException if the molecule list or the mode is null
      */
+    public String[][] getScaffoldTreeChains(List<? extends MoleculeDataModel> aMoleculeList, ScaffoldGenerator.ScaffoldModeOption aScaffoldMode,
+                                            boolean anIsParallelCalculation) throws NullPointerException {
+        return this.getScaffoldTreeChains(aMoleculeList, aScaffoldMode, ScaffoldGraphCalculator.NO_RING_LIMIT, anIsParallelCalculation,
+                () -> false, aNumber -> { });
+    }
+    //
+    /**
+     * Returns the scaffold tree chain of every given molecule for the given scaffold mode, see
+     * {@link #getScaffoldTreeChains(List, boolean)}, except for the molecules with more rings than the given limit (see
+     * {@link #countRings(MoleculeDataModel)}), which are never passed to the scaffold generator. The molecules not yet in
+     * the cache are processed in one run, in parallel in the current fork-join pool if requested; the cancellation is
+     * checked before every molecule, so that a cancelled calculation ends after the molecules in progress. Every
+     * determined chain is put into the cache at once, so that a cancelled or failed calculation keeps what it determined
+     * and the next call continues from there.
+     *
+     * @param aMoleculeList molecules (ARE NOT CHANGED)
+     * @param aScaffoldMode scaffold mode of the generator
+     * @param aMoleculeRingLimit largest number of rings of a molecule whose chain is determined, e.g.
+     *                           {@link #NO_RING_LIMIT}
+     * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
+     * @param anIsCancelled tells whether the calculation is cancelled; asked before every molecule, from several threads
+     *                      if parallel
+     * @param aProgressListener receives the number of finished molecules of the list, i.e. of those in the cache, left out
+     *                          or determined now: once at the start and after every determined molecule, from several
+     *                          threads if parallel, so that it should be fast and thread-safe
+     * @return new array of the chain of every molecule in the order of the molecules: empty for a molecule without
+     * scaffold (acyclic); null for a molecule whose scaffolds cannot be determined, a left out molecule, and a molecule
+     * not determined because the calculation was cancelled
+     * @throws NullPointerException if a parameter is null
+     */
     public synchronized String[][] getScaffoldTreeChains(List<? extends MoleculeDataModel> aMoleculeList, ScaffoldGenerator.ScaffoldModeOption aScaffoldMode,
-                                                         boolean anIsParallelCalculation) throws NullPointerException {
+                                                         int aMoleculeRingLimit, boolean anIsParallelCalculation, BooleanSupplier anIsCancelled,
+                                                         IntConsumer aProgressListener) throws NullPointerException {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         Objects.requireNonNull(aScaffoldMode, "Given scaffold mode is null.");
-        String[][] tmpChains = ScaffoldGraphCalculator.getChains(this.getCache(aScaffoldMode), aScaffoldMode, aMoleculeList, anIsParallelCalculation);
-        //copies, so that the cache cannot be changed
-        for (int i = 0; i < tmpChains.length; i++) {
-            tmpChains[i] = tmpChains[i] == null ? null : tmpChains[i].clone();
+        Objects.requireNonNull(anIsCancelled, "Given cancellation check is null.");
+        Objects.requireNonNull(aProgressListener, "Given progress listener is null.");
+        Cache tmpCache = this.getCache(aScaffoldMode);
+        boolean[] tmpIsLeftOut = ScaffoldGraphCalculator.isLeftOut(aMoleculeList, aMoleculeRingLimit);
+        List<MoleculeDataModel> tmpMissingList = new ArrayList<>();
+        synchronized (tmpCache) {
+            for (int i = 0; i < aMoleculeList.size(); i++) {
+                if (!tmpIsLeftOut[i] && !tmpCache.chainOfMoleculeMap.containsKey(aMoleculeList.get(i))) {
+                    tmpMissingList.add(aMoleculeList.get(i));
+                }
+            }
+        }
+        AtomicInteger tmpNumberOfFinished = new AtomicInteger(aMoleculeList.size() - tmpMissingList.size());
+        aProgressListener.accept(tmpNumberOfFinished.get());
+        ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(() -> new CorrectedScaffoldGenerator(aScaffoldMode));
+        IntStream tmpIndices = IntStream.range(0, tmpMissingList.size());
+        (anIsParallelCalculation ? tmpIndices.parallel() : tmpIndices).forEach(k -> {
+            if (anIsCancelled.getAsBoolean()) {
+                return;
+            }
+            MoleculeDataModel tmpMolecule = tmpMissingList.get(k);
+            String[] tmpChain = ScaffoldGraphCalculator.determineScaffoldTreeChain(tmpMolecule, tmpGenerator.get());
+            synchronized (tmpCache) {
+                tmpCache.chainOfMoleculeMap.put(tmpMolecule, tmpChain);
+            }
+            aProgressListener.accept(tmpNumberOfFinished.incrementAndGet());
+        });
+        String[][] tmpChains = new String[aMoleculeList.size()][];
+        synchronized (tmpCache) {
+            for (int i = 0; i < tmpChains.length; i++) {
+                String[] tmpChain = tmpIsLeftOut[i] ? null : tmpCache.chainOfMoleculeMap.get(aMoleculeList.get(i));
+                //copies, so that the cache cannot be changed
+                tmpChains[i] = tmpChain == null ? null : tmpChain.clone();
+            }
         }
         return tmpChains;
     }
@@ -171,65 +245,124 @@ public class ScaffoldGraphCalculator {
      * number of terminal rings, so that a molecule whose scaffold has more rings than the given limit (see
      * {@link ScaffoldNetworkBuilder#countRings(String)}) gets its scaffold tree chain instead, marked as reduced; so does a
      * molecule whose network cannot be enumerated, marked as failed. The networks are kept per molecule for the given limit, the chains are
-     * taken from the cache of the scaffold tree. The scaffolds are not checked for validity.
+     * taken from the cache of the scaffold tree. The scaffolds are not checked for validity. No molecule is left out.
      *
      * @param aMoleculeList molecules (ARE NOT CHANGED)
-     * @param aRingLimit largest number of rings of a scaffold whose network is enumerated
+     * @param aNetworkRingLimit largest number of rings of a scaffold whose network is enumerated
      * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
      * @return new array of the network of every molecule in the order of the molecules: without scaffolds for a molecule
      * without scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
      * @throws NullPointerException if the molecule list is null
      */
-    public ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aRingLimit,
+    public ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aNetworkRingLimit,
                                                                        boolean anIsParallelCalculation) throws NullPointerException {
-        return this.getScaffoldNetworks(aMoleculeList, aRingLimit, ScaffoldGenerator.ScaffoldModeOption.SCAFFOLD, anIsParallelCalculation);
+        return this.getScaffoldNetworks(aMoleculeList, aNetworkRingLimit, ScaffoldGenerator.ScaffoldModeOption.SCAFFOLD, anIsParallelCalculation);
     }
     //
     /**
      * Returns the scaffold network of every given molecule for the given scaffold mode, see
      * {@link #getScaffoldNetworks(List, int, boolean)}; the chains are taken from the cache of the scaffold tree of the
-     * same mode.
+     * same mode. No molecule is left out.
      *
      * @param aMoleculeList molecules (ARE NOT CHANGED)
-     * @param aRingLimit largest number of rings of a scaffold whose network is enumerated
+     * @param aNetworkRingLimit largest number of rings of a scaffold whose network is enumerated
      * @param aScaffoldMode scaffold mode of the generator
      * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
      * @return new array of the network of every molecule in the order of the molecules: without scaffolds for a molecule
      * without scaffold (acyclic), null for a molecule whose scaffolds cannot be determined
      * @throws NullPointerException if the molecule list or the mode is null
      */
-    public synchronized ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aRingLimit,
-                                                                                    ScaffoldGenerator.ScaffoldModeOption aScaffoldMode,
-                                                                                    boolean anIsParallelCalculation) throws NullPointerException {
+    public ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aNetworkRingLimit,
+                                                                       ScaffoldGenerator.ScaffoldModeOption aScaffoldMode,
+                                                                       boolean anIsParallelCalculation) throws NullPointerException {
+        return this.getScaffoldNetworks(aMoleculeList, aNetworkRingLimit, aScaffoldMode, ScaffoldGraphCalculator.NO_RING_LIMIT, anIsParallelCalculation,
+                () -> false, aNumber -> { });
+    }
+    //
+    /**
+     * Returns the scaffold network of every given molecule for the given scaffold mode, see
+     * {@link #getScaffoldNetworks(List, int, boolean)}, except for the molecules with more rings than the given limit of
+     * the molecules (see {@link #countRings(MoleculeDataModel)}), which are never passed to the scaffold generator. The
+     * molecules without network in the cache are processed in one run like the chains (see
+     * {@link #getScaffoldTreeChains(List, ScaffoldGenerator.ScaffoldModeOption, int, boolean, BooleanSupplier, IntConsumer)}):
+     * the chain of a molecule is taken from the cache of the scaffold tree of the same mode or determined and added to
+     * it, then its network is determined; the cancellation is checked before every molecule and before the enumeration of
+     * its network, and every determined chain and network is put into the cache at once.
+     *
+     * @param aMoleculeList molecules (ARE NOT CHANGED)
+     * @param aNetworkRingLimit largest number of rings of a scaffold whose network is enumerated
+     * @param aScaffoldMode scaffold mode of the generator
+     * @param aMoleculeRingLimit largest number of rings of a molecule whose network is determined, e.g.
+     *                           {@link #NO_RING_LIMIT}
+     * @param anIsParallelCalculation true: the molecules not yet in the cache are processed in parallel
+     * @param anIsCancelled tells whether the calculation is cancelled; asked before every molecule, from several threads
+     *                      if parallel
+     * @param aProgressListener receives the number of finished molecules of the list, i.e. of those in the cache, left out
+     *                          or determined now: once at the start and after every determined molecule, from several
+     *                          threads if parallel, so that it should be fast and thread-safe
+     * @return new array of the network of every molecule in the order of the molecules: without scaffolds for a molecule
+     * without scaffold (acyclic); null for a molecule whose scaffolds cannot be determined, a left out molecule, and a
+     * molecule not determined because the calculation was cancelled
+     * @throws NullPointerException if a parameter is null
+     */
+    public synchronized ScaffoldNetworkBuilder.MoleculeNetwork[] getScaffoldNetworks(List<? extends MoleculeDataModel> aMoleculeList, int aNetworkRingLimit,
+                                                                                    ScaffoldGenerator.ScaffoldModeOption aScaffoldMode, int aMoleculeRingLimit,
+                                                                                    boolean anIsParallelCalculation, BooleanSupplier anIsCancelled,
+                                                                                    IntConsumer aProgressListener) throws NullPointerException {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         Objects.requireNonNull(aScaffoldMode, "Given scaffold mode is null.");
+        Objects.requireNonNull(anIsCancelled, "Given cancellation check is null.");
+        Objects.requireNonNull(aProgressListener, "Given progress listener is null.");
         Cache tmpCache = this.getCache(aScaffoldMode);
-        if (aRingLimit != tmpCache.networkRingLimit) {
-            tmpCache.networkOfMoleculeMap.clear();
-            tmpCache.networkRingLimit = aRingLimit;
-        }
-        String[][] tmpChains = ScaffoldGraphCalculator.getChains(tmpCache, aScaffoldMode, aMoleculeList, anIsParallelCalculation);
-        List<Integer> tmpMissingList = new ArrayList<>();
-        for (int i = 0; i < aMoleculeList.size(); i++) {
-            if (!tmpCache.networkOfMoleculeMap.containsKey(aMoleculeList.get(i))) {
-                tmpMissingList.add(i);
+        boolean[] tmpIsLeftOut = ScaffoldGraphCalculator.isLeftOut(aMoleculeList, aMoleculeRingLimit);
+        List<MoleculeDataModel> tmpMissingList = new ArrayList<>();
+        synchronized (tmpCache) {
+            if (aNetworkRingLimit != tmpCache.networkRingLimit) {
+                tmpCache.networkOfMoleculeMap.clear();
+                tmpCache.networkRingLimit = aNetworkRingLimit;
+            }
+            for (int i = 0; i < aMoleculeList.size(); i++) {
+                if (!tmpIsLeftOut[i] && !tmpCache.networkOfMoleculeMap.containsKey(aMoleculeList.get(i))) {
+                    tmpMissingList.add(aMoleculeList.get(i));
+                }
             }
         }
-        if (!tmpMissingList.isEmpty()) {
-            ScaffoldNetworkBuilder.MoleculeNetwork[] tmpDetermined = new ScaffoldNetworkBuilder.MoleculeNetwork[tmpMissingList.size()];
-            ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(() -> new CorrectedScaffoldGenerator(aScaffoldMode));
-            IntStream tmpIndices = IntStream.range(0, tmpDetermined.length);
-            (anIsParallelCalculation ? tmpIndices.parallel() : tmpIndices).forEach(k -> {
-                int i = tmpMissingList.get(k);
-                tmpDetermined[k] = ScaffoldGraphCalculator.determineScaffoldNetwork(aMoleculeList.get(i), tmpChains[i], aRingLimit, tmpGenerator.get());
-            });
-            for (int k = 0; k < tmpDetermined.length; k++) {
-                tmpCache.networkOfMoleculeMap.put(aMoleculeList.get(tmpMissingList.get(k)), tmpDetermined[k]);
+        AtomicInteger tmpNumberOfFinished = new AtomicInteger(aMoleculeList.size() - tmpMissingList.size());
+        aProgressListener.accept(tmpNumberOfFinished.get());
+        ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(() -> new CorrectedScaffoldGenerator(aScaffoldMode));
+        IntStream tmpIndices = IntStream.range(0, tmpMissingList.size());
+        (anIsParallelCalculation ? tmpIndices.parallel() : tmpIndices).forEach(k -> {
+            if (anIsCancelled.getAsBoolean()) {
+                return;
             }
-        }
+            MoleculeDataModel tmpMolecule = tmpMissingList.get(k);
+            boolean tmpIsChainCached;
+            String[] tmpChain;
+            synchronized (tmpCache) {
+                tmpIsChainCached = tmpCache.chainOfMoleculeMap.containsKey(tmpMolecule);
+                tmpChain = tmpCache.chainOfMoleculeMap.get(tmpMolecule);
+            }
+            if (!tmpIsChainCached) {
+                tmpChain = ScaffoldGraphCalculator.determineScaffoldTreeChain(tmpMolecule, tmpGenerator.get());
+                synchronized (tmpCache) {
+                    tmpCache.chainOfMoleculeMap.put(tmpMolecule, tmpChain);
+                }
+                if (anIsCancelled.getAsBoolean()) {
+                    return;
+                }
+            }
+            ScaffoldNetworkBuilder.MoleculeNetwork tmpNetwork = ScaffoldGraphCalculator.determineScaffoldNetwork(tmpMolecule, tmpChain, aNetworkRingLimit,
+                    tmpGenerator.get());
+            synchronized (tmpCache) {
+                tmpCache.networkOfMoleculeMap.put(tmpMolecule, tmpNetwork);
+            }
+            aProgressListener.accept(tmpNumberOfFinished.incrementAndGet());
+        });
         ScaffoldNetworkBuilder.MoleculeNetwork[] tmpNetworks = new ScaffoldNetworkBuilder.MoleculeNetwork[aMoleculeList.size()];
-        for (int i = 0; i < tmpNetworks.length; i++) {
-            tmpNetworks[i] = tmpCache.networkOfMoleculeMap.get(aMoleculeList.get(i));
+        synchronized (tmpCache) {
+            for (int i = 0; i < tmpNetworks.length; i++) {
+                tmpNetworks[i] = tmpIsLeftOut[i] ? null : tmpCache.networkOfMoleculeMap.get(aMoleculeList.get(i));
+            }
         }
         return tmpNetworks;
     }
@@ -252,6 +385,41 @@ public class ScaffoldGraphCalculator {
         synchronized (tmpCacheMap) {
             return new ArrayList<>(tmpCacheMap.keySet());
         }
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public static methods" defaultstate="collapsed">
+    /**
+     * Returns the number of rings of the given molecule as the scaffold generator treats them: the circuit rank of its
+     * structure, i.e. the number of its bonds minus the number of its atoms plus the number of its components, counted on
+     * the ring closures of its unique SMILES (see {@link ScaffoldNetworkBuilder#countRings(String)}), so that the molecule
+     * is neither parsed nor passed to the scaffold generator. Removing side chains and acyclic components does not change
+     * the circuit rank, so that the scaffold of the molecule has the same number of rings, the number on which the
+     * enumeration of its scaffold network depends (see {@link #getScaffoldNetworks(List, int, boolean)}), and every
+     * scaffold of its scaffold tree chain has one ring fewer than the one before.
+     *
+     * @param aMolecule molecule
+     * @return number of rings, 0 for an acyclic molecule
+     * @throws NullPointerException if the molecule is null
+     */
+    public static int countRings(MoleculeDataModel aMolecule) throws NullPointerException {
+        Objects.requireNonNull(aMolecule, "Given molecule is null.");
+        return ScaffoldNetworkBuilder.countRings(aMolecule.getUniqueSmiles());
+    }
+    //
+    /**
+     * Returns the indices of the given molecules that have more rings than the given limit (see
+     * {@link #countRings(MoleculeDataModel)}), whose scaffolds are not determined and which are left out of the scaffold
+     * graph.
+     *
+     * @param aMoleculeList molecules
+     * @param aMoleculeRingLimit largest number of rings of a molecule that is not left out
+     * @return new array of the indices in ascending order
+     * @throws NullPointerException if the list or a molecule is null
+     */
+    public static int[] getLeftOutIndices(List<? extends MoleculeDataModel> aMoleculeList, int aMoleculeRingLimit) throws NullPointerException {
+        boolean[] tmpIsLeftOut = ScaffoldGraphCalculator.isLeftOut(aMoleculeList, aMoleculeRingLimit);
+        return IntStream.range(0, tmpIsLeftOut.length).filter(i -> tmpIsLeftOut[i]).toArray();
     }
     //</editor-fold>
     //
@@ -393,39 +561,21 @@ public class ScaffoldGraphCalculator {
     }
     //
     /**
-     * Returns the scaffold tree chains of the given molecules, from the cache or determined now and added to it.
+     * Returns for every given molecule whether it has more rings than the given limit (see
+     * {@link #countRings(MoleculeDataModel)}).
      *
-     * @param aCache cache to read from and write to
-     * @param aScaffoldMode scaffold mode of the cache
      * @param aMoleculeList molecules
-     * @param anIsParallelCalculation true: the missing molecules are processed in parallel, each thread with its own
-     *                                generator
-     * @return unique SMILES of the chain of every molecule in the order of the molecules, null for a molecule whose
-     * scaffolds cannot be determined; the arrays of the cache, not copies
+     * @param aMoleculeRingLimit largest number of rings of a molecule that is not left out
+     * @return new array, true for a left out molecule
+     * @throws NullPointerException if the list or a molecule is null
      */
-    private static String[][] getChains(Cache aCache, ScaffoldGenerator.ScaffoldModeOption aScaffoldMode, List<? extends MoleculeDataModel> aMoleculeList,
-                                        boolean anIsParallelCalculation) {
-        List<MoleculeDataModel> tmpMissingList = new ArrayList<>();
-        for (MoleculeDataModel tmpMolecule : aMoleculeList) {
-            if (!aCache.chainOfMoleculeMap.containsKey(tmpMolecule)) {
-                tmpMissingList.add(tmpMolecule);
-            }
+    private static boolean[] isLeftOut(List<? extends MoleculeDataModel> aMoleculeList, int aMoleculeRingLimit) throws NullPointerException {
+        Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
+        boolean[] tmpIsLeftOut = new boolean[aMoleculeList.size()];
+        for (int i = 0; i < tmpIsLeftOut.length; i++) {
+            tmpIsLeftOut[i] = ScaffoldGraphCalculator.countRings(aMoleculeList.get(i)) > aMoleculeRingLimit;
         }
-        if (!tmpMissingList.isEmpty()) {
-            String[][] tmpDetermined = new String[tmpMissingList.size()][];
-            ThreadLocal<ScaffoldGenerator> tmpGenerator = ThreadLocal.withInitial(() -> new CorrectedScaffoldGenerator(aScaffoldMode));
-            IntStream tmpIndices = IntStream.range(0, tmpDetermined.length);
-            (anIsParallelCalculation ? tmpIndices.parallel() : tmpIndices).forEach(i ->
-                    tmpDetermined[i] = ScaffoldGraphCalculator.determineScaffoldTreeChain(tmpMissingList.get(i), tmpGenerator.get()));
-            for (int i = 0; i < tmpDetermined.length; i++) {
-                aCache.chainOfMoleculeMap.put(tmpMissingList.get(i), tmpDetermined[i]);
-            }
-        }
-        String[][] tmpChains = new String[aMoleculeList.size()][];
-        for (int i = 0; i < tmpChains.length; i++) {
-            tmpChains[i] = aCache.chainOfMoleculeMap.get(aMoleculeList.get(i));
-        }
-        return tmpChains;
+        return tmpIsLeftOut;
     }
     //</editor-fold>
 }

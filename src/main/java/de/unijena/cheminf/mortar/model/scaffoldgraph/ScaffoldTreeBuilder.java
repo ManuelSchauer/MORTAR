@@ -26,6 +26,7 @@
 package de.unijena.cheminf.mortar.model.scaffoldgraph;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,7 +46,9 @@ import java.util.function.Predicate;
  * <ol>
  *     <li>Invalid scaffolds (see {@link ScaffoldValidity}) are left out of the chains; the scaffolds before and after an
  *     invalid one become neighbours. A molecule with an empty chain has no scaffold (acyclic), a molecule whose chain is
- *     unknown or contains only invalid scaffolds has no valid scaffold; both are counted, not drawn.</li>
+ *     unknown or contains only invalid scaffolds has no valid scaffold; both are counted, not drawn, as are the molecules
+ *     left out because they have more rings than the limit of the molecules (see
+ *     {@link ScaffoldGraphCalculator#getLeftOutIndices(List, int)}), whose chains are not used.</li>
  *     <li>The chains are merged by the unique SMILES of the scaffolds; consecutive scaffolds of a chain vote for an edge
  *     from the scaffold to its parent, the last scaffold of a chain for no parent.</li>
  *     <li>Under the rules of Schuffenhauer et al. the parent is a function of the scaffold, so that all votes of a
@@ -75,12 +78,15 @@ public final class ScaffoldTreeBuilder {
     /**
      * Chains of the molecules without invalid scaffolds.
      *
-     * @param chains valid chain of every molecule, null for a molecule without scaffold or without valid scaffold
+     * @param chains valid chain of every molecule, null for a molecule without scaffold, without valid scaffold or left
+     *               out
      * @param acyclicIndices indices of the molecules without scaffold
      * @param withoutValidIndices indices of the molecules without valid scaffold
+     * @param leftOutIndices indices of the left out molecules
      * @param numberOfInvalidScaffolds number of unique invalid scaffolds
      */
-    private record ValidChains(List<String[]> chains, List<Integer> acyclicIndices, List<Integer> withoutValidIndices, int numberOfInvalidScaffolds) {
+    private record ValidChains(List<String[]> chains, List<Integer> acyclicIndices, List<Integer> withoutValidIndices, List<Integer> leftOutIndices,
+                               int numberOfInvalidScaffolds) {
     }
     //</editor-fold>
     //
@@ -95,7 +101,7 @@ public final class ScaffoldTreeBuilder {
     //
     //<editor-fold desc="public static methods" defaultstate="collapsed">
     /**
-     * Builds the whole merged scaffold tree of the given chains, see the class description.
+     * Builds the whole merged scaffold tree of the given chains without left out molecules, see the class description.
      *
      * @param aChains scaffold tree chain of every molecule, the scaffold of the molecule first, its smallest ring system
      *                last; empty for a molecule without scaffold, null if the scaffolds could not be determined
@@ -104,9 +110,29 @@ public final class ScaffoldTreeBuilder {
      * @throws NullPointerException if the chains or the validity check are null
      */
     public static ScaffoldTree build(String[][] aChains, Predicate<String> anIsValidScaffold) throws NullPointerException {
+        return ScaffoldTreeBuilder.build(aChains, new int[0], anIsValidScaffold);
+    }
+    //
+    /**
+     * Builds the whole merged scaffold tree of the given chains, see the class description; the given molecules are left
+     * out, e.g. since they have more rings than the limit of the molecules: they count for the number of molecules, their
+     * chains are not used.
+     *
+     * @param aChains scaffold tree chain of every molecule, the scaffold of the molecule first, its smallest ring system
+     *                last; empty for a molecule without scaffold, null if the scaffolds could not be determined or the
+     *                molecule is left out
+     * @param aLeftOutIndices indices of the left out molecules, e.g. of {@link ScaffoldGraphCalculator#getLeftOutIndices(List, int)}
+     * @param anIsValidScaffold tells for a unique SMILES whether the scaffold is valid; asked once per unique scaffold
+     * @return whole scaffold tree, minimum 1
+     * @throws NullPointerException if the chains, the indices or the validity check are null
+     * @throws IndexOutOfBoundsException if an index of a left out molecule is out of range
+     */
+    public static ScaffoldTree build(String[][] aChains, int[] aLeftOutIndices, Predicate<String> anIsValidScaffold)
+            throws NullPointerException, IndexOutOfBoundsException {
         Objects.requireNonNull(aChains, "aChains is null");
         Objects.requireNonNull(anIsValidScaffold, "anIsValidScaffold is null");
-        ValidChains tmpValidChains = ScaffoldTreeBuilder.removeInvalidScaffolds(aChains, anIsValidScaffold);
+        BitSet tmpIsLeftOut = ScaffoldTreeBuilder.toBitSet(aLeftOutIndices, aChains.length);
+        ValidChains tmpValidChains = ScaffoldTreeBuilder.removeInvalidScaffolds(aChains, tmpIsLeftOut, anIsValidScaffold);
         Map<String, String> tmpParentMap = ScaffoldTreeBuilder.chooseParents(tmpValidChains.chains());
         //molecules of every scaffold: its own scaffold and all ancestors
         Map<String, List<Integer>> tmpMoleculesMap = new HashMap<>();
@@ -124,27 +150,56 @@ public final class ScaffoldTreeBuilder {
         List<ScaffoldTree.Node> tmpNodeList = new ArrayList<>(tmpMoleculesMap.size());
         int tmpNumberOfTrees = ScaffoldTreeBuilder.createNodesInPreorder(tmpMoleculesMap, tmpParentMap, tmpNodeList);
         MoleculeCounts tmpCounts = new MoleculeCounts(aChains.length, ScaffoldTreeBuilder.toArray(tmpValidChains.acyclicIndices()),
-                ScaffoldTreeBuilder.toArray(tmpValidChains.withoutValidIndices()), new int[0], new int[0], tmpValidChains.numberOfInvalidScaffolds());
+                ScaffoldTreeBuilder.toArray(tmpValidChains.withoutValidIndices()), ScaffoldTreeBuilder.toArray(tmpValidChains.leftOutIndices()),
+                new int[0], new int[0], tmpValidChains.numberOfInvalidScaffolds());
         return new ScaffoldTree(tmpNodeList, tmpCounts, tmpNodeList.size(), tmpNumberOfTrees, 1, tmpNodeList.size());
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Returns the given indices as bit set.
+     *
+     * @param anIndices indices of molecules
+     * @param aNumberOfMolecules number of molecules
+     * @return new bit set of the indices
+     * @throws NullPointerException if the indices are null
+     * @throws IndexOutOfBoundsException if an index is out of range
+     */
+    static BitSet toBitSet(int[] anIndices, int aNumberOfMolecules) throws NullPointerException, IndexOutOfBoundsException {
+        Objects.requireNonNull(anIndices, "anIndices is null");
+        BitSet tmpBitSet = new BitSet(aNumberOfMolecules);
+        for (int tmpIndex : anIndices) {
+            Objects.checkIndex(tmpIndex, aNumberOfMolecules);
+            tmpBitSet.set(tmpIndex);
+        }
+        return tmpBitSet;
     }
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
-     * Leaves the invalid scaffolds out of the chains and sorts out the molecules without (valid) scaffold.
+     * Leaves the invalid scaffolds out of the chains and sorts out the left out molecules and the molecules without
+     * (valid) scaffold.
      *
      * @param aChains scaffold tree chain of every molecule
+     * @param anIsLeftOut left out molecules, whose chains are not used
      * @param anIsValidScaffold validity check, asked once per unique scaffold
      * @return valid chains and the molecules without (valid) scaffold
      */
-    private static ValidChains removeInvalidScaffolds(String[][] aChains, Predicate<String> anIsValidScaffold) {
+    private static ValidChains removeInvalidScaffolds(String[][] aChains, BitSet anIsLeftOut, Predicate<String> anIsValidScaffold) {
         Map<String, Boolean> tmpIsValidMap = new HashMap<>();
         Set<String> tmpInvalidSet = new HashSet<>();
         List<Integer> tmpAcyclicList = new ArrayList<>();
         List<Integer> tmpWithoutValidList = new ArrayList<>();
+        List<Integer> tmpLeftOutList = new ArrayList<>();
         List<String[]> tmpValidChains = new ArrayList<>(aChains.length);
         for (int i = 0; i < aChains.length; i++) {
             tmpValidChains.add(null);
+            if (anIsLeftOut.get(i)) {
+                tmpLeftOutList.add(i);
+                continue;
+            }
             if (aChains[i] == null) {
                 tmpWithoutValidList.add(i);
                 continue;
@@ -167,7 +222,7 @@ public final class ScaffoldTreeBuilder {
                 tmpValidChains.set(i, tmpValidList.toArray(new String[0]));
             }
         }
-        return new ValidChains(tmpValidChains, tmpAcyclicList, tmpWithoutValidList, tmpInvalidSet.size());
+        return new ValidChains(tmpValidChains, tmpAcyclicList, tmpWithoutValidList, tmpLeftOutList, tmpInvalidSet.size());
     }
     //
     /**

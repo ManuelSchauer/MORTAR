@@ -69,7 +69,7 @@ public class SettingsContainer {
     /**
      * Number of different settings wrapped by the container.
      */
-    public static final int NUMBER_OF_SETTINGS = 9;
+    public static final int NUMBER_OF_SETTINGS = 10;
 
     /**
      * Name of the settings container file that persists the global settings.
@@ -130,6 +130,11 @@ public class SettingsContainer {
      * Default value of the maximum number of scaffolds drawn in the scaffold graph.
      */
     public static final int SCAFFOLD_GRAPH_NODE_LIMIT_SETTING_DEFAULT = ScaffoldGraphState.NODE_LIMIT;
+
+    /**
+     * Default value of the maximum number of rings of a molecule in the scaffold graph.
+     */
+    public static final int SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT = ScaffoldGraphState.MOLECULE_RING_LIMIT;
     //</editor-fold>
     //
     //<editor-fold desc="private static final constants" defaultstate="collapsed">
@@ -154,6 +159,8 @@ public class SettingsContainer {
     private SimpleIntegerProperty numberOfTasksForFragmentationSetting;
 
     private SimpleIntegerProperty scaffoldGraphNodeLimitSetting;
+
+    private SimpleIntegerProperty scaffoldGraphMoleculeRingLimitSetting;
 
     private SimpleStringProperty recentDirectoryPathSetting;
 
@@ -309,6 +316,24 @@ public class SettingsContainer {
      */
     public SimpleIntegerProperty scaffoldGraphNodeLimitSettingProperty() {
         return this.scaffoldGraphNodeLimitSetting;
+    }
+
+    /**
+     * Returns the current value of the maximum number of rings of a molecule in the scaffold graph.
+     *
+     * @return scaffold graph molecule ring limit setting value
+     */
+    public int getScaffoldGraphMoleculeRingLimitSetting() {
+        return this.scaffoldGraphMoleculeRingLimitSetting.get();
+    }
+
+    /**
+     * Returns the property wrapping the maximum number of rings of a molecule in the scaffold graph.
+     *
+     * @return scaffold graph molecule ring limit setting property
+     */
+    public SimpleIntegerProperty scaffoldGraphMoleculeRingLimitSettingProperty() {
+        return this.scaffoldGraphMoleculeRingLimitSetting;
     }
 
     /**
@@ -524,6 +549,24 @@ public class SettingsContainer {
     }
 
     /**
+     * Sets the setting for how many rings a molecule of the scaffold tree and the scaffold network has at most; molecules
+     * with more rings are left out.
+     *
+     * @param anInteger the maximum number of rings of a molecule
+     * @throws IllegalArgumentException if the parameter is lower than {@link ScaffoldGraphState#MINIMUM_MOLECULE_RING_LIMIT}
+     * or higher than {@link ScaffoldGraphState#MAXIMUM_MOLECULE_RING_LIMIT}
+     */
+    public void setScaffoldGraphMoleculeRingLimitSetting(int anInteger) throws IllegalArgumentException {
+        if (this.isLegalScaffoldGraphMoleculeRingLimitSetting(anInteger)) {
+            //synchronises the preference also
+            this.scaffoldGraphMoleculeRingLimitSetting.set(anInteger);
+        } else {
+            throw new IllegalArgumentException("The given maximum number of rings of a molecule in the scaffold graph is lower than "
+                    + ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT + " or higher than " + ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT + ".");
+        }
+    }
+
+    /**
      * Sets the recent directory path, i.e. the path that was opened last to import or export a file.
      *
      * @param aPath the last used path
@@ -626,6 +669,7 @@ public class SettingsContainer {
         this.rowsPerPageSetting.set(SettingsContainer.ROWS_PER_PAGE_SETTING_DEFAULT);
         this.numberOfTasksForFragmentationSetting.set(this.nrOfTasksForFragmentationSettingDefault);
         this.scaffoldGraphNodeLimitSetting.set(SettingsContainer.SCAFFOLD_GRAPH_NODE_LIMIT_SETTING_DEFAULT);
+        this.scaffoldGraphMoleculeRingLimitSetting.set(SettingsContainer.SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT);
         this.recentDirectoryPathSetting.set(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
         this.addImplicitHydrogensAtImportSetting.set(SettingsContainer.ADD_IMPLICIT_HYDROGENS_AT_IMPORT_SETTING_DEFAULT);
         this.importAromaticsAsKekuleStructuresSetting.set(SettingsContainer.IMPORT_AROMATICS_AS_KEKULE_STRUCTURES_DEFAULT);
@@ -721,7 +765,7 @@ public class SettingsContainer {
      * to the list of settings for display to the user.
      */
     private void initialiseSettings() {
-        int tmpNumberOfSettings = 8;
+        int tmpNumberOfSettings = 9;
         int tmpInitialCapacityForSettingNameMaps = CollectionUtil.calculateInitialHashCollectionCapacity(
                 tmpNumberOfSettings,
                 BasicDefinitions.DEFAULT_HASH_COLLECTION_LOAD_FACTOR);
@@ -797,6 +841,31 @@ public class SettingsContainer {
                         ScaffoldGraphState.MAXIMUM_NODE_LIMIT));
         this.settingNameDisplayNameMap.put(this.scaffoldGraphNodeLimitSetting.getName(),
                 Message.get("SettingsContainer.scaffoldGraphNodeLimitSetting.displayName"));
+        this.scaffoldGraphMoleculeRingLimitSetting = new SimpleIntegerProperty(this,
+                "Scaffold graph molecule ring limit setting",
+                SettingsContainer.SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT) {
+            @Override
+            public void set(int newValue) throws IllegalArgumentException {
+                if (SettingsContainer.this.isLegalScaffoldGraphMoleculeRingLimitSetting(newValue)) {
+                    super.set(newValue);
+                } else {
+                    IllegalArgumentException tmpException = new IllegalArgumentException("An illegal maximum number of rings of a molecule in the scaffold graph was given: "
+                            + newValue);
+                    SettingsContainer.LOGGER.log(Level.WARNING, tmpException.toString(), tmpException);
+                    GuiUtil.guiExceptionAlert(Message.get("SettingsContainer.Error.invalidSettingArgument.Title"),
+                            Message.get("SettingsContainer.Error.invalidSettingArgument.Header"),
+                            tmpException.toString(),
+                            tmpException);
+                    //re-throws the exception to properly reset the binding
+                    throw tmpException;
+                }
+            }
+        };
+        this.settingNameTooltipTextMap.put(this.scaffoldGraphMoleculeRingLimitSetting.getName(),
+                String.format(Message.get("SettingsContainer.scaffoldGraphMoleculeRingLimitSetting.tooltip"), ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT,
+                        ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT));
+        this.settingNameDisplayNameMap.put(this.scaffoldGraphMoleculeRingLimitSetting.getName(),
+                Message.get("SettingsContainer.scaffoldGraphMoleculeRingLimitSetting.displayName"));
         this.recentDirectoryPathSetting = new SimpleStringProperty(this,
                 "Recent directory path setting",
                 SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT) {
@@ -901,6 +970,7 @@ public class SettingsContainer {
         //this.settings.add(this.keepLastFragmentSetting);
         this.settings.add(this.csvExportSeparatorSetting);
         this.settings.add(this.scaffoldGraphNodeLimitSetting);
+        this.settings.add(this.scaffoldGraphMoleculeRingLimitSetting);
         //note: recent directory path is only internal, all settings in the list are for the user
     }
 
@@ -951,6 +1021,18 @@ public class SettingsContainer {
      */
     private boolean isLegalScaffoldGraphNodeLimitSetting(int anInteger) {
         return ScaffoldGraphState.isLegalNodeLimit(anInteger);
+    }
+
+    /**
+     * Tests whether an integer value would be an allowed argument for the scaffold graph molecule ring limit setting. For
+     * this, it must be from {@link ScaffoldGraphState#MINIMUM_MOLECULE_RING_LIMIT} to
+     * {@link ScaffoldGraphState#MAXIMUM_MOLECULE_RING_LIMIT}.
+     *
+     * @param anInteger the integer to test
+     * @return true if the given parameter is a legal value for the setting
+     */
+    private boolean isLegalScaffoldGraphMoleculeRingLimitSetting(int anInteger) {
+        return ScaffoldGraphState.isLegalMoleculeRingLimit(anInteger);
     }
 
     /**

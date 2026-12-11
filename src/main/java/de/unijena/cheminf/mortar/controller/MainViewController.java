@@ -899,6 +899,9 @@ public class MainViewController {
             if (tmpSettingsViewController.hasScaffoldGraphNodeLimitChanged()) {
                 this.viewToolsManager.applyScaffoldGraphNodeLimitSetting();
             }
+            if (tmpSettingsViewController.hasScaffoldGraphMoleculeRingLimitChanged()) {
+                this.viewToolsManager.applyScaffoldGraphMoleculeRingLimitSetting();
+            }
             if (tmpSettingsViewController.hasKeepAtomContainerInDataModelChanged()) {
                 for (MoleculeDataModel tmpMoleculeDataModel : this.moleculeDataModelList) {
                     tmpMoleculeDataModel.setKeepAtomContainer(this.settingsContainer.getKeepAtomContainerInDataModelSetting());

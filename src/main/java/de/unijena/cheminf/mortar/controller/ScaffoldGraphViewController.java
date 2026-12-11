@@ -84,6 +84,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -103,27 +104,31 @@ import java.util.stream.Collectors;
  * <p>
  * Nothing is calculated until the user presses "Build" (or Enter in the minimum field): the graph type, the scaffold
  * type, the minimum number of molecules per shown scaffold ("auto" for the default, see
- * {@link ScaffoldGraphState#AUTOMATIC_MINIMUM}) and the selection are choices only. Build builds the graph of the
- * current choices and shows it; the shown graph stays until the next Build has finished, and while the choices differ
- * from it, a notice says so and Build is enabled (see {@link ScaffoldGraphState#isBuildEnabled}). Opening the window
- * shows a request to choose and to press Build, unless the graph of the current choices was built before and is still
- * kept, which is then shown again. The network of one scaffold, the node limit of the preferences, zoom, move and the
- * overview of the molecules of a scaffold act on the shown graph at once.
+ * {@link ScaffoldGraphState#AUTOMATIC_MINIMUM}), the selection and the maximum number of rings of a molecule, a setting
+ * of the preferences (see {@link #applyMoleculeRingLimitSetting()}), are choices only. A molecule with more rings is left out
+ * of the graph and named in an information line, since its scaffolds take very long to determine. Build builds the
+ * graph of the current choices and shows it; the shown graph stays until the next Build has finished, and while the
+ * choices differ from it, a notice says so and Build is enabled (see {@link ScaffoldGraphState#isBuildEnabled}).
+ * Opening the window shows a request to choose and to press Build, unless the graph of the current choices was built
+ * before and is still kept, which is then shown again. The network of one scaffold, the node limit of the preferences,
+ * zoom, move and the overview of the molecules of a scaffold act on the shown graph at once.
  * <p>
  * The scaffold chains and networks of the molecules are determined by a {@link ScaffoldGraphCalculator}, independent of
  * the settings of the "Scaffold Generator" fragmenter (only the scaffold type, i.e. the scaffold mode of the generator,
  * is chosen in the window) and without stereochemistry, which works on clones of the atom containers, so that the
  * molecules are only read and a running fragmentation is not disturbed; they are kept per scaffold type until the
  * molecules are discarded, so that a reopened window and a changed selection calculate only what is missing. The graph
- * is built in a background task with as many threads as the setting of the number of tasks for the fragmentation allows;
- * it shows its progress and can be cancelled, which leaves the shown graph. The built graphs are kept per selection,
- * graph type and scaffold type until the molecules are discarded, also while the window is closed, as are the validity
- * of the scaffolds and the drawings of the recently shown ones by their unique SMILES, which do not depend on the
- * scaffold type (when the window closes, only the drawings of the shown graph are kept). The minimum number of molecules
- * per shown scaffold, the network of one scaffold, the shown graph and the largest number of drawn scaffolds, a setting
- * of the preferences (see {@link #applyNodeLimitSetting()}), are handled by a {@link ScaffoldGraphState}. A double click
- * on a scaffold opens the selected molecules that contain it in an overview window, unless a modal window of the main
- * window, e.g. its own overview, is open.
+ * is built in a background task with as many threads as the setting of the number of tasks for the fragmentation
+ * allows, all missing molecules in one run; it shows its progress and can be cancelled, which leaves the shown graph
+ * and takes effect after the molecules in progress, while the scaffolds determined so far stay cached for the next
+ * Build. The built graphs are kept per selection, graph type, scaffold type and maximum number of rings until the
+ * molecules are discarded, also while the window is closed, as are the validity of the scaffolds and the drawings of
+ * the recently shown ones by their unique SMILES, which do not depend on the scaffold type (when the window closes,
+ * only the drawings of the shown graph are kept). The minimum number of molecules per shown scaffold, the network of
+ * one scaffold, the shown graph and the largest number of drawn scaffolds, a setting of the preferences (see
+ * {@link #applyNodeLimitSetting()}), are handled by a {@link ScaffoldGraphState}. A double click on a scaffold opens the
+ * selected molecules that contain it in an overview window, unless a modal window of the main window, e.g. its own
+ * overview, is open.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -212,10 +217,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
     /**
-     * Number of molecules whose scaffold chains or networks are requested at once, so that the calculation can be
-     * cancelled between two requests and shows its progress.
+     * Number of steps in which the progress of the scaffolds of the molecules is shown at most, so that the progress bar
+     * moves without an update per molecule.
      */
-    private static final int CHAIN_BATCH_SIZE = 64;
+    private static final int NUMBER_OF_PROGRESS_STEPS = 1000;
     /**
      * Number of molecules named in the line on the molecules that are not drawn; all are named in its tooltip.
      */
@@ -535,6 +540,17 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             this.show(this.state.getShownKey());
         }
     }
+    //
+    /**
+     * Applies the maximum number of rings of a molecule of the preferences (see
+     * {@link SettingsContainer#getScaffoldGraphMoleculeRingLimitSetting()}) to the open window without calculating
+     * anything: it becomes part of the choices, so that the shown graph stays and is marked as outdated, and the next
+     * Build uses the new limit. The scaffolds of the molecules stay cached, so that only the molecules left out before
+     * are calculated then. Does nothing without window; a window opened later reads the setting itself.
+     */
+    public void applyMoleculeRingLimitSetting() {
+        this.updateChoices();
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
@@ -599,6 +615,18 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         }
         this.state.setNodeLimit(tmpNodeLimit);
         this.numberOfKeptImages = ScaffoldGraphViewController.getNumberOfKeptImages(tmpNodeLimit);
+    }
+    //
+    /**
+     * Returns the maximum number of rings of a molecule of the preferences (see
+     * {@link SettingsContainer#getScaffoldGraphMoleculeRingLimitSetting()}); a value outside the allowed range, e.g. of
+     * an old settings file, gives the default.
+     *
+     * @return limit of the number of rings of a molecule of the graph
+     */
+    private int getMoleculeRingLimit() {
+        int tmpRingLimit = this.settingsContainer.getScaffoldGraphMoleculeRingLimitSetting();
+        return ScaffoldGraphState.isLegalMoleculeRingLimit(tmpRingLimit) ? tmpRingLimit : ScaffoldGraphState.MOLECULE_RING_LIMIT;
     }
     //
     /**
@@ -1160,28 +1188,28 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                 ScaffoldTree tmpWholeTree = anInput.wholeTree();
                 ScaffoldNetwork tmpWholeNetwork = anInput.wholeNetwork();
                 long tmpTotalWork = 2L * tmpMolecules.size();
+                int tmpRingLimit = anInput.key().moleculeRingLimit();
+                //the progress of the scaffolds is the first half, shown from the first report on (e.g. what a cancelled
+                // calculation kept), then in steps of at least one molecule, from the threads of the pool
+                int tmpProgressStep = Math.max(1, tmpMolecules.size() / ScaffoldGraphViewController.NUMBER_OF_PROGRESS_STEPS);
+                AtomicInteger tmpShownProgress = new AtomicInteger(-tmpProgressStep);
+                IntConsumer tmpProgressListener = aNumberOfFinished -> {
+                    int tmpLastShown = tmpShownProgress.get();
+                    if ((aNumberOfFinished - tmpLastShown >= tmpProgressStep || aNumberOfFinished == tmpMolecules.size())
+                            && tmpShownProgress.compareAndSet(tmpLastShown, aNumberOfFinished)) {
+                        this.updateProgress(aNumberOfFinished, tmpTotalWork);
+                    }
+                };
                 if (tmpIsTree && tmpWholeTree == null) {
-                    String[][] tmpChains = new String[tmpMolecules.size()][];
-                    for (int tmpStart = 0; tmpStart < tmpMolecules.size() && !this.isCancelled(); tmpStart += ScaffoldGraphViewController.CHAIN_BATCH_SIZE) {
-                        int tmpEnd = Math.min(tmpMolecules.size(), tmpStart + ScaffoldGraphViewController.CHAIN_BATCH_SIZE);
-                        List<MoleculeDataModel> tmpBatch = tmpMolecules.subList(tmpStart, tmpEnd);
-                        System.arraycopy(tmpCalculator.getScaffoldTreeChains(tmpBatch, anInput.key().scaffoldMode(), tmpIsParallel), 0, tmpChains, tmpStart,
-                                tmpBatch.size());
-                        this.updateProgress(tmpEnd, tmpTotalWork);
-                    }
-                    tmpWholeTree = this.isCancelled() ? null : ScaffoldTreeBuilder.build(tmpChains, aSmiles -> tmpValidityMap.computeIfAbsent(aSmiles,
-                            ScaffoldValidity::isValid));
+                    String[][] tmpChains = tmpCalculator.getScaffoldTreeChains(tmpMolecules, anInput.key().scaffoldMode(), tmpRingLimit, tmpIsParallel,
+                            this::isCancelled, tmpProgressListener);
+                    tmpWholeTree = this.isCancelled() ? null : ScaffoldTreeBuilder.build(tmpChains, ScaffoldGraphCalculator.getLeftOutIndices(tmpMolecules,
+                            tmpRingLimit), aSmiles -> tmpValidityMap.computeIfAbsent(aSmiles, ScaffoldValidity::isValid));
                 } else if (!tmpIsTree && tmpWholeNetwork == null) {
-                    ScaffoldNetworkBuilder.MoleculeNetwork[] tmpNetworks = new ScaffoldNetworkBuilder.MoleculeNetwork[tmpMolecules.size()];
-                    for (int tmpStart = 0; tmpStart < tmpMolecules.size() && !this.isCancelled(); tmpStart += ScaffoldGraphViewController.CHAIN_BATCH_SIZE) {
-                        int tmpEnd = Math.min(tmpMolecules.size(), tmpStart + ScaffoldGraphViewController.CHAIN_BATCH_SIZE);
-                        List<MoleculeDataModel> tmpBatch = tmpMolecules.subList(tmpStart, tmpEnd);
-                        System.arraycopy(tmpCalculator.getScaffoldNetworks(tmpBatch, ScaffoldGraphState.NETWORK_RING_LIMIT, anInput.key().scaffoldMode(), tmpIsParallel), 0,
-                                tmpNetworks, tmpStart, tmpBatch.size());
-                        this.updateProgress(tmpEnd, tmpTotalWork);
-                    }
-                    tmpWholeNetwork = this.isCancelled() ? null : ScaffoldNetworkBuilder.build(tmpNetworks, aSmiles -> tmpValidityMap.computeIfAbsent(aSmiles,
-                            ScaffoldValidity::isValid));
+                    ScaffoldNetworkBuilder.MoleculeNetwork[] tmpNetworks = tmpCalculator.getScaffoldNetworks(tmpMolecules, ScaffoldGraphState.NETWORK_RING_LIMIT,
+                            anInput.key().scaffoldMode(), tmpRingLimit, tmpIsParallel, this::isCancelled, tmpProgressListener);
+                    tmpWholeNetwork = this.isCancelled() ? null : ScaffoldNetworkBuilder.build(tmpNetworks, ScaffoldGraphCalculator.getLeftOutIndices(tmpMolecules,
+                            tmpRingLimit), aSmiles -> tmpValidityMap.computeIfAbsent(aSmiles, ScaffoldValidity::isValid));
                 }
                 if (this.isCancelled()) {
                     return null;
@@ -1269,7 +1297,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         String tmpSummary = aWholeTree != null ? this.getTreeSummary(aWholeTree, tmpShownTree, tmpMinimum)
                 : this.getNetworkSummary(aWholeNetwork, tmpShownNetwork, tmpMinimum);
         this.view.setInformation(new ScaffoldGraphView.Information(tmpSummary, this.getFocusLine(aWholeNetwork, tmpLineage, tmpShownNetwork),
-                this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getReducedLine(aWholeNetwork), tmpLimit));
+                this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getLeftOutLine(aWholeTree, aWholeNetwork, aKey.moleculeRingLimit()),
+                this.getReducedLine(aWholeNetwork), tmpLimit));
         this.view.getSaveImageButton().setDisable(!this.view.getGraphPane().isShowingContent());
         this.updateBuildControls();
     }
@@ -1389,6 +1418,26 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         String tmpTooltip = String.format(Message.get("ScaffoldGraphView.withoutValidScaffold.text"), tmpCount,
                 this.joinNames(tmpWithoutValid, ScaffoldGraphViewController.NUMBER_OF_NAMED_MOLECULES_IN_TOOLTIP));
         return new ScaffoldGraphView.Line(tmpText, tmpTooltip);
+    }
+    //
+    /**
+     * Returns the line on the molecules left out because they have more rings than the maximum of the preferences, whose
+     * scaffolds were not determined; like the molecules without valid scaffold, they count for the number of molecules.
+     *
+     * @param aWholeTree whole tree, null for a network
+     * @param aWholeNetwork whole network, null for a tree
+     * @param aRingLimit maximum number of rings of a molecule with which the graph was built
+     * @return line with more of their names in its tooltip, null if there are none
+     */
+    private ScaffoldGraphView.Line getLeftOutLine(ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork, int aRingLimit) {
+        int[] tmpLeftOut = aWholeTree != null ? aWholeTree.getLeftOutMoleculeIndices() : aWholeNetwork.getLeftOutMoleculeIndices();
+        if (tmpLeftOut.length == 0) {
+            return null;
+        }
+        String tmpCount = ScaffoldGraphViewController.count(tmpLeftOut.length, "molecules");
+        return new ScaffoldGraphView.Line(String.format(Message.get("ScaffoldGraphView.leftOut.text"), tmpCount, aRingLimit,
+                this.joinNames(tmpLeftOut, ScaffoldGraphViewController.NUMBER_OF_NAMED_MOLECULES)), String.format(Message.get("ScaffoldGraphView.leftOut.text"),
+                tmpCount, aRingLimit, this.joinNames(tmpLeftOut, ScaffoldGraphViewController.NUMBER_OF_NAMED_MOLECULES_IN_TOOLTIP)));
     }
     //
     /**
@@ -1527,9 +1576,11 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Returns the graph type and the selected molecules, the key of a built graph and its minimum.
+     * Returns the graph type, the scaffold type, the selected molecules and the maximum number of rings of a molecule of
+     * the preferences, the key of a built graph and its minimum.
      *
-     * @return graph type with the row indices of the molecules selected in the Molecules tab; null if none is selected
+     * @return key of the choices with the row indices of the molecules selected in the Molecules tab; null if none is
+     * selected
      */
     private ScaffoldGraphState.GraphKey getGraphKey() {
         BitSet tmpRowIndices = new BitSet(this.moleculeList.size());
@@ -1539,7 +1590,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             }
         }
         return tmpRowIndices.isEmpty() ? null : new ScaffoldGraphState.GraphKey(this.getGraphType(), this.getScaffoldModeOption().getScaffoldModeOption(),
-                tmpRowIndices);
+                tmpRowIndices, this.getMoleculeRingLimit());
     }
     //
     /**

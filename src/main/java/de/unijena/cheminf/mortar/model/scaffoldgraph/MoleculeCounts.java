@@ -30,8 +30,8 @@ import java.util.Objects;
 /**
  * Counts of the molecules of a whole scaffold graph that are not or only partly part of it, shared by a whole graph and
  * every selection of it: the number of molecules, the molecules without scaffold (acyclic), those without a valid
- * scaffold, those that contribute only their scaffold tree chain to a network, and the number of left out invalid
- * scaffolds. Instances are immutable.
+ * scaffold, those left out because they have more rings than the limit of the molecules, those that contribute only
+ * their scaffold tree chain to a network, and the number of left out invalid scaffolds. Instances are immutable.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -50,6 +50,11 @@ final class MoleculeCounts {
      * Indices of the molecules whose scaffolds could not be determined or are all invalid, ascending.
      */
     private final int[] moleculeIndicesWithoutValidScaffold;
+    /**
+     * Indices of the molecules left out because they have more rings than the limit of the molecules, whose scaffolds
+     * are not determined, ascending.
+     */
+    private final int[] leftOutMoleculeIndices;
     /**
      * Indices of the molecules that contribute only their scaffold tree chain to a network because they have too many
      * rings, ascending; empty for a tree.
@@ -73,17 +78,19 @@ final class MoleculeCounts {
      * @param aNumberOfMolecules number of molecules of the graph
      * @param anAcyclicMoleculeIndices indices of the molecules without scaffold
      * @param aMoleculeIndicesWithoutValidScaffold indices of the molecules without valid scaffold
+     * @param aLeftOutMoleculeIndices indices of the molecules left out because they have too many rings
      * @param aReducedMoleculeIndices indices of the molecules reduced to their chain because of too many rings
      * @param aFailedMoleculeIndices indices of the molecules reduced to their chain because the enumeration failed
      * @param aNumberOfInvalidScaffolds number of invalid scaffolds left out
      * @throws NullPointerException if an array is null
      */
-    MoleculeCounts(int aNumberOfMolecules, int[] anAcyclicMoleculeIndices, int[] aMoleculeIndicesWithoutValidScaffold, int[] aReducedMoleculeIndices,
-                   int[] aFailedMoleculeIndices, int aNumberOfInvalidScaffolds) throws NullPointerException {
+    MoleculeCounts(int aNumberOfMolecules, int[] anAcyclicMoleculeIndices, int[] aMoleculeIndicesWithoutValidScaffold, int[] aLeftOutMoleculeIndices,
+                   int[] aReducedMoleculeIndices, int[] aFailedMoleculeIndices, int aNumberOfInvalidScaffolds) throws NullPointerException {
         this.numberOfMolecules = aNumberOfMolecules;
         this.acyclicMoleculeIndices = Objects.requireNonNull(anAcyclicMoleculeIndices, "anAcyclicMoleculeIndices is null").clone();
         this.moleculeIndicesWithoutValidScaffold = Objects.requireNonNull(aMoleculeIndicesWithoutValidScaffold,
                 "aMoleculeIndicesWithoutValidScaffold is null").clone();
+        this.leftOutMoleculeIndices = Objects.requireNonNull(aLeftOutMoleculeIndices, "aLeftOutMoleculeIndices is null").clone();
         this.reducedMoleculeIndices = Objects.requireNonNull(aReducedMoleculeIndices, "aReducedMoleculeIndices is null").clone();
         this.failedMoleculeIndices = Objects.requireNonNull(aFailedMoleculeIndices, "aFailedMoleculeIndices is null").clone();
         this.numberOfInvalidScaffolds = aNumberOfInvalidScaffolds;
@@ -116,6 +123,15 @@ final class MoleculeCounts {
      */
     int[] getMoleculeIndicesWithoutValidScaffold() {
         return this.moleculeIndicesWithoutValidScaffold.clone();
+    }
+    //
+    /**
+     * Returns the indices of the molecules left out because they have more rings than the limit of the molecules.
+     *
+     * @return new array of the indices in ascending order
+     */
+    int[] getLeftOutMoleculeIndices() {
+        return this.leftOutMoleculeIndices.clone();
     }
     //
     /**

@@ -401,6 +401,46 @@ class ScaffoldGraphStateTest {
     }
     //
     /**
+     * Tests the limit of the number of rings of a molecule in the key of a graph: the default limit, its bounds; a key
+     * with another limit is another graph, so that the shown graph is pending and Build is enabled; the minimum chosen
+     * for a key is kept when only the limit changes.
+     */
+    @Test
+    void testMoleculeRingLimitInKey() {
+        BitSet tmpRows = ScaffoldGraphStateTest.bits(0, 1, 2, 3);
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, tmpRows);
+        Assertions.assertEquals(ScaffoldGraphState.MOLECULE_RING_LIMIT, tmpKey.moleculeRingLimit());
+        Assertions.assertEquals(20, ScaffoldGraphState.MOLECULE_RING_LIMIT);
+        Assertions.assertEquals(tmpKey, new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, tmpRows,
+                ScaffoldGraphState.MOLECULE_RING_LIMIT));
+        ScaffoldGraphState.GraphKey tmpHigherKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE,
+                tmpRows, 30);
+        Assertions.assertNotEquals(tmpKey, tmpHigherKey);
+        Assertions.assertTrue(ScaffoldGraphState.isLegalMoleculeRingLimit(ScaffoldGraphState.MOLECULE_RING_LIMIT));
+        Assertions.assertTrue(ScaffoldGraphState.isLegalMoleculeRingLimit(ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT));
+        Assertions.assertTrue(ScaffoldGraphState.isLegalMoleculeRingLimit(ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT));
+        Assertions.assertFalse(ScaffoldGraphState.isLegalMoleculeRingLimit(ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT - 1));
+        Assertions.assertFalse(ScaffoldGraphState.isLegalMoleculeRingLimit(ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT + 1));
+        Assertions.assertTrue(ScaffoldGraphState.NETWORK_RING_LIMIT < ScaffoldGraphState.MOLECULE_RING_LIMIT);
+        //built with 3 and the default limit; another limit is pending, with the chosen 3 in the field
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createTreeWithDefaultMinimum2();
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.requestMinimum(tmpKey, 3, 4);
+        Assertions.assertEquals(3, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.isBuildEnabled(tmpKey, 3, false));
+        Assertions.assertTrue(tmpState.isPending(tmpHigherKey, 3));
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpHigherKey, 3, false));
+        Assertions.assertEquals(3, tmpState.getFieldMinimum(tmpHigherKey));
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpHigherKey, tmpTree, null));
+        //"auto" for the key of the other limit forgets the 3 for both
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.requestMinimum(tmpHigherKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 4));
+        Assertions.assertEquals(2, tmpState.showGraph(tmpHigherKey, tmpTree, null));
+        Assertions.assertEquals(tmpHigherKey, tmpState.getShownKey());
+        Assertions.assertTrue(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpKey));
+    }
+    //
+    /**
      * Returns a tree of 41 molecules with 41 scaffolds whose default minimum is 2 (see {@link #testShownSmilesOfTree()}).
      *
      * @return tree

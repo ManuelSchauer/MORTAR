@@ -40,12 +40,19 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
 
 /**
  * Tests the scaffold graph calculator (see {@link ScaffoldGraphCalculator}): the scaffold tree chains equal the
  * fragments of the "Scaffold Generator" fragmenter of MORTAR in its default settings, the caches return copies and the
- * same results in parallel, the molecules are not changed, and the scaffold networks follow the ring limit.
+ * same results in parallel, the molecules are not changed, the scaffold networks follow the ring limit, a cancelled
+ * calculation keeps what it determined, and the progress is reported once per molecule.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -186,6 +193,92 @@ class ScaffoldGraphCalculatorTest {
         Assertions.assertEquals(0, tmpNetworks[tmpNetworks.length - 1].scaffolds().length);
         Assertions.assertThrows(NullPointerException.class, () -> tmpCalculator.getScaffoldNetworks(null, 10, false));
         Assertions.assertThrows(NullPointerException.class, () -> tmpCalculator.getScaffoldTreeChains(null, false));
+    }
+    //
+    /**
+     * Tests that a cancelled calculation keeps what it determined: cancelled after three molecules, the chains of these
+     * three are returned and cached, the others are null; the next call starts with the three as finished and returns the
+     * same chains as a calculation that was not cancelled. The same holds for the networks, whose chains are cached for
+     * the tree as well; a calculation cancelled from the start determines nothing.
+     */
+    @Test
+    void testCancelKeepsFinishedMolecules() {
+        List<MoleculeDataModel> tmpMolecules = ScaffoldGraphCalculatorTest.createMolecules();
+        String[][] tmpExpected = new ScaffoldGraphCalculator().getScaffoldTreeChains(tmpMolecules, false);
+        ScaffoldGraphCalculator tmpCalculator = new ScaffoldGraphCalculator();
+        AtomicBoolean tmpIsCancelled = new AtomicBoolean();
+        String[][] tmpCancelled = tmpCalculator.getScaffoldTreeChains(tmpMolecules, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, ScaffoldGraphCalculator.NO_RING_LIMIT,
+                false, tmpIsCancelled::get, aNumber -> tmpIsCancelled.set(aNumber >= 3));
+        for (int i = 0; i < tmpMolecules.size(); i++) {
+            Assertions.assertArrayEquals(i < 3 ? tmpExpected[i] : null, tmpCancelled[i], "m" + i);
+        }
+        List<Integer> tmpProgress = new ArrayList<>();
+        String[][] tmpContinued = tmpCalculator.getScaffoldTreeChains(tmpMolecules, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, ScaffoldGraphCalculator.NO_RING_LIMIT,
+                false, () -> false, tmpProgress::add);
+        Assertions.assertEquals(IntStream.rangeClosed(3, tmpMolecules.size()).boxed().toList(), tmpProgress);
+        Assertions.assertArrayEquals(tmpExpected, tmpContinued);
+        //networks: cancelled after two molecules, whose chains and networks are kept
+        ScaffoldNetworkBuilder.MoleculeNetwork[] tmpExpectedNetworks = new ScaffoldGraphCalculator().getScaffoldNetworks(tmpMolecules, 10, false);
+        ScaffoldGraphCalculator tmpNetworkCalculator = new ScaffoldGraphCalculator();
+        tmpIsCancelled.set(false);
+        ScaffoldNetworkBuilder.MoleculeNetwork[] tmpCancelledNetworks = tmpNetworkCalculator.getScaffoldNetworks(tmpMolecules, 10,
+                ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, ScaffoldGraphCalculator.NO_RING_LIMIT, false, tmpIsCancelled::get, aNumber -> tmpIsCancelled.set(aNumber >= 2));
+        for (int i = 0; i < tmpMolecules.size(); i++) {
+            Assertions.assertEquals(i < 2 ? tmpExpectedNetworks[i] : null, tmpCancelledNetworks[i], "m" + i);
+        }
+        tmpProgress.clear();
+        tmpNetworkCalculator.getScaffoldTreeChains(tmpMolecules, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, ScaffoldGraphCalculator.NO_RING_LIMIT, false,
+                () -> true, tmpProgress::add);
+        Assertions.assertEquals(List.of(2), tmpProgress);
+        tmpProgress.clear();
+        Assertions.assertArrayEquals(tmpExpectedNetworks, tmpNetworkCalculator.getScaffoldNetworks(tmpMolecules, 10, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE,
+                ScaffoldGraphCalculator.NO_RING_LIMIT, false, () -> false, tmpProgress::add));
+        Assertions.assertEquals(IntStream.rangeClosed(2, tmpMolecules.size()).boxed().toList(), tmpProgress);
+        //cancelled from the start: nothing is determined or cached
+        ScaffoldGraphCalculator tmpUnusedCalculator = new ScaffoldGraphCalculator();
+        Assertions.assertTrue(Arrays.stream(tmpUnusedCalculator.getScaffoldTreeChains(tmpMolecules, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE,
+                ScaffoldGraphCalculator.NO_RING_LIMIT, true, () -> true, aNumber -> { })).allMatch(Objects::isNull));
+        tmpProgress.clear();
+        tmpUnusedCalculator.getScaffoldTreeChains(tmpMolecules, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, ScaffoldGraphCalculator.NO_RING_LIMIT, false, () -> true,
+                tmpProgress::add);
+        Assertions.assertEquals(List.of(0), tmpProgress);
+    }
+    //
+    /**
+     * Tests the one parallel run in a fork-join pool of four threads, as the scaffold graph window runs it: the progress
+     * listener receives every number of finished molecules from 0 to the number of molecules exactly once, and the
+     * chains and networks equal those of a sequential calculation.
+     *
+     * @throws Exception if the pool fails
+     */
+    @Test
+    void testParallelRunAndProgress() throws Exception {
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        for (int k = 0; k < 20; k++) {
+            tmpMolecules.addAll(ScaffoldGraphCalculatorTest.createMolecules());
+        }
+        String[][] tmpSequentialChains = new ScaffoldGraphCalculator().getScaffoldTreeChains(tmpMolecules, false);
+        ScaffoldNetworkBuilder.MoleculeNetwork[] tmpSequentialNetworks = new ScaffoldGraphCalculator().getScaffoldNetworks(tmpMolecules, 10, false);
+        ForkJoinPool tmpPool = new ForkJoinPool(4);
+        try {
+            ScaffoldGraphCalculator tmpCalculator = new ScaffoldGraphCalculator();
+            Queue<Integer> tmpChainProgress = new ConcurrentLinkedQueue<>();
+            String[][] tmpChains = tmpPool.submit(() -> tmpCalculator.getScaffoldTreeChains(tmpMolecules, ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE,
+                    ScaffoldGraphState.MOLECULE_RING_LIMIT, true, () -> false, tmpChainProgress::add)).get();
+            Assertions.assertArrayEquals(tmpSequentialChains, tmpChains);
+            Assertions.assertEquals(IntStream.rangeClosed(0, tmpMolecules.size()).boxed().toList(), tmpChainProgress.stream().sorted().toList());
+            Queue<Integer> tmpNetworkProgress = new ConcurrentLinkedQueue<>();
+            ScaffoldNetworkBuilder.MoleculeNetwork[] tmpNetworks = tmpPool.submit(() -> tmpCalculator.getScaffoldNetworks(tmpMolecules, 10,
+                    ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, ScaffoldGraphState.MOLECULE_RING_LIMIT, true, () -> false, tmpNetworkProgress::add)).get();
+            Assertions.assertArrayEquals(tmpSequentialNetworks, tmpNetworks);
+            Assertions.assertEquals(IntStream.rangeClosed(0, tmpMolecules.size()).boxed().toList(), tmpNetworkProgress.stream().sorted().toList());
+        } finally {
+            tmpPool.shutdown();
+        }
+        Assertions.assertThrows(NullPointerException.class, () -> new ScaffoldGraphCalculator().getScaffoldTreeChains(tmpMolecules,
+                ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, 1, false, null, aNumber -> { }));
+        Assertions.assertThrows(NullPointerException.class, () -> new ScaffoldGraphCalculator().getScaffoldNetworks(tmpMolecules, 10,
+                ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, 1, false, () -> false, null));
     }
     //
     /**

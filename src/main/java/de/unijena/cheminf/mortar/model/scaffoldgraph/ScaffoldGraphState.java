@@ -89,19 +89,24 @@ public final class ScaffoldGraphState {
     //<editor-fold desc="public record GraphKey" defaultstate="collapsed">
     /**
      * Key of a built graph and of the minimum chosen for it: the graph type, the scaffold mode with which the scaffolds
-     * are generated and the selected molecules. The bit set is copied when the key is created and when it is returned.
+     * are generated, the selected molecules and the limit of the number of rings of a molecule, beyond which a molecule
+     * is left out of the graph (see {@link ScaffoldGraphCalculator#getLeftOutIndices(List, int)}), so that a graph built
+     * with one limit is never shown for another. The minimum chosen for a key does not depend on the limit. The bit set
+     * is copied when the key is created and when it is returned.
      *
      * @param type graph type
      * @param scaffoldMode scaffold mode of the scaffold generator
      * @param rowIndices indices of the selected molecules in the molecule list of the window
+     * @param moleculeRingLimit largest number of rings of a molecule that is not left out
      */
-    public record GraphKey(GraphType type, ScaffoldGenerator.ScaffoldModeOption scaffoldMode, BitSet rowIndices) {
+    public record GraphKey(GraphType type, ScaffoldGenerator.ScaffoldModeOption scaffoldMode, BitSet rowIndices, int moleculeRingLimit) {
         /**
          * Constructor, copies the bit set.
          *
          * @param type graph type
          * @param scaffoldMode scaffold mode of the scaffold generator
          * @param rowIndices indices of the selected molecules
+         * @param moleculeRingLimit largest number of rings of a molecule that is not left out
          * @throws NullPointerException if a parameter is null
          */
         public GraphKey {
@@ -111,7 +116,21 @@ public final class ScaffoldGraphState {
         }
         //
         /**
-         * Constructor with the default scaffold mode {@link #DEFAULT_SCAFFOLD_MODE}, copies the bit set.
+         * Constructor with the default limit of the number of rings of a molecule {@link #MOLECULE_RING_LIMIT}, copies the
+         * bit set.
+         *
+         * @param type graph type
+         * @param scaffoldMode scaffold mode of the scaffold generator
+         * @param rowIndices indices of the selected molecules
+         * @throws NullPointerException if a parameter is null
+         */
+        public GraphKey(GraphType type, ScaffoldGenerator.ScaffoldModeOption scaffoldMode, BitSet rowIndices) {
+            this(type, scaffoldMode, rowIndices, ScaffoldGraphState.MOLECULE_RING_LIMIT);
+        }
+        //
+        /**
+         * Constructor with the default scaffold mode {@link #DEFAULT_SCAFFOLD_MODE} and the default limit of the number of
+         * rings of a molecule {@link #MOLECULE_RING_LIMIT}, copies the bit set.
          *
          * @param type graph type
          * @param rowIndices indices of the selected molecules
@@ -138,6 +157,17 @@ public final class ScaffoldGraphState {
          */
         public int[] toRowIndexArray() {
             return this.rowIndices.stream().toArray();
+        }
+        //
+        /**
+         * Returns the key under which the minimum chosen for this key is kept: the same key with the default limit of the
+         * number of rings of a molecule, so that the chosen minimum does not depend on the limit.
+         *
+         * @return key of the chosen minimum
+         */
+        private GraphKey toMinimumKey() {
+            return this.moleculeRingLimit == ScaffoldGraphState.MOLECULE_RING_LIMIT ? this
+                    : new GraphKey(this.type, this.scaffoldMode, this.rowIndices, ScaffoldGraphState.MOLECULE_RING_LIMIT);
         }
     }
     //</editor-fold>
@@ -183,6 +213,23 @@ public final class ScaffoldGraphState {
      * about 1 s. Of the 583 molecules of the tutorial data set, 6 have more than 10 rings.
      */
     public static final int NETWORK_RING_LIMIT = 10;
+    /**
+     * Default largest number of rings of a molecule of the scaffold graph (see {@link GraphKey#moleculeRingLimit()}); a
+     * molecule with more rings is left out of the tree, the network and the network of one scaffold, since its scaffolds
+     * take very long to determine: the scaffold tree chain of a molecule with 16 to 20 rings takes about 0.1 s, one with
+     * more than 20 rings several seconds, so that a few such molecules can take most of the time of a large data set.
+     */
+    public static final int MOLECULE_RING_LIMIT = 20;
+    /**
+     * Smallest allowed limit of the number of rings of a molecule (see {@link #MOLECULE_RING_LIMIT}): the graph keeps at
+     * least the molecules with one ring.
+     */
+    public static final int MINIMUM_MOLECULE_RING_LIMIT = 1;
+    /**
+     * Largest allowed limit of the number of rings of a molecule (see {@link #MOLECULE_RING_LIMIT}), high enough to switch
+     * the limit off in practice.
+     */
+    public static final int MAXIMUM_MOLECULE_RING_LIMIT = 1000;
     /**
      * Largest number of selections and graph types whose chosen minimum is kept, the most recently used ones.
      */
@@ -386,15 +433,16 @@ public final class ScaffoldGraphState {
         if (aKey.equals(this.shownKey)) {
             return this.shownMinimum;
         }
-        Integer tmpChosen = this.chosenMinimumMap.get(aKey);
+        Integer tmpChosen = this.chosenMinimumMap.get(aKey.toMinimumKey());
         return tmpChosen != null ? tmpChosen : ScaffoldGraphState.AUTOMATIC_MINIMUM;
     }
     //
     /**
      * Returns whether the given choices differ from the shown graph, so that Build would show another graph: no graph is
-     * shown, no molecule is selected, the graph type, scaffold mode or selection differ, or the minimum of the field
-     * gives another minimum than the shown one; {@link #AUTOMATIC_MINIMUM} gives the default of the shown whole graph, or
-     * 1 for the network of one scaffold, a number is clamped to 1 to the number of selected molecules.
+     * shown, no molecule is selected, the graph type, scaffold mode, selection or limit of the number of rings of a
+     * molecule differ, or the minimum of the field gives another minimum than the shown one; {@link #AUTOMATIC_MINIMUM}
+     * gives the default of the shown whole graph, or 1 for the network of one scaffold, a number is clamped to 1 to the
+     * number of selected molecules.
      *
      * @param aKey graph type, scaffold mode and selection of the choices, null if no molecule is selected
      * @param aFieldMinimum minimum of the field, {@link #AUTOMATIC_MINIMUM} or below for the default
@@ -446,13 +494,13 @@ public final class ScaffoldGraphState {
                 this.focusMinimum = 1;
                 return 1;
             }
-            this.chosenMinimumMap.remove(aKey);
+            this.chosenMinimumMap.remove(aKey.toMinimumKey());
             return ScaffoldGraphState.AUTOMATIC_MINIMUM;
         }
         if (this.focusedSmiles != null && !tmpIsFocusOfKey) {
             //the focus of the shown graph does not apply to the graph of another key
             int tmpMinimum = ScaffoldGraphState.clampMinimum(aFieldMinimum, aMaximum);
-            this.chosenMinimumMap.put(aKey, tmpMinimum);
+            this.chosenMinimumMap.put(aKey.toMinimumKey(), tmpMinimum);
             return tmpMinimum;
         }
         return this.chooseMinimum(aKey, aFieldMinimum, aMaximum);
@@ -474,7 +522,7 @@ public final class ScaffoldGraphState {
         if (this.focusedSmiles != null && aKey.type() == GraphType.NETWORK) {
             this.focusMinimum = tmpMinimum;
         } else {
-            this.chosenMinimumMap.put(aKey, tmpMinimum);
+            this.chosenMinimumMap.put(aKey.toMinimumKey(), tmpMinimum);
         }
         return tmpMinimum;
     }
@@ -495,7 +543,7 @@ public final class ScaffoldGraphState {
         if (aWholeNetwork != null && this.focusedSmiles != null) {
             return this.focusMinimum;
         }
-        Integer tmpChosen = this.chosenMinimumMap.get(aKey);
+        Integer tmpChosen = this.chosenMinimumMap.get(aKey.toMinimumKey());
         return tmpChosen != null ? tmpChosen : ScaffoldGraphState.getDefaultMinimum(aWholeTree, aWholeNetwork);
     }
     //
@@ -635,6 +683,17 @@ public final class ScaffoldGraphState {
      */
     public static boolean isLegalNodeLimit(int aNodeLimit) {
         return aNodeLimit >= ScaffoldGraphState.MINIMUM_NODE_LIMIT && aNodeLimit <= ScaffoldGraphState.MAXIMUM_NODE_LIMIT;
+    }
+    //
+    /**
+     * Returns whether the given number is an allowed limit of the number of rings of a molecule (see
+     * {@link #MOLECULE_RING_LIMIT}).
+     *
+     * @param aMoleculeRingLimit limit to check
+     * @return true if it is from {@link #MINIMUM_MOLECULE_RING_LIMIT} to {@link #MAXIMUM_MOLECULE_RING_LIMIT}
+     */
+    public static boolean isLegalMoleculeRingLimit(int aMoleculeRingLimit) {
+        return aMoleculeRingLimit >= ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT && aMoleculeRingLimit <= ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT;
     }
     //
     /**

@@ -40,7 +40,8 @@ import java.util.stream.IntStream;
  * <p>
  * The nodes are kept in preorder: the roots and the children of every node ordered by the number of molecules that
  * contain them, the most frequent first (ties by the unique SMILES), each node followed by its subtree. The molecules
- * without scaffold (acyclic) and those without a valid scaffold are not part of the tree, but counted. The whole tree
+ * without scaffold (acyclic), those without a valid scaffold and those left out because they have more rings than the
+ * limit of the molecules are not part of the tree, but counted. The whole tree
  * is reduced for the display by {@link #selectFrequent(int, int)}, which keeps it connected; a reduced tree keeps for
  * every node the number of its children that the reduction left out (see {@link #getNumberOfHiddenChildren(int)}).
  * Instances are immutable; the arrays of the nodes are copied when they are handed out.
@@ -315,6 +316,17 @@ public final class ScaffoldTree {
      */
     public int[] getMoleculeIndicesWithoutValidScaffold() {
         return this.moleculeCounts.getMoleculeIndicesWithoutValidScaffold();
+    }
+    //
+    /**
+     * Returns the indices of the molecules left out because they have more rings than the limit of the molecules (see
+     * {@link ScaffoldGraphCalculator#countRings(de.unijena.cheminf.mortar.model.data.MoleculeDataModel)}); like the
+     * molecules without valid scaffold, they count for the number of molecules but are not part of any scaffold.
+     *
+     * @return new array of the indices in ascending order
+     */
+    public int[] getLeftOutMoleculeIndices() {
+        return this.moleculeCounts.getLeftOutMoleculeIndices();
     }
     //
     /**

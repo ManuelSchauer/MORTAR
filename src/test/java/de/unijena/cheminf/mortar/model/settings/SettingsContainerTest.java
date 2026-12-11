@@ -130,4 +130,36 @@ public class SettingsContainerTest {
         Assertions.assertEquals(SettingsContainer.SCAFFOLD_GRAPH_NODE_LIMIT_SETTING_DEFAULT, tmpSecondContainer.getScaffoldGraphNodeLimitSetting());
         tmpSecondContainer.preserveSettings();
     }
+    //
+    /**
+     * Tests the maximum number of rings of a molecule in the scaffold graph: default, bounds, restoring the default,
+     * persisting and reloading.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void testScaffoldGraphMoleculeRingLimitSetting() throws Exception {
+        SettingsContainer tmpSettingsContainer = new SettingsContainer();
+        tmpSettingsContainer.restoreDefaultSettings();
+        Assertions.assertEquals(ScaffoldGraphState.MOLECULE_RING_LIMIT, SettingsContainer.SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT);
+        Assertions.assertEquals(SettingsContainer.SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT, tmpSettingsContainer.getScaffoldGraphMoleculeRingLimitSetting());
+        Assertions.assertTrue(tmpSettingsContainer.settingsProperties().contains(tmpSettingsContainer.scaffoldGraphMoleculeRingLimitSettingProperty()));
+        Assertions.assertNotNull(tmpSettingsContainer.getSettingNameToDisplayNameMap().get(tmpSettingsContainer.scaffoldGraphMoleculeRingLimitSettingProperty().getName()));
+        Assertions.assertNotNull(tmpSettingsContainer.getSettingNameToTooltipTextMap().get(tmpSettingsContainer.scaffoldGraphMoleculeRingLimitSettingProperty().getName()));
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> tmpSettingsContainer.setScaffoldGraphMoleculeRingLimitSetting(ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT - 1));
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> tmpSettingsContainer.setScaffoldGraphMoleculeRingLimitSetting(ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT + 1));
+        Assertions.assertEquals(SettingsContainer.SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT, tmpSettingsContainer.getScaffoldGraphMoleculeRingLimitSetting());
+        tmpSettingsContainer.setScaffoldGraphMoleculeRingLimitSetting(ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT);
+        Assertions.assertEquals(ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT, tmpSettingsContainer.getScaffoldGraphMoleculeRingLimitSetting());
+        tmpSettingsContainer.setScaffoldGraphMoleculeRingLimitSetting(ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT);
+        tmpSettingsContainer.preserveSettings();
+        SettingsContainer tmpSecondContainer = new SettingsContainer();
+        tmpSecondContainer.reloadGlobalSettings();
+        Assertions.assertEquals(ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT, tmpSecondContainer.getScaffoldGraphMoleculeRingLimitSetting());
+        tmpSecondContainer.restoreDefaultSettings();
+        Assertions.assertEquals(SettingsContainer.SCAFFOLD_GRAPH_MOLECULE_RING_LIMIT_SETTING_DEFAULT, tmpSecondContainer.getScaffoldGraphMoleculeRingLimitSetting());
+        tmpSecondContainer.preserveSettings();
+    }
 }
