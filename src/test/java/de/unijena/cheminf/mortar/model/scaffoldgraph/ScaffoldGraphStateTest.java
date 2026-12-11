@@ -27,6 +27,7 @@ package de.unijena.cheminf.mortar.model.scaffoldgraph;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.openscience.cdk.tools.scaffold.ScaffoldGenerator;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,8 +37,10 @@ import java.util.Locale;
 
 /**
  * Tests the display state of the scaffold graph window (see {@link ScaffoldGraphState}) without JavaFX: the conversion
- * and clamping of a typed minimum, the minimum per selection and graph type with its bound, the network of one scaffold
- * with its own minimum, and that the focused scaffold is kept within the node limit.
+ * and clamping of a typed minimum with "auto" for the default, the minimum per selection and graph type with its bound,
+ * the network of one scaffold with its own minimum, that the focused scaffold is kept within the node limit, and the
+ * state of the build button: whether the choices differ from the shown graph, which minimum the field shows for them
+ * and which minimum Build uses.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -224,6 +227,193 @@ class ScaffoldGraphStateTest {
         Assertions.assertEquals(ScaffoldGraphState.MINIMUM_NODE_LIMIT, tmpState.getNodeLimit());
         Assertions.assertTrue(ScaffoldGraphState.MINIMUM_NODE_LIMIT >= ScaffoldGraphState.DEFAULT_NUMBER_OF_SCAFFOLDS);
         Assertions.assertTrue(ScaffoldGraphState.MINIMUM_NODE_LIMIT >= ScaffoldGraphState.DEFAULT_NUMBER_OF_NETWORK_SCAFFOLDS);
+    }
+    //
+    /**
+     * Tests the representation of the default minimum in the minimum field: "auto" and its beginning in any case give
+     * {@link ScaffoldGraphState#AUTOMATIC_MINIMUM}, which is shown as "auto"; an empty field keeps "auto"; the field
+     * accepts digits except a single "0" and the beginning of "auto", nothing else.
+     */
+    @Test
+    void testAutomaticMinimumInField() {
+        Assertions.assertEquals("auto", ScaffoldGraphState.getAutomaticMinimumText());
+        Assertions.assertEquals("auto", ScaffoldGraphState.formatMinimum(ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertEquals("auto", ScaffoldGraphState.formatMinimum(-1));
+        Assertions.assertEquals("7", ScaffoldGraphState.formatMinimum(7));
+        for (String tmpText : new String[] {"auto", "AUTO", " Au ", "a"}) {
+            Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, ScaffoldGraphState.parseMinimum(tmpText, 7, 583), tmpText);
+        }
+        //an empty field or another text keeps the previous minimum, also "auto"
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, ScaffoldGraphState.parseMinimum("", ScaffoldGraphState.AUTOMATIC_MINIMUM, 583));
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, ScaffoldGraphState.parseMinimum("autos", ScaffoldGraphState.AUTOMATIC_MINIMUM, 583));
+        Assertions.assertEquals(7, ScaffoldGraphState.parseMinimum("autos", 7, 583));
+        //a number is used as typed, clamped as before
+        Assertions.assertEquals(5, ScaffoldGraphState.parseMinimum("5", ScaffoldGraphState.AUTOMATIC_MINIMUM, 583));
+        Assertions.assertEquals(1, ScaffoldGraphState.parseMinimum("0", ScaffoldGraphState.AUTOMATIC_MINIMUM, 583));
+        for (String tmpText : new String[] {"", "1", "12", "007", "a", "au", "AUT", "auto"}) {
+            Assertions.assertTrue(ScaffoldGraphState.isMinimumFieldText(tmpText), tmpText);
+        }
+        for (String tmpText : new String[] {"0", "-1", "1a", "autos", "b", " auto", "1.5"}) {
+            Assertions.assertFalse(ScaffoldGraphState.isMinimumFieldText(tmpText), tmpText);
+        }
+        Assertions.assertTrue(ScaffoldGraphState.isMinimumFieldText(null));
+    }
+    //
+    /**
+     * Tests whether Build is enabled and the choices are pending: without shown graph always (unless no molecule is
+     * selected or a calculation runs), with the choices of the shown graph not, with another graph type, scaffold mode,
+     * selection or minimum again; "auto" equals the default of the shown graph.
+     */
+    @Test
+    void testBuildEnabled() {
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createTreeWithDefaultMinimum2();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphStateTest.bits(0, 1, 2, 3));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        //nothing shown
+        Assertions.assertNull(tmpState.getShownKey());
+        Assertions.assertTrue(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, false));
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpKey, 3, false));
+        Assertions.assertFalse(tmpState.isBuildEnabled(tmpKey, 3, true));
+        Assertions.assertFalse(tmpState.isBuildEnabled(null, 3, false));
+        //built with "auto": shown with the default 2
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 4));
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(tmpKey, tmpState.getShownKey());
+        Assertions.assertEquals(2, tmpState.getShownMinimum());
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 2));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertFalse(tmpState.isBuildEnabled(tmpKey, 2, false));
+        //another minimum, also one that is clamped to another value
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpKey, 3, false));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 1));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 100));
+        //another graph type, scaffold mode or selection; no selection
+        Assertions.assertTrue(tmpState.isBuildEnabled(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1, 2, 3)),
+                2, false));
+        Assertions.assertTrue(tmpState.isBuildEnabled(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGenerator.ScaffoldModeOption.MURCKO_FRAMEWORK, ScaffoldGraphStateTest.bits(0, 1, 2, 3)), 2, false));
+        Assertions.assertTrue(tmpState.isBuildEnabled(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphStateTest.bits(0, 1, 2)),
+                2, false));
+        Assertions.assertTrue(tmpState.isPending(null, 2));
+        Assertions.assertFalse(tmpState.isBuildEnabled(null, 2, false));
+        //built with 3: "auto" now differs, since it gives the default 2; a number beyond the selection is clamped to 4
+        tmpState.requestMinimum(tmpKey, 3, 4);
+        Assertions.assertEquals(3, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.isBuildEnabled(tmpKey, 3, false));
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, false));
+        tmpState.requestMinimum(tmpKey, 100, 4);
+        Assertions.assertEquals(4, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 100));
+        //nothing shown any more
+        tmpState.clearShown();
+        Assertions.assertNull(tmpState.getShownKey());
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpKey, 4, false));
+    }
+    //
+    /**
+     * Tests which minimum the field shows for the choices and which minimum Build uses: the minimum of the shown graph
+     * for its choices, otherwise the remembered one of the key, otherwise "auto"; "auto" forgets a remembered minimum and
+     * gives the default of the graph, a number is clamped and remembered per key.
+     */
+    @Test
+    void testFieldMinimumOfChoices() {
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createTreeWithDefaultMinimum2();
+        ScaffoldGraphState.GraphKey tmpTreeKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphStateTest.bits(0, 1, 2, 3));
+        ScaffoldGraphState.GraphKey tmpNetworkKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1, 2, 3));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpTreeKey));
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(null));
+        //built with "auto": the field of the shown choices shows the minimum used, the other key stays "auto"
+        tmpState.requestMinimum(tmpTreeKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 4);
+        tmpState.showGraph(tmpTreeKey, tmpTree, null);
+        Assertions.assertEquals(2, tmpState.getFieldMinimum(tmpTreeKey));
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpNetworkKey));
+        //a number typed for the network is remembered for it, clamped to the number of selected molecules
+        Assertions.assertEquals(4, tmpState.requestMinimum(tmpNetworkKey, 9, 4));
+        Assertions.assertEquals(4, tmpState.getFieldMinimum(tmpNetworkKey));
+        ScaffoldNetwork tmpNetwork = ScaffoldGraphStateTest.createChainNetwork(5);
+        Assertions.assertEquals(4, tmpState.showGraph(tmpNetworkKey, null, tmpNetwork));
+        //the tree was built with "auto": it remembers no number
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpTreeKey));
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpTreeKey, tmpTree, null));
+        //"auto" for the network forgets the 4
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.requestMinimum(tmpNetworkKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 4));
+        Assertions.assertEquals(1, tmpState.showGraph(tmpNetworkKey, null, tmpNetwork));
+        Assertions.assertEquals(1, tmpState.getFieldMinimum(tmpNetworkKey));
+        //a copy and clear keep or forget the shown graph
+        Assertions.assertEquals(tmpNetworkKey, tmpState.copy().getShownKey());
+        tmpState.clear();
+        Assertions.assertNull(tmpState.getShownKey());
+        Assertions.assertEquals(0, tmpState.getShownMinimum());
+    }
+    //
+    /**
+     * Tests that the network of one scaffold belongs to the shown graph: its minimum is changed by Build only for the
+     * shown key, "auto" gives 1 there; the graph of other choices is calculated and shown without it, and a cancelled
+     * calculation restores it.
+     */
+    @Test
+    void testFocusBelongsToShownGraph() {
+        ScaffoldNetwork tmpNetwork = ScaffoldGraphStateTest.createChainNetwork(5);
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1, 2));
+        ScaffoldGraphState.GraphKey tmpOtherKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.requestMinimum(tmpKey, 2, 3);
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        String tmpSmiles = tmpNetwork.getNodes().get(2).smiles();
+        tmpState.focus(tmpSmiles);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(tmpSmiles, tmpState.getFocusedSmiles());
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 1));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 2));
+        //the calculation of another key has no focus, that of the shown key keeps it
+        Assertions.assertNull(tmpState.copyFor(tmpOtherKey).getFocusedSmiles());
+        Assertions.assertEquals(tmpSmiles, tmpState.copyFor(tmpKey).getFocusedSmiles());
+        Assertions.assertEquals(tmpSmiles, tmpState.getFocusedSmiles());
+        //a minimum for another key is remembered for it, not for the network of one scaffold
+        Assertions.assertEquals(3, tmpState.requestMinimum(tmpOtherKey, 3, 3));
+        Assertions.assertEquals(3, tmpState.getFieldMinimum(tmpOtherKey));
+        Assertions.assertEquals(1, tmpState.getShownMinimum());
+        //a minimum for the shown key applies to the network of one scaffold, the whole network keeps its 2
+        Assertions.assertEquals(3, tmpState.requestMinimum(tmpKey, 3, 3));
+        Assertions.assertEquals(3, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(1, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 3));
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        //a cancelled calculation of another scaffold restores the shown one with the shown minimum
+        tmpState.requestMinimum(tmpKey, 2, 3);
+        tmpState.showGraph(tmpKey, null, tmpNetwork);
+        tmpState.focus(tmpNetwork.getNodes().get(0).smiles());
+        tmpState.restoreFocus(tmpSmiles);
+        Assertions.assertEquals(tmpSmiles, tmpState.getFocusedSmiles());
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        tmpState.restoreFocus(null);
+        Assertions.assertNull(tmpState.getFocusedSmiles());
+        //back to the whole network: its own minimum
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        //showing the graph of another key leaves the network of one scaffold
+        tmpState.focus(tmpSmiles);
+        tmpState.showGraph(tmpKey, null, tmpNetwork);
+        Assertions.assertEquals(3, tmpState.showGraph(tmpOtherKey, null, tmpNetwork));
+        Assertions.assertNull(tmpState.getFocusedSmiles());
+        Assertions.assertEquals(tmpOtherKey, tmpState.getShownKey());
+    }
+    //
+    /**
+     * Returns a tree of 41 molecules with 41 scaffolds whose default minimum is 2 (see {@link #testShownSmilesOfTree()}).
+     *
+     * @return tree
+     */
+    private static ScaffoldTree createTreeWithDefaultMinimum2() {
+        List<String[]> tmpChains = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            tmpChains.add(new String[] {"S" + i, "R"});
+        }
+        tmpChains.add(new String[] {"S0", "R"});
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains.toArray(new String[0][]), aSmiles -> true);
+        Assertions.assertEquals(2, ScaffoldGraphState.getDefaultMinimum(tmpTree, null));
+        return tmpTree;
     }
     //
     /**

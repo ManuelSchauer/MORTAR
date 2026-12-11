@@ -39,13 +39,22 @@ import java.util.Objects;
 /**
  * State of the display of the scaffold graph window that does not depend on JavaFX, so that it can be tested: the
  * minimum number of molecules per shown scaffold chosen by the user for a selection, graph type and scaffold mode (see
- * {@link GraphKey}), the scaffold whose network is shown (the "focus") with its own minimum, and the selection of the
- * shown part of a whole graph. A selection without chosen minimum gets a default minimum, so that its first picture
- * shows about {@link #DEFAULT_NUMBER_OF_SCAFFOLDS} scaffolds of the tree or {@link #DEFAULT_NUMBER_OF_NETWORK_SCAFFOLDS}
- * of the network; at most the node limit of the state is shown, {@link #NODE_LIMIT} unless it is set otherwise (see
- * {@link #setNodeLimit(int)}). The network of one scaffold starts with the minimum 1; leaving it restores the minimum
- * of the whole network. Instances are not thread-safe; they are used on the JavaFX
- * application thread.
+ * {@link GraphKey}), the scaffold whose network is shown (the "focus") with its own minimum, the selection of the
+ * shown part of a whole graph, and the shown graph with its minimum. A selection without chosen minimum gets a default
+ * minimum, so that its first picture shows about {@link #DEFAULT_NUMBER_OF_SCAFFOLDS} scaffolds of the tree or
+ * {@link #DEFAULT_NUMBER_OF_NETWORK_SCAFFOLDS} of the network; at most the node limit of the state is shown,
+ * {@link #NODE_LIMIT} unless it is set otherwise (see {@link #setNodeLimit(int)}). The network of one scaffold starts
+ * with the minimum 1; leaving it restores the minimum of the whole network.
+ * <p>
+ * The window builds a graph only when the user asks for it ("Build"): the graph type, the scaffold mode, the minimum
+ * field and the selection are choices, and the shown graph stays until the graph of other choices is shown. The state
+ * tells which minimum the field shows for the choices (see {@link #getFieldMinimum(GraphKey)}), with
+ * {@link #AUTOMATIC_MINIMUM} for the default minimum, which is known only after the graph is built; whether the choices
+ * differ from the shown graph (see {@link #isPending(GraphKey, int)}) and so whether Build is enabled (see
+ * {@link #isBuildEnabled(GraphKey, int, boolean)}); and which minimum a Build uses (see
+ * {@link #requestMinimum(GraphKey, int, int)} and {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}). The
+ * network of one scaffold belongs to the shown graph: the graph of other choices is shown without it (see
+ * {@link #copyFor(GraphKey)}). Instances are not thread-safe; they are used on the JavaFX application thread.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -188,6 +197,12 @@ public final class ScaffoldGraphState {
      * ring or linker.
      */
     public static final ScaffoldGenerator.ScaffoldModeOption DEFAULT_SCAFFOLD_MODE = ScaffoldGenerator.ScaffoldModeOption.SCAFFOLD;
+    /**
+     * Value of the minimum field that stands for the default minimum ("auto"): of a whole graph the default of
+     * {@link #getDefaultMinimum(ScaffoldTree, ScaffoldNetwork)}, which is known only after the graph is built, of the
+     * network of one scaffold 1. It is below every real minimum, so that the arrow of the field leads from 1 to it.
+     */
+    public static final int AUTOMATIC_MINIMUM = 0;
     //</editor-fold>
     //
     //<editor-fold desc="private final class variables" defaultstate="collapsed">
@@ -210,6 +225,18 @@ public final class ScaffoldGraphState {
      * Largest number of shown scaffolds, see {@link #setNodeLimit(int)}.
      */
     private int nodeLimit;
+    /**
+     * Graph type, scaffold mode and selection of the shown graph, null if no graph is shown.
+     */
+    private GraphKey shownKey;
+    /**
+     * Minimum number of molecules per shown scaffold of the shown graph, of the network of one scaffold if it is shown.
+     */
+    private int shownMinimum;
+    /**
+     * Default minimum of the whole shown graph (see {@link #getDefaultMinimum(ScaffoldTree, ScaffoldNetwork)}).
+     */
+    private int shownDefaultMinimum;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -232,7 +259,7 @@ public final class ScaffoldGraphState {
     /**
      * Returns a copy of this state, e.g. for a calculation in a background thread.
      *
-     * @return new state with the same chosen minima, focus and node limit
+     * @return new state with the same chosen minima, focus, node limit and shown graph
      */
     public ScaffoldGraphState copy() {
         ScaffoldGraphState tmpCopy = new ScaffoldGraphState();
@@ -240,16 +267,195 @@ public final class ScaffoldGraphState {
         tmpCopy.focusedSmiles = this.focusedSmiles;
         tmpCopy.focusMinimum = this.focusMinimum;
         tmpCopy.nodeLimit = this.nodeLimit;
+        tmpCopy.shownKey = this.shownKey;
+        tmpCopy.shownMinimum = this.shownMinimum;
+        tmpCopy.shownDefaultMinimum = this.shownDefaultMinimum;
         return tmpCopy;
     }
     //
     /**
-     * Discards the chosen minima and the focus, e.g. when the window is closed; the node limit is kept.
+     * Returns a copy of this state with which the graph of the given key is shown, e.g. for a calculation in a background
+     * thread: the network of one scaffold belongs to the shown graph, so that the copy keeps it only for the key of the
+     * shown graph.
+     *
+     * @param aKey graph type, scaffold mode and selection of the graph to show
+     * @return new state, without focus unless the key is the one of the shown graph
+     * @throws NullPointerException if the key is null
+     */
+    public ScaffoldGraphState copyFor(GraphKey aKey) throws NullPointerException {
+        Objects.requireNonNull(aKey, "aKey is null");
+        ScaffoldGraphState tmpCopy = this.copy();
+        if (!aKey.equals(this.shownKey)) {
+            tmpCopy.clearFocus();
+        }
+        return tmpCopy;
+    }
+    //
+    /**
+     * Discards the chosen minima, the focus and the shown graph, e.g. when the molecules are discarded; the node limit is
+     * kept.
      */
     public void clear() {
         this.chosenMinimumMap.clear();
         this.focusedSmiles = null;
         this.focusMinimum = 1;
+        this.clearShown();
+    }
+    //
+    /**
+     * Makes the graph of the given key the shown graph and returns the minimum with which it is shown: the network of one
+     * scaffold is left if the graph of another key was shown before or its scaffold is missing; then the minimum of the
+     * network of one scaffold, the one chosen for the key, or the default of the whole graph (see
+     * {@link #getMinimum(GraphKey, ScaffoldTree, ScaffoldNetwork)}).
+     *
+     * @param aKey graph type, scaffold mode and selection
+     * @param aWholeTree whole tree of the key, null for a network
+     * @param aWholeNetwork whole network of the key, null for a tree
+     * @return minimum number of molecules per shown scaffold, at least 1
+     * @throws NullPointerException if the key or both graphs are null
+     */
+    public int showGraph(GraphKey aKey, ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork) throws NullPointerException {
+        Objects.requireNonNull(aKey, "aKey is null");
+        if (!aKey.equals(this.shownKey)) {
+            this.clearFocus();
+        }
+        this.clearFocusIfMissing(aWholeNetwork);
+        int tmpDefaultMinimum = ScaffoldGraphState.getDefaultMinimum(aWholeTree, aWholeNetwork);
+        this.shownMinimum = this.getMinimum(aKey, aWholeTree, aWholeNetwork);
+        this.shownDefaultMinimum = tmpDefaultMinimum;
+        this.shownKey = aKey;
+        return this.shownMinimum;
+    }
+    //
+    /**
+     * Forgets the shown graph and its network of one scaffold, e.g. when the window shows a message instead of a graph.
+     */
+    public void clearShown() {
+        this.shownKey = null;
+        this.shownMinimum = 0;
+        this.shownDefaultMinimum = 0;
+        this.focusedSmiles = null;
+    }
+    //
+    /**
+     * Returns the graph type, scaffold mode and selection of the shown graph.
+     *
+     * @return key of the shown graph, null if no graph is shown
+     */
+    public GraphKey getShownKey() {
+        return this.shownKey;
+    }
+    //
+    /**
+     * Returns the minimum with which the shown graph is shown.
+     *
+     * @return minimum number of molecules per shown scaffold, 0 if no graph is shown
+     */
+    public int getShownMinimum() {
+        return this.shownMinimum;
+    }
+    //
+    /**
+     * Restores the network of one scaffold of the shown graph after a calculation for it was cancelled, so that the state
+     * agrees with what is still shown: the network of the given scaffold with the minimum of the shown graph, or the
+     * whole graph.
+     *
+     * @param aSmiles unique SMILES of the scaffold whose network is still shown, null if the whole graph is shown
+     */
+    public void restoreFocus(String aSmiles) {
+        if (aSmiles == null || this.shownKey == null) {
+            this.focusedSmiles = null;
+            return;
+        }
+        this.focusedSmiles = aSmiles;
+        this.focusMinimum = Math.max(1, this.shownMinimum);
+    }
+    //
+    /**
+     * Returns the minimum that the minimum field shows for the given choices, i.e. with which Build would show their
+     * graph: the minimum of the shown graph if the choices are those of the shown graph, otherwise the one chosen for the
+     * key, otherwise {@link #AUTOMATIC_MINIMUM}.
+     *
+     * @param aKey graph type, scaffold mode and selection of the choices, null if no molecule is selected
+     * @return minimum, {@link #AUTOMATIC_MINIMUM} for the default
+     */
+    public int getFieldMinimum(GraphKey aKey) {
+        if (aKey == null) {
+            return ScaffoldGraphState.AUTOMATIC_MINIMUM;
+        }
+        if (aKey.equals(this.shownKey)) {
+            return this.shownMinimum;
+        }
+        Integer tmpChosen = this.chosenMinimumMap.get(aKey);
+        return tmpChosen != null ? tmpChosen : ScaffoldGraphState.AUTOMATIC_MINIMUM;
+    }
+    //
+    /**
+     * Returns whether the given choices differ from the shown graph, so that Build would show another graph: no graph is
+     * shown, no molecule is selected, the graph type, scaffold mode or selection differ, or the minimum of the field
+     * gives another minimum than the shown one; {@link #AUTOMATIC_MINIMUM} gives the default of the shown whole graph, or
+     * 1 for the network of one scaffold, a number is clamped to 1 to the number of selected molecules.
+     *
+     * @param aKey graph type, scaffold mode and selection of the choices, null if no molecule is selected
+     * @param aFieldMinimum minimum of the field, {@link #AUTOMATIC_MINIMUM} or below for the default
+     * @return true if the choices differ from the shown graph
+     */
+    public boolean isPending(GraphKey aKey, int aFieldMinimum) {
+        if (aKey == null || !aKey.equals(this.shownKey)) {
+            return true;
+        }
+        int tmpMinimum;
+        if (aFieldMinimum <= ScaffoldGraphState.AUTOMATIC_MINIMUM) {
+            tmpMinimum = this.focusedSmiles != null ? 1 : this.shownDefaultMinimum;
+        } else {
+            tmpMinimum = ScaffoldGraphState.clampMinimum(aFieldMinimum, aKey.rowIndices().cardinality());
+        }
+        return tmpMinimum != this.shownMinimum;
+    }
+    //
+    /**
+     * Returns whether Build is enabled: molecules are selected, no calculation is running, and the choices differ from
+     * the shown graph or no graph is shown (see {@link #isPending(GraphKey, int)}).
+     *
+     * @param aKey graph type, scaffold mode and selection of the choices, null if no molecule is selected
+     * @param aFieldMinimum minimum of the field, {@link #AUTOMATIC_MINIMUM} or below for the default
+     * @param anIsCalculationRunning true while a calculation runs
+     * @return true if Build is enabled
+     */
+    public boolean isBuildEnabled(GraphKey aKey, int aFieldMinimum, boolean anIsCalculationRunning) {
+        return !anIsCalculationRunning && aKey != null && this.isPending(aKey, aFieldMinimum);
+    }
+    //
+    /**
+     * Stores the minimum of the field with which Build shows the graph of the given key: for the shown network of one
+     * scaffold its minimum, 1 for {@link #AUTOMATIC_MINIMUM}; otherwise the minimum chosen for the key, forgotten for
+     * {@link #AUTOMATIC_MINIMUM}, so that the default of the graph is used. A number is clamped to 1 to the given
+     * maximum. The minimum is used when the graph is shown (see {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}).
+     *
+     * @param aKey graph type, scaffold mode and selection to build
+     * @param aFieldMinimum minimum of the field, {@link #AUTOMATIC_MINIMUM} or below for the default
+     * @param aMaximum largest minimum, e.g. the number of selected molecules
+     * @return stored minimum, {@link #AUTOMATIC_MINIMUM} for the default of a whole graph
+     * @throws NullPointerException if the key is null
+     */
+    public int requestMinimum(GraphKey aKey, int aFieldMinimum, int aMaximum) throws NullPointerException {
+        Objects.requireNonNull(aKey, "aKey is null");
+        boolean tmpIsFocusOfKey = this.focusedSmiles != null && aKey.equals(this.shownKey);
+        if (aFieldMinimum <= ScaffoldGraphState.AUTOMATIC_MINIMUM) {
+            if (tmpIsFocusOfKey) {
+                this.focusMinimum = 1;
+                return 1;
+            }
+            this.chosenMinimumMap.remove(aKey);
+            return ScaffoldGraphState.AUTOMATIC_MINIMUM;
+        }
+        if (this.focusedSmiles != null && !tmpIsFocusOfKey) {
+            //the focus of the shown graph does not apply to the graph of another key
+            int tmpMinimum = ScaffoldGraphState.clampMinimum(aFieldMinimum, aMaximum);
+            this.chosenMinimumMap.put(aKey, tmpMinimum);
+            return tmpMinimum;
+        }
+        return this.chooseMinimum(aKey, aFieldMinimum, aMaximum);
     }
     //
     /**
@@ -460,22 +666,78 @@ public final class ScaffoldGraphState {
     //
     /**
      * Converts the text of the minimum field into a minimum: a number is clamped to 1 to the given maximum, also one
-     * beyond the range of int; a text that is no number, e.g. an empty field, gives the previous minimum.
+     * beyond the range of int; the beginning of the word for the default minimum (see
+     * {@link #getAutomaticMinimumText()}, any case) gives {@link #AUTOMATIC_MINIMUM}; any other text, e.g. an empty field,
+     * gives the previous minimum, which stays {@link #AUTOMATIC_MINIMUM} if it is.
      *
      * @param aText text of the field, may be null
-     * @param aPrevious previous minimum
+     * @param aPrevious previous minimum, {@link #AUTOMATIC_MINIMUM} or below for the default
      * @param aMaximum largest minimum, e.g. the number of selected molecules
-     * @return minimum
+     * @return minimum, {@link #AUTOMATIC_MINIMUM} for the default
      */
     public static int parseMinimum(String aText, int aPrevious, int aMaximum) {
         String tmpText = aText == null ? "" : aText.trim();
+        if (!tmpText.isEmpty() && ScaffoldGraphState.isAutomaticMinimumPrefix(tmpText)) {
+            return ScaffoldGraphState.AUTOMATIC_MINIMUM;
+        }
         if (!tmpText.matches("\\d+")) {
-            return ScaffoldGraphState.clampMinimum(aPrevious, aMaximum);
+            return aPrevious <= ScaffoldGraphState.AUTOMATIC_MINIMUM ? ScaffoldGraphState.AUTOMATIC_MINIMUM
+                    : ScaffoldGraphState.clampMinimum(aPrevious, aMaximum);
         }
         String tmpDigits = tmpText.replaceFirst("^0+(?=\\d)", "");
         //more than ten digits is beyond the range of int
         int tmpValue = tmpDigits.length() > 10 ? Integer.MAX_VALUE : (int) Math.min(Integer.MAX_VALUE, Long.parseLong(tmpDigits));
         return ScaffoldGraphState.clampMinimum(tmpValue, aMaximum);
+    }
+    //
+    /**
+     * Returns the text of the minimum field for the given minimum: the number, or the word for the default minimum (see
+     * {@link #getAutomaticMinimumText()}) for {@link #AUTOMATIC_MINIMUM} and below.
+     *
+     * @param aMinimum minimum
+     * @return text of the field
+     */
+    public static String formatMinimum(int aMinimum) {
+        return aMinimum <= ScaffoldGraphState.AUTOMATIC_MINIMUM ? ScaffoldGraphState.getAutomaticMinimumText() : Integer.toString(aMinimum);
+    }
+    //
+    /**
+     * Returns whether the given text may stand in the minimum field while it is typed: empty, digits that are not only
+     * "0", or the beginning of the word for the default minimum (see {@link #getAutomaticMinimumText()}, any case).
+     *
+     * @param aText text of the field after a change, may be null
+     * @return true if the change is accepted
+     */
+    public static boolean isMinimumFieldText(String aText) {
+        if (aText == null || aText.isEmpty()) {
+            return true;
+        }
+        if (aText.matches("[0-9]+")) {
+            return !aText.equals("0");
+        }
+        return ScaffoldGraphState.isAutomaticMinimumPrefix(aText);
+    }
+    //
+    /**
+     * Returns the word of the minimum field for the default minimum, {@link #AUTOMATIC_MINIMUM}.
+     *
+     * @return word, e.g. "auto"
+     */
+    public static String getAutomaticMinimumText() {
+        return Message.get("ScaffoldGraphView.minimum.auto");
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Returns whether the given non-empty text is the beginning of the word for the default minimum, in any case.
+     *
+     * @param aText text, not null
+     * @return true if the word starts with the text
+     */
+    private static boolean isAutomaticMinimumPrefix(String aText) {
+        String tmpWord = ScaffoldGraphState.getAutomaticMinimumText();
+        return aText.length() <= tmpWord.length() && tmpWord.regionMatches(true, 0, aText, 0, aText.length());
     }
     //</editor-fold>
 }

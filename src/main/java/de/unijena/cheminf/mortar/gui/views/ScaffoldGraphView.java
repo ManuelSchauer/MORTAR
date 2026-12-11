@@ -30,6 +30,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ScaffoldGeneratorFragmenter;
+import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldGraphState;
 
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -63,12 +64,14 @@ import java.util.List;
 
 /**
  * View of the window with the scaffold graph of molecules: one row of controls (the graph type "Tree | Network", the
- * scaffold type, i.e. the scaffold mode of the scaffold generator, the minimum number of molecules per scaffold, the progress and the cancel button of a running calculation, "Save
- * Image..." with the choice of the visible part or the whole graph), a summary, a line on the shown network of one
- * scaffold, a line on the molecules that are not drawn, a line on the molecules that contribute only their scaffold tree
- * chain to the network, a line if the node limit applies and one sentence on how to read the graph; below, the graph
- * area (see {@link ScaffoldGraphPane}) and a message shown instead of the graph. The view only holds and displays the
- * controls; the window controller connects them.
+ * scaffold type, i.e. the scaffold mode of the scaffold generator, the minimum number of molecules per scaffold with
+ * "auto" for the default, the button "Build" that builds the graph of these choices, the progress and the cancel button
+ * of a running calculation, "Save Image..." with the choice of the visible part or the whole graph), a notice when the
+ * choices differ from the shown graph, a summary, a line on the shown network of one scaffold, a line on the molecules
+ * that are not drawn, a line on the molecules that contribute only their scaffold tree chain to the network, a line if
+ * the node limit applies and one sentence on how to read the graph; below, the graph area (see
+ * {@link ScaffoldGraphPane}) and a message shown instead of the graph. The view only holds and displays the controls;
+ * the window controller connects them.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -107,6 +110,11 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     private static final double PROGRESS_BAR_WIDTH = 120.0;
     /**
+     * Smallest width of the progress bar of a running calculation: in a narrow window, the progress bar gets narrower,
+     * so that the other controls keep their width, e.g. at the smallest window width of 1024 pixels.
+     */
+    private static final double PROGRESS_BAR_MINIMUM_WIDTH = 50.0;
+    /**
      * Style of the explanation and the messages: dark grey text.
      */
     private static final String HINT_TEXT_STYLE = "-fx-text-fill: #505050;";
@@ -139,9 +147,14 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     private final ComboBox<ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption> scaffoldModeComboBox;
     /**
-     * Minimum number of molecules that contain a shown scaffold.
+     * Minimum number of molecules that contain a shown scaffold, {@link ScaffoldGraphState#AUTOMATIC_MINIMUM} for the
+     * default.
      */
     private final Spinner<Integer> minimumSpinner;
+    /**
+     * Builds the graph of the chosen graph type, scaffold type and minimum for the selected molecules.
+     */
+    private final Button buildButton;
     /**
      * Progress of a running calculation, visible while it runs.
      */
@@ -162,6 +175,10 @@ public final class ScaffoldGraphView extends BorderPane {
      * Entry of the menu of the save button for the whole graph.
      */
     private final RadioMenuItem wholeGraphMenuItem;
+    /**
+     * Notice that the choices differ from the shown graph, or on a running or cancelled calculation.
+     */
+    private final Label noticeLabel;
     /**
      * Summary: molecules, scaffolds, trees or connections and the shown part.
      */
@@ -206,7 +223,8 @@ public final class ScaffoldGraphView extends BorderPane {
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
     /**
-     * Constructor, creates the controls and the empty graph area; the tree is chosen and the visible part is saved.
+     * Constructor, creates the controls and the empty graph area; the tree is chosen, the minimum is "auto" and the
+     * visible part is saved.
      */
     public ScaffoldGraphView() {
         super();
@@ -218,13 +236,16 @@ public final class ScaffoldGraphView extends BorderPane {
         this.networkToggleButton.setToggleGroup(tmpGraphTypeGroup);
         this.treeToggleButton.setSelected(true);
         this.scaffoldModeComboBox = ScaffoldGraphView.createScaffoldModeComboBox();
-        this.minimumSpinner = new Spinner<>(1, Integer.MAX_VALUE, 1);
+        this.minimumSpinner = new Spinner<>(ScaffoldGraphState.AUTOMATIC_MINIMUM, Integer.MAX_VALUE, ScaffoldGraphState.AUTOMATIC_MINIMUM);
         this.minimumSpinner.setEditable(true);
         this.minimumSpinner.setPrefWidth(GuiDefinitions.GUI_TEXT_FIELD_PREF_WIDTH_VALUE + 30.0);
-        this.minimumSpinner.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.minimum.tooltip")));
+        this.minimumSpinner.setMinWidth(Region.USE_PREF_SIZE);
+        this.minimumSpinner.setTooltip(GuiUtil.createTooltip(ScaffoldGraphView.getMinimumTooltipText()));
+        this.buildButton = GuiUtil.getButtonOfStandardSize(Message.get("ScaffoldGraphView.buildButton.text"));
+        this.buildButton.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.buildButton.tooltip")));
         this.progressBar = new ProgressBar();
         this.progressBar.setPrefWidth(ScaffoldGraphView.PROGRESS_BAR_WIDTH);
-        this.progressBar.setMinWidth(Region.USE_PREF_SIZE);
+        this.progressBar.setMinWidth(ScaffoldGraphView.PROGRESS_BAR_MINIMUM_WIDTH);
         this.cancelButton = GuiUtil.getButtonOfStandardSize(Message.get("ScaffoldGraphView.cancelButton.text"));
         this.cancelButton.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.cancelButton.tooltip")));
         for (Region tmpRegion : List.of(this.progressBar, this.cancelButton)) {
@@ -243,6 +264,8 @@ public final class ScaffoldGraphView extends BorderPane {
         this.visiblePartMenuItem.setSelected(true);
         this.saveImageButton.getItems().addAll(this.visiblePartMenuItem, this.wholeGraphMenuItem);
         //information lines
+        this.noticeLabel = new Label();
+        this.noticeLabel.setStyle(ScaffoldGraphView.WARNING_TEXT_STYLE);
         this.summaryLabel = new Label();
         this.summaryLabel.setStyle(ScaffoldGraphView.EMPHASIS_TEXT_STYLE);
         this.focusLabel = new Label();
@@ -263,13 +286,13 @@ public final class ScaffoldGraphView extends BorderPane {
         this.hintLabel = new Label(Message.get("ScaffoldGraphView.tree.hint.text"));
         this.hintLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
         this.hintLabel.setWrapText(true);
-        for (Label tmpLabel : List.of(this.summaryLabel, this.moleculesLabel, this.reducedLabel, this.limitLabel)) {
+        for (Label tmpLabel : List.of(this.noticeLabel, this.summaryLabel, this.moleculesLabel, this.reducedLabel, this.limitLabel)) {
             tmpLabel.setMinWidth(0.0);
             tmpLabel.managedProperty().bind(tmpLabel.visibleProperty());
             tmpLabel.setVisible(false);
         }
-        VBox tmpTopBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, this.createControlBox(), this.summaryLabel, this.focusBox, this.moleculesLabel,
-                this.reducedLabel, this.limitLabel, this.hintLabel);
+        VBox tmpTopBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, this.createControlBox(), this.noticeLabel, this.summaryLabel, this.focusBox,
+                this.moleculesLabel, this.reducedLabel, this.limitLabel, this.hintLabel);
         tmpTopBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
         this.setTop(tmpTopBox);
         //graph area with the message in front of it
@@ -325,6 +348,15 @@ public final class ScaffoldGraphView extends BorderPane {
     }
     //
     /**
+     * Sets the notice above the summary, e.g. that the choices differ from the shown graph, or hides it.
+     *
+     * @param aNotice notice, null or empty to hide the line
+     */
+    public void setNotice(String aNotice) {
+        ScaffoldGraphView.setLine(this.noticeLabel, aNotice, null);
+    }
+    //
+    /**
      * Sets the sentence on how to read the graph and the help in its tooltip.
      *
      * @param aText sentence
@@ -336,13 +368,17 @@ public final class ScaffoldGraphView extends BorderPane {
     }
     //
     /**
-     * Shows or hides the progress bar and the cancel button of a running calculation.
+     * Shows or hides the progress bar and the cancel button of a running calculation; while it runs, the shown graph
+     * cannot change to the network of one scaffold or back to the whole network (see
+     * {@link ScaffoldGraphPane#setNetworkChangesDisabled(boolean)}).
      *
      * @param anIsRunning true while a calculation runs
      */
     public void setCalculationRunning(boolean anIsRunning) {
         this.progressBar.setVisible(anIsRunning);
         this.cancelButton.setVisible(anIsRunning);
+        this.graphPane.setNetworkChangesDisabled(anIsRunning);
+        this.showWholeNetworkHyperlink.setDisable(anIsRunning);
         if (!anIsRunning) {
             this.progressBar.progressProperty().unbind();
             this.progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -354,13 +390,13 @@ public final class ScaffoldGraphView extends BorderPane {
      * step of the spinner.
      *
      * @param aMaximum largest value, at least 1
-     * @param aValue value, clamped to 1 to the largest value
+     * @param aValue value, clamped to {@link ScaffoldGraphState#AUTOMATIC_MINIMUM} ("auto") to the largest value
      */
     public void setMinimum(int aMaximum, int aValue) {
         int tmpMaximum = Math.max(1, aMaximum);
         if (this.minimumSpinner.getValueFactory() instanceof SpinnerValueFactory.IntegerSpinnerValueFactory tmpFactory) {
             tmpFactory.setMax(tmpMaximum);
-            tmpFactory.setValue(Math.clamp(aValue, 1, tmpMaximum));
+            tmpFactory.setValue(Math.clamp(aValue, ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpMaximum));
         }
     }
     //
@@ -398,6 +434,15 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     public Spinner<Integer> getMinimumSpinner() {
         return this.minimumSpinner;
+    }
+    //
+    /**
+     * Returns the button that builds the graph of the chosen graph type, scaffold type and minimum.
+     *
+     * @return build button
+     */
+    public Button getBuildButton() {
+        return this.buildButton;
     }
     //
     /**
@@ -466,7 +511,7 @@ public final class ScaffoldGraphView extends BorderPane {
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
-     * Creates the row of controls: graph type, scaffold type, minimum, progress, cancel and save button.
+     * Creates the row of controls: graph type, scaffold type, minimum, build button, progress, cancel and save button.
      *
      * @return row of controls
      */
@@ -479,22 +524,34 @@ public final class ScaffoldGraphView extends BorderPane {
         tmpScaffoldModeLabel.setLabelFor(this.scaffoldModeComboBox);
         Label tmpMinimumLabel = new Label(Message.get("ScaffoldGraphView.minimum.label"));
         tmpMinimumLabel.setMinWidth(Region.USE_PREF_SIZE);
-        tmpMinimumLabel.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.minimum.tooltip")));
+        tmpMinimumLabel.setTooltip(GuiUtil.createTooltip(ScaffoldGraphView.getMinimumTooltipText()));
         Label tmpMinimumUnitLabel = new Label(Message.get("ScaffoldGraphView.minimum.unit"));
         tmpMinimumUnitLabel.setMinWidth(Region.USE_PREF_SIZE);
         Region tmpSpacer = new Region();
         HBox.setHgrow(tmpSpacer, Priority.ALWAYS);
         HBox tmpControlBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpGraphTypeBox, tmpScaffoldModeLabel, this.scaffoldModeComboBox,
-                tmpMinimumLabel, this.minimumSpinner, tmpMinimumUnitLabel, tmpSpacer, this.progressBar, this.cancelButton, this.saveImageButton);
+                tmpMinimumLabel, this.minimumSpinner, tmpMinimumUnitLabel, this.buildButton, tmpSpacer, this.progressBar, this.cancelButton,
+                this.saveImageButton);
         tmpControlBox.setAlignment(Pos.CENTER_LEFT);
         HBox.setMargin(tmpScaffoldModeLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         HBox.setMargin(tmpMinimumLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
+        HBox.setMargin(this.buildButton, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         HBox.setMargin(this.saveImageButton, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         return tmpControlBox;
     }
     //</editor-fold>
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Returns the tooltip of the minimum field and its label, with the numbers of scaffolds that "auto" aims at.
+     *
+     * @return tooltip text
+     */
+    private static String getMinimumTooltipText() {
+        return String.format(Message.get("ScaffoldGraphView.minimum.tooltip"), ScaffoldGraphState.DEFAULT_NUMBER_OF_SCAFFOLDS,
+                ScaffoldGraphState.DEFAULT_NUMBER_OF_NETWORK_SCAFFOLDS);
+    }
+    //
     /**
      * Sets the text and tooltip of an information line and hides it without text.
      *

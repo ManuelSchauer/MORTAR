@@ -419,6 +419,11 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private boolean isFocused;
     /**
+     * Whether the context menu entries that show the network of one scaffold or the whole network are disabled, e.g.
+     * while the window calculates another graph.
+     */
+    private boolean areNetworkChangesDisabled;
+    /**
      * Action that opens the molecules of a node, given its index.
      */
     private IntConsumer showMoleculesAction;
@@ -510,6 +515,7 @@ public final class ScaffoldGraphPane extends Pane {
         this.setOnContextMenuRequested(anEvent -> {
             //the nodes and tiles consume their own requests
             if (this.network != null && this.isFocused) {
+                tmpBackgroundShowWholeNetworkMenuItem.setDisable(this.areNetworkChangesDisabled);
                 this.backgroundContextMenu.show(this, anEvent.getScreenX(), anEvent.getScreenY());
                 anEvent.consume();
             }
@@ -724,6 +730,16 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
+     * Disables or enables the context menu entries that show the network of one scaffold or the whole network again, e.g.
+     * while the window calculates another graph; the other entries stay enabled.
+     *
+     * @param anAreDisabled true to disable the entries
+     */
+    public void setNetworkChangesDisabled(boolean anAreDisabled) {
+        this.areNetworkChangesDisabled = anAreDisabled;
+    }
+    //
+    /**
      * Sets the action that opens molecules of the separate area: called with the index of a tile by its double click and
      * its context menu, and with -1 for all molecules of the area by a double click on the caption or the note tile and
      * by their context menu.
@@ -895,8 +911,9 @@ public final class ScaffoldGraphPane extends Pane {
             boolean tmpIsNetwork = this.network != null;
             this.networkSeparatorMenuItem.setVisible(tmpIsNetwork);
             this.showScaffoldNetworkMenuItem.setVisible(tmpIsNetwork);
-            this.showScaffoldNetworkMenuItem.setDisable(tmpIsNetwork && this.isFocused && anIndex == this.focusedIndex);
+            this.showScaffoldNetworkMenuItem.setDisable(this.areNetworkChangesDisabled || (tmpIsNetwork && this.isFocused && anIndex == this.focusedIndex));
             this.showWholeNetworkMenuItem.setVisible(tmpIsNetwork && this.isFocused);
+            this.showWholeNetworkMenuItem.setDisable(this.areNetworkChangesDisabled);
             this.nodeContextMenu.show(tmpNodePane, anEvent.getScreenX(), anEvent.getScreenY());
             anEvent.consume();
         });
