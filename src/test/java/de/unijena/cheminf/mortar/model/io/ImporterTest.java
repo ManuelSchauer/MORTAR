@@ -180,7 +180,7 @@ public class ImporterTest extends Importer {
         Assertions.assertEquals(List.of("(-)-epicatechin", "(1S,4R)-fenchone", "1-alkyl-2-acylglycerol"),
                 tmpMolecules.stream().map(MoleculeDataModel::getName).toList());
         Assertions.assertEquals(List.of(
-                "C1=CC(=C(C=C1[C@@H]2[C@@H](CC3=C(C=C(C=C3O2)O)O)O)O)O",
+                "C1=C(C=C(C(=C1)O)O)[C@@H]2[C@@H](CC3=C(C=C(C=C3O)O)O2)O",
                 "CC1(C)[C@@H]2CC[C@@](C)(C2)C1=O",
                 "*OCC(OC(*)=O)CO"),
                 tmpMolecules.stream().map(MoleculeDataModel::getUniqueSmiles).toList());
@@ -254,7 +254,7 @@ public class ImporterTest extends Importer {
         Assertions.assertEquals(List.of("(-)-epicatechin", "(1S,4R)-fenchone", "1-alkyl-2-acylglycerol"),
                 tmpMolecules.stream().map(MoleculeDataModel::getName).toList());
         Assertions.assertEquals(List.of(
-                "C1=CC(=C(C=C1[C@@H]2[C@@H](CC3=C(C=C(C=C3O2)O)O)O)O)O",
+                "C1=C(C=C(C(=C1)O)O)[C@@H]2[C@@H](CC3=C(C=C(C=C3O)O)O2)O",
                 "CC1(C)[C@@H]2CC[C@@](C)(C2)C1=O",
                 "*OCC(OC(*)=O)CO"),
                 tmpMolecules.stream().map(MoleculeDataModel::getUniqueSmiles).toList());
@@ -298,7 +298,7 @@ public class ImporterTest extends Importer {
         Assertions.assertEquals(List.of("(-)-epicatechin", "1-alkyl-2-acylglycerol"),
                 tmpMolecules.stream().map(MoleculeDataModel::getName).toList());
         Assertions.assertEquals(List.of(
-                "C1=CC(=C(C=C1[C@@H]2[C@@H](CC3=C(C=C(C=C3O2)O)O)O)O)O",
+                "C1=C(C=C(C(=C1)O)O)[C@@H]2[C@@H](CC3=C(C=C(C=C3O)O)O2)O",
                 "*OCC(OC(*)=O)CO"),
                 tmpMolecules.stream().map(MoleculeDataModel::getUniqueSmiles).toList());
         List<LogRecord> tmpFailedImportsRecords = tmpLogRecordList.stream()
