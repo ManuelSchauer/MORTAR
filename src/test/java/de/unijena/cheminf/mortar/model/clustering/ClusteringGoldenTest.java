@@ -27,6 +27,9 @@ package de.unijena.cheminf.mortar.model.clustering;
 
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
+import de.unijena.cheminf.mortar.model.clustering.feature.ContinuousTransformationOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.CountTransformationOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPresetOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureKind;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintTypeOption;
@@ -62,10 +65,14 @@ import java.util.stream.Collectors;
  * <p>
  * The {@value #NUMBER_OF_MOLECULES} molecules of the resource {@value #MOLECULES_RESOURCE_NAME} (the first molecules of
  * the tutorial data set as SMILES) are fragmented with the default fragmenter of MORTAR (Ertl) and clustered through
- * {@link ClusteringService#createClusteringTask(List, String, boolean)} with the default settings and both ART-2A
- * kernels, for three feature sets (see {@link FeatureSet}). For every case, the expected values store the number of
- * raw and prepared columns, a short hash of every column of the prepared matrix (column name and its values rounded to
- * {@value #SIGNIFICANT_DIGITS} significant digits, so that float noise, e.g. of a new CDK version, does not change it and a
+ * {@link ClusteringService#createClusteringTask(List, String, boolean)} with both ART-2A kernels, for five feature sets
+ * (see {@link FeatureSet}): three with the former default settings (preset of all fast 2D descriptors, ln(1 + x) for
+ * counts, winsorizing for continuous values, no limits of the fragment dictionary), whose expected values were
+ * generated before the defaults changed and are kept, and two with the current default settings and the default feature
+ * choices of the molecules tab and of the fragments and items tabs (see {@link
+ * ClusteringService#getFeatureChoice(boolean)}). For every case, the expected values store the number of raw and
+ * prepared columns, a short hash of every column of the prepared matrix (column name and its values rounded to {@value
+ * #SIGNIFICANT_DIGITS} significant digits, so that float noise, e.g. of a new CDK version, does not change it and a
  * changed column is named; stored once per feature set, since both kernels get the same matrix), the number of removed
  * columns per reason, the results at the resolutions {@link #RESOLUTIONS} (number of clusters, epochs, flags, labels,
  * representatives) and the sequence of "Finer" steps from the base resolution. All calculations are sequential.
@@ -83,17 +90,29 @@ class ClusteringGoldenTest {
      */
     enum FeatureSet {
         /**
-         * Default descriptor preset only, no fragmentation.
+         * Former default settings (see {@link #setFormerDefaults(ClusteringService)}): the preset of all fast 2D
+         * descriptors only, no fragmentation.
          */
         DESCRIPTORS,
         /**
-         * Fragment count fingerprint (default) and the default descriptor preset.
+         * Former default settings: fragment count fingerprint and the preset of all fast 2D descriptors.
          */
         FRAGMENT_COUNTS_AND_DESCRIPTORS,
         /**
-         * Fragment bit fingerprint and the default descriptor preset, with the correlation filter.
+         * Former default settings: fragment bit fingerprint and the preset of all fast 2D descriptors, with the
+         * correlation filter.
          */
-        FRAGMENT_BITS_AND_DESCRIPTORS_WITH_CORRELATION_FILTER;
+        FRAGMENT_BITS_AND_DESCRIPTORS_WITH_CORRELATION_FILTER,
+        /**
+         * Current default settings with the default feature choice of the molecules tab: the default descriptor
+         * preset only, no fragmentation.
+         */
+        DEFAULT_DESCRIPTORS,
+        /**
+         * Current default settings with the default feature choice of the fragments and items tabs: the fragment count
+         * fingerprint with the default limits only.
+         */
+        DEFAULT_FRAGMENT_COUNTS;
     }
     //
     /**
@@ -150,14 +169,20 @@ class ClusteringGoldenTest {
         tmpLines.add("# Expected values of ClusteringGoldenTest, see its class description. Generated, do not edit by hand.");
         for (FeatureSet tmpFeatureSet : FeatureSet.values()) {
             tmpService.restoreDefaultSettings();
-            String tmpName = tmpFeatureSet == FeatureSet.DESCRIPTORS ? null : tmpFragmentationName;
+            boolean tmpIsCurrentDefault = tmpFeatureSet == FeatureSet.DEFAULT_DESCRIPTORS || tmpFeatureSet == FeatureSet.DEFAULT_FRAGMENT_COUNTS;
+            if (!tmpIsCurrentDefault) {
+                ClusteringGoldenTest.setFormerDefaults(tmpService);
+            }
+            String tmpName = tmpFeatureSet == FeatureSet.DESCRIPTORS || tmpFeatureSet == FeatureSet.DEFAULT_DESCRIPTORS ? null : tmpFragmentationName;
             if (tmpFeatureSet == FeatureSet.FRAGMENT_BITS_AND_DESCRIPTORS_WITH_CORRELATION_FILTER) {
                 tmpService.fragmentFingerprintTypeProperty().set(FragmentFingerprintTypeOption.BIT);
                 tmpService.correlationFilterProperty().set(true);
             }
             for (IClusteringAlgorithm tmpAlgorithm : tmpService.getAvailableAlgorithms()) {
                 tmpService.setSelectedAlgorithm(tmpAlgorithm.getName());
-                ClusteringRun tmpRun = tmpService.createClusteringTask(tmpMolecules, tmpName, false).call();
+                ClusteringRun tmpRun = tmpIsCurrentDefault
+                        ? tmpService.createClusteringTask(tmpMolecules, tmpService.getFeatureChoice(tmpName != null), tmpName, false).call()
+                        : tmpService.createClusteringTask(tmpMolecules, tmpName, false).call();
                 if (tmpAlgorithm == tmpService.getAvailableAlgorithms().getFirst()) {
                     tmpLines.add("matrix=" + tmpFeatureSet);
                     tmpLines.addAll(ClusteringGoldenTest.getColumnLines(tmpRun.getPreparedMatrix()));
@@ -176,6 +201,24 @@ class ClusteringGoldenTest {
         for (int i = 0; i < tmpLines.size(); i++) {
             Assertions.assertEquals(tmpExpected.get(i), tmpLines.get(i), "Line " + (i + 1));
         }
+    }
+    //
+    /**
+     * Sets the default settings that applied before the curated descriptor presets, the transformations switched off by
+     * default and the limits of the fragment dictionary were introduced: the preset of all fast 2D descriptors,
+     * ln(1 + x) for count features, winsorizing for continuous features, and no limits of the fragment dictionary
+     * beyond the minimum frequency of two molecules.
+     *
+     * @param aService clustering service with the default settings
+     */
+    private static void setFormerDefaults(ClusteringService aService) {
+        aService.getDescriptorSelection().selectDescriptorPreset(DescriptorPresetOption.FAST.name());
+        aService.countTransformationProperty().set(CountTransformationOption.LOG1P);
+        aService.continuousTransformationProperty().set(ContinuousTransformationOption.WINSORIZE);
+        aService.fragmentMaximumMoleculeShareProperty().set(1.0);
+        aService.fragmentMinimumMoleculeShareProperty().set(0.0);
+        aService.fragmentMaximumNumberProperty().set(ClusteringService.FRAGMENT_MAXIMUM_NUMBER_MAXIMUM);
+        aService.fragmentMinimumNumberOfHeavyAtomsProperty().set(1);
     }
     //
     /**

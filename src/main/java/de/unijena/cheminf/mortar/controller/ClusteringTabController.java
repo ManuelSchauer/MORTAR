@@ -39,6 +39,7 @@ import de.unijena.cheminf.mortar.model.clustering.ResolutionStepResult;
 import de.unijena.cheminf.mortar.model.clustering.ResolutionStepTask;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.io.ClusteringCsvTables;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
@@ -57,8 +58,11 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
@@ -777,9 +781,20 @@ public class ClusteringTabController {
     }
     //
     /**
+     * Formats a share as percentage with up to two decimal places, e.g. "90 %" or "0.5 %".
+     *
+     * @param aShare share in [0,1]
+     * @return formatted percentage
+     */
+    static String formatShare(double aShare) {
+        return new DecimalFormat("0.##", DecimalFormatSymbols.getInstance(Locale.ENGLISH)).format(100.0 * aShare) + " %";
+    }
+    //
+    /**
      * Returns the tooltip of a clustering tab: algorithm, numbers of molecules and clusters, molecules that could not be
      * clustered, feature columns used and removed by the filter, COUNT columns left untransformed because of negative
-     * values, and the hints of the result; not the resolution value.
+     * values, the fragment fingerprint with the numbers of fragments its limits dropped, and the hints of the result;
+     * not the resolution value.
      *
      * @param aRun clustering run
      * @return tooltip text, one line per piece of information
@@ -800,6 +815,16 @@ public class ClusteringTabController {
         }
         if (aRun.getFragmentationName() != null) {
             tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.fragmentFingerprint"), aRun.getFragmentationName()));
+            FragmentFingerprintSource.DictionaryStatistics tmpStatistics = aRun.getFragmentDictionaryStatistics();
+            if (tmpStatistics != null) {
+                FragmentFingerprintSource.Limits tmpLimits = tmpStatistics.limits();
+                tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.fragmentDictionary"), tmpStatistics.numberOfColumns(),
+                        tmpStatistics.numberOfFragments(), tmpStatistics.droppedByHeavyAtoms(), tmpLimits.minimumNumberOfHeavyAtoms(),
+                        tmpStatistics.droppedByMinimumFrequency(), tmpStatistics.droppedByMinimumShare(),
+                        ClusteringTabController.formatShare(tmpLimits.minimumMoleculeShare()), tmpStatistics.droppedByMaximumShare(),
+                        ClusteringTabController.formatShare(tmpLimits.maximumMoleculeShare()), tmpStatistics.numberOfFragmentedMolecules(),
+                        tmpStatistics.droppedByMaximumNumber(), tmpLimits.maximumNumberOfFragments()));
+            }
         }
         tmpLines.addAll(ClusteringViewController.createResultHints(tmpResult));
         return String.join("\n", tmpLines);

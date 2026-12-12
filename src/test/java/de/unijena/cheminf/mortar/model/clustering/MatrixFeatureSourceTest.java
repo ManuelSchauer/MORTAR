@@ -25,6 +25,7 @@
 
 package de.unijena.cheminf.mortar.model.clustering;
 
+import de.unijena.cheminf.mortar.model.clustering.feature.CountTransformationOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
 import de.unijena.cheminf.mortar.model.clustering.feature.MatrixFeatureSource;
@@ -111,7 +112,8 @@ class MatrixFeatureSourceTest {
     }
     //
     /**
-     * Tests that a COUNT column with a negative value does not abort a clustering with LOG1P (the default): the column is
+     * Tests that a COUNT column with a negative value does not abort a clustering with LOG1P (set explicitly, it is no
+     * longer the default): the column is
      * left untransformed, the run records it, and the clustering has a result.
      *
      * @param aTempDirectory temporary settings directory, provided by JUnit
@@ -128,6 +130,7 @@ class MatrixFeatureSourceTest {
         FeatureMatrix tmpMatrix = ClusteringTestUtil.createMatrix(new FeatureType[] {FeatureType.COUNT, FeatureType.COUNT, FeatureType.CONTINUOUS},
                 tmpRows);
         ClusteringService tmpService = new ClusteringService(aTempDirectory.toString());
+        tmpService.countTransformationProperty().set(CountTransformationOption.LOG1P);
         ClusteringRun tmpRun = tmpService.createClusteringTask(tmpMatrix.getMolecules(), List.of(new MatrixFeatureSource(tmpMatrix)), null).call();
         Assertions.assertEquals(List.of(tmpMatrix.getColumn(0)), tmpRun.getUntransformedColumns());
         Assertions.assertTrue(tmpRun.getResult().getNumberOfClusters() > 0);

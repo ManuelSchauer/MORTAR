@@ -31,12 +31,17 @@ import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClusterin
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClustering;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
+import de.unijena.cheminf.mortar.model.clustering.feature.CircularFingerprintRadiusOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.CircularFingerprintTypeOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.ContinuousTransformationOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.CorrelationMethodOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.CountTransformationOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorMatrixCache;
+import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPreset;
+import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPresetOption;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSource;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureChoice;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
@@ -56,7 +61,9 @@ import de.unijena.cheminf.mortar.preference.PreferenceUtil;
 import javafx.beans.property.Property;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleDoubleProperty;
+import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleStringProperty;
+import javafx.collections.ListChangeListener;
 import javafx.scene.control.Alert;
 
 import java.io.File;
@@ -153,11 +160,40 @@ public class ClusteringService {
      */
     public static final FragmentFingerprintTypeOption FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT = FragmentFingerprintTypeOption.COUNT;
     /**
-     * Default transformation of the COUNT features.
+     * Default maximum share of the molecules a fragment of the fragment fingerprint may occur in, 1 (100 %, off), see
+     * {@link FragmentFingerprintSource.Limits}.
      */
-    public static final CountTransformationOption COUNT_TRANSFORMATION_OPTION_DEFAULT = CountTransformationOption.LOG1P;
+    public static final double FRAGMENT_MAXIMUM_MOLECULE_SHARE_DEFAULT = 1.0;
     /**
-     * Default transformation of the CONTINUOUS features.
+     * Default minimum share of the molecules a fragment of the fragment fingerprint must occur in, 0 (off; the fixed
+     * minimum of two molecules applies), see {@link FragmentFingerprintSource.Limits}.
+     */
+    public static final double FRAGMENT_MINIMUM_MOLECULE_SHARE_DEFAULT = 0.0;
+    /**
+     * Default maximum number of fragments of the fragment fingerprint, see {@link FragmentFingerprintSource.Limits}.
+     */
+    public static final int FRAGMENT_MAXIMUM_NUMBER_DEFAULT = 512;
+    /**
+     * Largest value of the maximum number of fragments of the fragment fingerprint; a larger value, e.g. from an edited
+     * settings file, would make every row of the feature matrix as large.
+     */
+    public static final int FRAGMENT_MAXIMUM_NUMBER_MAXIMUM = 16384;
+    /**
+     * Default minimum number of heavy atoms of a fragment of the fragment fingerprint, 1 (no restriction, a single
+     * heavy atom such as a hydroxyl group or a halogen is informative), see {@link FragmentFingerprintSource.Limits}.
+     */
+    public static final int FRAGMENT_MINIMUM_NUMBER_OF_HEAVY_ATOMS_DEFAULT = 1;
+    /**
+     * Largest value of the minimum number of heavy atoms of a fragment of the fragment fingerprint.
+     */
+    public static final int FRAGMENT_MINIMUM_NUMBER_OF_HEAVY_ATOMS_MAXIMUM = 1000;
+    /**
+     * Default transformation of the COUNT features, none (a transformation is only used if switched on).
+     */
+    public static final CountTransformationOption COUNT_TRANSFORMATION_OPTION_DEFAULT = CountTransformationOption.NONE;
+    /**
+     * Default transformation of the CONTINUOUS features, winsorizing (clipping at the 1st and 99th percentile), which
+     * limits the influence of outliers.
      */
     public static final ContinuousTransformationOption CONTINUOUS_TRANSFORMATION_OPTION_DEFAULT = ContinuousTransformationOption.WINSORIZE;
     /**
@@ -181,6 +217,20 @@ public class ClusteringService {
      * clustering tab.
      */
     public static final boolean OPEN_OVERVIEW_AFTER_CLUSTERING_DEFAULT = true;
+    /**
+     * File name (without extension) of the persisted feature choices of the molecules tab and of the fragments and items
+     * tabs.
+     */
+    public static final String FEATURE_CHOICES_FILE_NAME = "FeatureChoices";
+    /**
+     * Default feature choice of the molecules tab: the default descriptor preset.
+     */
+    public static final FeatureChoice MOLECULES_FEATURE_CHOICE_DEFAULT = FeatureChoice.ofPreset(
+            DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name());
+    /**
+     * Default feature choice of the fragments and items tabs: the fragment fingerprint.
+     */
+    public static final FeatureChoice FRAGMENTATION_FEATURE_CHOICE_DEFAULT = FeatureChoice.FRAGMENT_FINGERPRINT;
     //</editor-fold>
     //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
@@ -261,6 +311,22 @@ public class ClusteringService {
      */
     private final SimpleIDisplayEnumConstantProperty fragmentFingerprintTypeSetting;
     /**
+     * Setting of the maximum share of the molecules a fragment of the fragment fingerprint may occur in.
+     */
+    private final SimpleDoubleProperty fragmentMaximumMoleculeShareSetting;
+    /**
+     * Setting of the minimum share of the molecules a fragment of the fragment fingerprint must occur in.
+     */
+    private final SimpleDoubleProperty fragmentMinimumMoleculeShareSetting;
+    /**
+     * Setting of the maximum number of fragments of the fragment fingerprint.
+     */
+    private final SimpleIntegerProperty fragmentMaximumNumberSetting;
+    /**
+     * Setting of the minimum number of heavy atoms of a fragment of the fragment fingerprint.
+     */
+    private final SimpleIntegerProperty fragmentMinimumNumberOfHeavyAtomsSetting;
+    /**
      * Count transformation setting.
      */
     private final SimpleIDisplayEnumConstantProperty countTransformationSetting;
@@ -296,6 +362,18 @@ public class ClusteringService {
      * Available clustering algorithms by their names, in display order.
      */
     private final SequencedMap<String, IClusteringAlgorithm> algorithmMap;
+    /**
+     * Key of the feature choice of the molecules tab, see {@link FeatureChoice}.
+     */
+    private final SimpleStringProperty moleculesFeatureChoiceSetting;
+    /**
+     * Key of the feature choice shared by the fragments and items tabs, see {@link FeatureChoice}.
+     */
+    private final SimpleStringProperty fragmentationFeatureChoiceSetting;
+    /**
+     * Settings of the feature choices, persisted in their own file.
+     */
+    private final List<Property<?>> featureChoiceSettings;
     //</editor-fold>
     //
     //<editor-fold desc="Constructors" defaultstate="collapsed">
@@ -336,7 +414,7 @@ public class ClusteringService {
         this.descriptorSelection = new DescriptorSelection(this.settingsDirectoryPath);
         this.descriptorMatrixCache = new DescriptorMatrixCache();
         //feature settings
-        this.fragmentFingerprintSettings = new ArrayList<>(2);
+        this.fragmentFingerprintSettings = new ArrayList<>(6);
         this.transformationSettings = new ArrayList<>(2);
         this.featureFilterSettings = new ArrayList<>(3);
         this.advancedFeatureFilterSettings = new ArrayList<>(1);
@@ -346,6 +424,20 @@ public class ClusteringService {
         this.fragmentFingerprintTypeSetting = ClusteringService.createEnumSetting(this, "Fragment fingerprint type setting",
                 ClusteringService.FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT, FragmentFingerprintTypeOption.class);
         this.registerSetting(this.fragmentFingerprintSettings, this.fragmentFingerprintTypeSetting, "fragmentFingerprintTypeSetting");
+        //limits of the dictionary of the fragment fingerprint; a maximum share of 0 would drop every fragment
+        this.fragmentMaximumMoleculeShareSetting = ClusteringService.createFractionSetting(this, "Fragment maximum molecule share setting",
+                ClusteringService.FRAGMENT_MAXIMUM_MOLECULE_SHARE_DEFAULT, false);
+        this.registerSetting(this.fragmentFingerprintSettings, this.fragmentMaximumMoleculeShareSetting, "fragmentMaximumMoleculeShareSetting");
+        this.fragmentMinimumMoleculeShareSetting = ClusteringService.createFractionSetting(this, "Fragment minimum molecule share setting",
+                ClusteringService.FRAGMENT_MINIMUM_MOLECULE_SHARE_DEFAULT);
+        this.registerSetting(this.fragmentFingerprintSettings, this.fragmentMinimumMoleculeShareSetting, "fragmentMinimumMoleculeShareSetting");
+        this.fragmentMaximumNumberSetting = ClusteringService.createIntegerSetting(this, "Fragment maximum number setting",
+                ClusteringService.FRAGMENT_MAXIMUM_NUMBER_DEFAULT, ClusteringService.FRAGMENT_MAXIMUM_NUMBER_MAXIMUM);
+        this.registerSetting(this.fragmentFingerprintSettings, this.fragmentMaximumNumberSetting, "fragmentMaximumNumberSetting");
+        this.fragmentMinimumNumberOfHeavyAtomsSetting = ClusteringService.createIntegerSetting(this, "Fragment minimum heavy atoms setting",
+                ClusteringService.FRAGMENT_MINIMUM_NUMBER_OF_HEAVY_ATOMS_DEFAULT, ClusteringService.FRAGMENT_MINIMUM_NUMBER_OF_HEAVY_ATOMS_MAXIMUM);
+        this.registerSetting(this.fragmentFingerprintSettings, this.fragmentMinimumNumberOfHeavyAtomsSetting,
+                "fragmentMinimumNumberOfHeavyAtomsSetting");
         this.countTransformationSetting = ClusteringService.createEnumSetting(this, "Count transformation setting",
                 ClusteringService.COUNT_TRANSFORMATION_OPTION_DEFAULT, CountTransformationOption.class);
         this.registerSetting(this.transformationSettings, this.countTransformationSetting, "countTransformationSetting");
@@ -363,7 +455,7 @@ public class ClusteringService {
         this.maximumNaNFractionSetting = ClusteringService.createFractionSetting(this, "Maximum NaN fraction setting",
                 ClusteringService.MAXIMUM_NAN_FRACTION_DEFAULT);
         this.registerSetting(this.advancedFeatureFilterSettings, this.maximumNaNFractionSetting, "maximumNaNFractionSetting");
-        this.featureSettings = new ArrayList<>(8);
+        this.featureSettings = new ArrayList<>(12);
         this.featureSettings.addAll(this.fragmentFingerprintSettings);
         this.featureSettings.addAll(this.transformationSettings);
         this.featureSettings.addAll(this.featureFilterSettings);
@@ -394,10 +486,20 @@ public class ClusteringService {
         this.openOverviewAfterClusteringSetting = new SimpleBooleanProperty(this, "Open cluster overview after clustering setting",
                 ClusteringService.OPEN_OVERVIEW_AFTER_CLUSTERING_DEFAULT);
         this.registerSetting(this.clusteringSettings, this.openOverviewAfterClusteringSetting, "openOverviewAfterClusteringSetting");
+        //feature choices of the bar; a choice that no longer exists (e.g. a deleted own preset) falls back to its default
+        this.moleculesFeatureChoiceSetting = new SimpleStringProperty(this, "Molecules feature choice setting",
+                ClusteringService.MOLECULES_FEATURE_CHOICE_DEFAULT.key());
+        this.fragmentationFeatureChoiceSetting = new SimpleStringProperty(this, "Fragmentation feature choice setting",
+                ClusteringService.FRAGMENTATION_FEATURE_CHOICE_DEFAULT.key());
+        this.featureChoiceSettings = List.of(this.moleculesFeatureChoiceSetting, this.fragmentationFeatureChoiceSetting);
+        this.moleculesFeatureChoiceSetting.addListener((anObservable, anOldValue, aNewValue) -> this.validateFeatureChoices());
+        this.fragmentationFeatureChoiceSetting.addListener((anObservable, anOldValue, aNewValue) -> this.validateFeatureChoices());
+        this.descriptorSelection.getDescriptorPresetKeyList().addListener((ListChangeListener<String>) aChange -> this.validateFeatureChoices());
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.settings);
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.descriptorSelection.settingsProperties());
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.featureSettings);
         PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.clusteringSettings);
+        PreferenceUtil.checkPropertiesForPreferenceRestrictions(this.featureChoiceSettings);
     }
     //</editor-fold>
     //
@@ -491,22 +593,29 @@ public class ClusteringService {
     }
     //
     /**
-     * Restores the default values of all settings, including the feature settings, the selected algorithm and the
-     * settings of all algorithms; the user-defined descriptor presets are kept.
+     * Restores the default values of all settings, including the feature settings, the selected algorithm, the
+     * settings of all algorithms and the feature choices; the user-defined descriptor presets are kept.
      */
     public void restoreDefaultSettings() {
         this.restoreDefaultAromaticitySettings();
         this.descriptorSelection.restoreDefaultSettings();
         this.restoreDefaultFeatureSettings();
         this.restoreDefaultClusteringSettings();
+        this.moleculesFeatureChoiceSetting.set(ClusteringService.MOLECULES_FEATURE_CHOICE_DEFAULT.key());
+        this.fragmentationFeatureChoiceSetting.set(ClusteringService.FRAGMENTATION_FEATURE_CHOICE_DEFAULT.key());
     }
     //
     /**
-     * Restores the default values of the feature settings (fragment fingerprint, transformations, feature filter).
+     * Restores the default values of the feature settings (fragment fingerprint with the limits of its dictionary,
+     * transformations, feature filter).
      */
     public void restoreDefaultFeatureSettings() {
         this.fragmentFingerprintSetting.set(ClusteringService.FRAGMENT_FINGERPRINT_DEFAULT);
         this.fragmentFingerprintTypeSetting.set(ClusteringService.FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT);
+        this.fragmentMaximumMoleculeShareSetting.set(ClusteringService.FRAGMENT_MAXIMUM_MOLECULE_SHARE_DEFAULT);
+        this.fragmentMinimumMoleculeShareSetting.set(ClusteringService.FRAGMENT_MINIMUM_MOLECULE_SHARE_DEFAULT);
+        this.fragmentMaximumNumberSetting.set(ClusteringService.FRAGMENT_MAXIMUM_NUMBER_DEFAULT);
+        this.fragmentMinimumNumberOfHeavyAtomsSetting.set(ClusteringService.FRAGMENT_MINIMUM_NUMBER_OF_HEAVY_ATOMS_DEFAULT);
         this.countTransformationSetting.set(ClusteringService.COUNT_TRANSFORMATION_OPTION_DEFAULT);
         this.continuousTransformationSetting.set(ClusteringService.CONTINUOUS_TRANSFORMATION_OPTION_DEFAULT);
         this.correlationFilterSetting.set(ClusteringService.CORRELATION_FILTER_DEFAULT);
@@ -596,15 +705,243 @@ public class ClusteringService {
     }
     //
     /**
-     * Creates the fragment fingerprint source of the given fragmentation with the current fingerprint type,
-     * regardless of the switch of the fragment fingerprint.
+     * Creates the fragment fingerprint source of the given fragmentation with the current fingerprint type and limits
+     * of the dictionary, regardless of the switch of the fragment fingerprint.
      *
      * @param aFragmentationName name of the fragmentation
      * @return fragment fingerprint source
      * @throws NullPointerException if the name is null
      */
     public FragmentFingerprintSource createFragmentFingerprintSource(String aFragmentationName) throws NullPointerException {
-        return new FragmentFingerprintSource(aFragmentationName, this.getFragmentFingerprintType());
+        return new FragmentFingerprintSource(aFragmentationName, this.getFragmentFingerprintType(), this.getFragmentFingerprintLimits());
+    }
+    //
+    /**
+     * Returns the current limits of the dictionary of the fragment fingerprint.
+     *
+     * @return limits
+     */
+    public FragmentFingerprintSource.Limits getFragmentFingerprintLimits() {
+        return new FragmentFingerprintSource.Limits(this.fragmentMaximumMoleculeShareSetting.get(),
+                this.fragmentMinimumMoleculeShareSetting.get(), this.fragmentMaximumNumberSetting.get(),
+                this.fragmentMinimumNumberOfHeavyAtomsSetting.get());
+    }
+    //
+    /**
+     * Returns the setting with the key of the feature choice of the molecules tab (see {@link FeatureChoice#key()}); a
+     * key of a choice that does not exist is replaced by the default.
+     *
+     * @return setting
+     */
+    public SimpleStringProperty moleculesFeatureChoiceProperty() {
+        return this.moleculesFeatureChoiceSetting;
+    }
+    //
+    /**
+     * Returns the setting with the key of the feature choice shared by the fragments and items tabs (see
+     * {@link FeatureChoice#key()}); a key of a choice that does not exist is replaced by the default.
+     *
+     * @return setting
+     */
+    public SimpleStringProperty fragmentationFeatureChoiceProperty() {
+        return this.fragmentationFeatureChoiceSetting;
+    }
+    //
+    /**
+     * Returns the setting of the feature choice of the molecules tab or of the fragments and items tabs.
+     *
+     * @param anIsFragmentation true for the fragments and items tabs
+     * @return setting
+     */
+    public SimpleStringProperty featureChoiceProperty(boolean anIsFragmentation) {
+        return anIsFragmentation ? this.fragmentationFeatureChoiceSetting : this.moleculesFeatureChoiceSetting;
+    }
+    //
+    /**
+     * Returns the current feature choice of the molecules tab or of the fragments and items tabs; a choice that does not
+     * exist is replaced by the default.
+     *
+     * @param anIsFragmentation true for the fragments and items tabs
+     * @return feature choice
+     */
+    public FeatureChoice getFeatureChoice(boolean anIsFragmentation) {
+        FeatureChoice tmpChoice = FeatureChoice.fromKey(this.featureChoiceProperty(anIsFragmentation).get());
+        if (!this.isAvailableFeatureChoice(tmpChoice, anIsFragmentation)) {
+            return anIsFragmentation ? ClusteringService.FRAGMENTATION_FEATURE_CHOICE_DEFAULT : ClusteringService.MOLECULES_FEATURE_CHOICE_DEFAULT;
+        }
+        return tmpChoice;
+    }
+    //
+    /**
+     * Returns the feature choices offered for the molecules tab or for the fragments and items tabs, in display order:
+     * the built-in presets except "None", the own presets, then the fingerprints (for a fragmentation the fragment
+     * fingerprint first), then "as in settings".
+     *
+     * @param anIsFragmentation true for the fragments and items tabs
+     * @return new list of choices
+     */
+    public List<FeatureChoice> getAvailableFeatureChoices(boolean anIsFragmentation) {
+        List<FeatureChoice> tmpChoices = new ArrayList<>();
+        for (String tmpKey : this.descriptorSelection.getDescriptorPresetKeyList()) {
+            FeatureChoice tmpChoice = FeatureChoice.ofPreset(tmpKey);
+            if (this.isAvailableFeatureChoice(tmpChoice, anIsFragmentation)) {
+                tmpChoices.add(tmpChoice);
+            }
+        }
+        if (anIsFragmentation) {
+            tmpChoices.add(FeatureChoice.FRAGMENT_FINGERPRINT);
+        }
+        tmpChoices.addAll(List.of(FeatureChoice.CIRCULAR_FINGERPRINT, FeatureChoice.MACCS_FINGERPRINT, FeatureChoice.PUBCHEM_FINGERPRINT,
+                FeatureChoice.AS_IN_SETTINGS));
+        return tmpChoices;
+    }
+    //
+    /**
+     * Returns whether the given choice is offered: a preset that exists (except the preset without descriptors), one of
+     * the fingerprints (the fragment fingerprint only for a fragmentation), or "as in settings".
+     *
+     * @param aChoice feature choice, may be null
+     * @param anIsFragmentation true for the fragments and items tabs
+     * @return true if the choice is offered
+     */
+    public boolean isAvailableFeatureChoice(FeatureChoice aChoice, boolean anIsFragmentation) {
+        if (aChoice == null) {
+            return false;
+        }
+        return switch (aChoice.kind()) {
+            case PRESET -> !DescriptorPresetOption.NONE.name().equals(aChoice.presetKey())
+                    && this.descriptorSelection.getDescriptorPreset(aChoice.presetKey()) != null;
+            case FRAGMENT_FINGERPRINT -> anIsFragmentation;
+            case CIRCULAR_FINGERPRINT, MACCS_FINGERPRINT, PUBCHEM_FINGERPRINT, AS_IN_SETTINGS -> true;
+        };
+    }
+    //
+    /**
+     * Sets both feature choices to "as in settings", e.g. after the descriptor selection or a fingerprint switch was
+     * changed and confirmed in the settings window, so that what was set there is used.
+     */
+    public void useSettingsForFeatureChoices() {
+        this.moleculesFeatureChoiceSetting.set(FeatureChoice.AS_IN_SETTINGS.key());
+        this.fragmentationFeatureChoiceSetting.set(FeatureChoice.AS_IN_SETTINGS.key());
+    }
+    //
+    /**
+     * Returns the descriptors and CDK fingerprints of the given choice in column order: the descriptors of a preset, one
+     * fingerprint (the circular one with the type and radius of the settings), the selection of the settings for "as in
+     * settings", none for the fragment fingerprint.
+     *
+     * @param aChoice feature choice
+     * @return descriptors and fingerprints, may be empty
+     * @throws NullPointerException if the choice is null
+     * @throws IllegalArgumentException if the preset of the choice does not exist
+     */
+    public Descriptor[] getDescriptors(FeatureChoice aChoice) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aChoice, "Given feature choice is null.");
+        return switch (aChoice.kind()) {
+            case PRESET -> {
+                DescriptorPreset tmpPreset = this.descriptorSelection.getDescriptorPreset(aChoice.presetKey());
+                if (tmpPreset == null) {
+                    throw new IllegalArgumentException("Unknown descriptor preset: " + aChoice.presetKey());
+                }
+                //descriptors in enum order, as for the selection of the settings
+                yield tmpPreset.descriptors().stream().sorted().toArray(Descriptor[]::new);
+            }
+            case CIRCULAR_FINGERPRINT -> new Descriptor[] {DescriptorSelection.getCircularFingerprintDescriptor(
+                    (CircularFingerprintTypeOption) this.descriptorSelection.circularFingerprintTypeProperty().get(),
+                    (CircularFingerprintRadiusOption) this.descriptorSelection.circularFingerprintRadiusProperty().get())};
+            case MACCS_FINGERPRINT -> new Descriptor[] {Descriptor.MACCS_FINGERPRINTER};
+            case PUBCHEM_FINGERPRINT -> new Descriptor[] {Descriptor.PUBCHEM_FINGERPRINTER};
+            case FRAGMENT_FINGERPRINT -> new Descriptor[0];
+            case AS_IN_SETTINGS -> this.descriptorSelection.getSelectedDescriptors();
+        };
+    }
+    //
+    /**
+     * Returns whether the given choice uses the fragment fingerprint: the fragment fingerprint choice, or "as in
+     * settings" with the fragment fingerprint switched on; only for a fragmentation.
+     *
+     * @param aChoice feature choice
+     * @param anIsFragmentation true if the molecules have a fragmentation (fragments or items tab)
+     * @return true if the fragment fingerprint is used
+     * @throws NullPointerException if the choice is null
+     */
+    public boolean isFragmentFingerprintUsed(FeatureChoice aChoice, boolean anIsFragmentation) throws NullPointerException {
+        Objects.requireNonNull(aChoice, "Given feature choice is null.");
+        return anIsFragmentation && (aChoice.kind() == FeatureChoice.Kind.FRAGMENT_FINGERPRINT
+                || aChoice.kind() == FeatureChoice.Kind.AS_IN_SETTINGS && this.isFragmentFingerprintUsed());
+    }
+    //
+    /**
+     * Returns whether the given choice gives at least one feature: every choice except "as in settings" with nothing
+     * switched on (and an own preset without descriptors).
+     *
+     * @param aChoice feature choice
+     * @param anIsFragmentation true if the molecules have a fragmentation (fragments or items tab)
+     * @return true if there is a feature
+     * @throws NullPointerException if the choice is null
+     */
+    public boolean hasFeatures(FeatureChoice aChoice, boolean anIsFragmentation) throws NullPointerException {
+        return this.isFragmentFingerprintUsed(aChoice, anIsFragmentation)
+                || this.isAvailableFeatureChoice(aChoice, anIsFragmentation) && this.getDescriptors(aChoice).length > 0;
+    }
+    //
+    /**
+     * Creates the feature sources of the given choice in column order: the fragment fingerprint of the given
+     * fragmentation (if the choice uses it), then the descriptor source with the descriptors and CDK fingerprints of the
+     * choice (if there are any). The sources are snapshots that are not affected by later changes of the settings.
+     *
+     * @param aChoice feature choice
+     * @param aFragmentationName name of the fragmentation of the molecules; null for molecules without fragmentation
+     * @param anIsParallelCalculation true: the descriptors of the molecules are calculated in parallel
+     * @return unmodifiable list of feature sources, empty if the choice gives no feature
+     * @throws NullPointerException if the choice is null
+     * @throws IllegalArgumentException if the preset of the choice does not exist
+     */
+    public List<IFeatureSource> createFeatureSources(FeatureChoice aChoice, String aFragmentationName, boolean anIsParallelCalculation)
+            throws NullPointerException, IllegalArgumentException {
+        List<IFeatureSource> tmpSources = new ArrayList<>(2);
+        if (this.isFragmentFingerprintUsed(aChoice, aFragmentationName != null)) {
+            tmpSources.add(this.createFragmentFingerprintSource(aFragmentationName));
+        }
+        Descriptor[] tmpDescriptors = this.getDescriptors(aChoice);
+        if (tmpDescriptors.length > 0) {
+            tmpSources.add(this.createDescriptorSource(tmpDescriptors, anIsParallelCalculation));
+        }
+        return Collections.unmodifiableList(tmpSources);
+    }
+    //
+    /**
+     * Creates a task that clusters the given molecules with the features of the given choice, the current preprocessing
+     * settings and the selected algorithm, to be run in a background thread.
+     *
+     * @param aMoleculeList molecules, at least one
+     * @param aChoice feature choice
+     * @param aFragmentationName name of the fragmentation of the molecules (fragments or items tab); null for none
+     * @param anIsParallelCalculation true: the descriptors of the molecules are calculated in parallel
+     * @return new clustering task, not started
+     * @throws NullPointerException if the list, a molecule or the choice is null
+     * @throws IllegalArgumentException if no molecule is given or the preset of the choice does not exist
+     */
+    public ClusteringTask createClusteringTask(List<MoleculeDataModel> aMoleculeList, FeatureChoice aChoice, String aFragmentationName,
+                                               boolean anIsParallelCalculation) throws NullPointerException, IllegalArgumentException {
+        return this.createClusteringTask(aMoleculeList, this.createFeatureSources(aChoice, aFragmentationName, anIsParallelCalculation),
+                this.isFragmentFingerprintUsed(aChoice, aFragmentationName != null) ? aFragmentationName : null);
+    }
+    //
+    /**
+     * Creates a task that calculates the features of the given choice for the given molecules (without fragmentation),
+     * to be run in a background thread.
+     *
+     * @param aMoleculeList molecules
+     * @param aChoice feature choice
+     * @param anIsParallelCalculation true: the molecules are calculated in parallel
+     * @return new feature calculation task, not started
+     * @throws NullPointerException if the list, a molecule or the choice is null
+     * @throws IllegalArgumentException if the preset of the choice does not exist
+     */
+    public FeatureCalculationTask createFeatureCalculationTask(List<MoleculeDataModel> aMoleculeList, FeatureChoice aChoice,
+                                                               boolean anIsParallelCalculation) throws NullPointerException, IllegalArgumentException {
+        return new FeatureCalculationTask(aMoleculeList, this.createFeatureSources(aChoice, null, anIsParallelCalculation));
     }
     //
     /**
@@ -776,7 +1113,9 @@ public class ClusteringService {
     }
     //
     /**
-     * Returns the settings of the fragment fingerprint: the switch and the type (count or bit).
+     * Returns the settings of the fragment fingerprint: the switch, the type (count or bit) and the limits of the
+     * dictionary (maximum and minimum share of the molecules, maximum number of fragments, minimum number of heavy
+     * atoms).
      *
      * @return unmodifiable list of settings
      */
@@ -859,6 +1198,44 @@ public class ClusteringService {
      */
     public SimpleIDisplayEnumConstantProperty fragmentFingerprintTypeProperty() {
         return this.fragmentFingerprintTypeSetting;
+    }
+    //
+    /**
+     * Returns the setting of the maximum share of the molecules a fragment of the fragment fingerprint may occur in, in
+     * (0,1].
+     *
+     * @return setting
+     */
+    public SimpleDoubleProperty fragmentMaximumMoleculeShareProperty() {
+        return this.fragmentMaximumMoleculeShareSetting;
+    }
+    //
+    /**
+     * Returns the setting of the minimum share of the molecules a fragment of the fragment fingerprint must occur in, in
+     * [0,1].
+     *
+     * @return setting
+     */
+    public SimpleDoubleProperty fragmentMinimumMoleculeShareProperty() {
+        return this.fragmentMinimumMoleculeShareSetting;
+    }
+    //
+    /**
+     * Returns the setting of the maximum number of fragments of the fragment fingerprint, at least 1.
+     *
+     * @return setting
+     */
+    public SimpleIntegerProperty fragmentMaximumNumberProperty() {
+        return this.fragmentMaximumNumberSetting;
+    }
+    //
+    /**
+     * Returns the setting of the minimum number of heavy atoms of a fragment of the fragment fingerprint, at least 1.
+     *
+     * @return setting
+     */
+    public SimpleIntegerProperty fragmentMinimumNumberOfHeavyAtomsProperty() {
+        return this.fragmentMinimumNumberOfHeavyAtomsSetting;
     }
     //
     /**
@@ -1031,7 +1408,8 @@ public class ClusteringService {
      * of a user-defined preset can be resolved and the preset is applied before the check boxes are set. If a file is
      * missing or cannot be read, the respective settings keep their values and the problem is logged; entries of
      * unknown settings are ignored, missing entries and entries with invalid values (e.g. the name of an algorithm that
-     * no longer exists) leave the respective setting unchanged.
+     * no longer exists) leave the respective setting unchanged; a persisted descriptor preset that no longer exists is
+     * replaced by the default preset (see {@link DescriptorSelection#reapplyReplacedPreset()}).
      */
     public void reloadSettings() {
         this.descriptorSelection.reloadUserDescriptorPresets();
@@ -1048,10 +1426,25 @@ public class ClusteringService {
                         tmpFile.getName(), anException.toString()), anException);
             }
         }
+        //a persisted preset that no longer exists was replaced by the default preset before its check boxes were set
+        this.descriptorSelection.reapplyReplacedPreset();
     }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Replaces a feature choice that is not offered (e.g. an own preset that was deleted or a persisted value that is
+     * not valid) by its default.
+     */
+    private void validateFeatureChoices() {
+        if (!this.isAvailableFeatureChoice(FeatureChoice.fromKey(this.moleculesFeatureChoiceSetting.get()), false)) {
+            this.moleculesFeatureChoiceSetting.set(ClusteringService.MOLECULES_FEATURE_CHOICE_DEFAULT.key());
+        }
+        if (!this.isAvailableFeatureChoice(FeatureChoice.fromKey(this.fragmentationFeatureChoiceSetting.get()), true)) {
+            this.fragmentationFeatureChoiceSetting.set(ClusteringService.FRAGMENTATION_FEATURE_CHOICE_DEFAULT.key());
+        }
+    }
+    //
     /**
      * Adds the given setting to the given list and registers its display name and tooltip from the message properties
      * ("ClusteringService.[key].displayName" and "ClusteringService.[key].tooltip").
@@ -1069,7 +1462,7 @@ public class ClusteringService {
     /**
      * Returns the persisted settings lists by the names of their files, in the order in which they are written and
      * reloaded: the general settings, the descriptor selection (the preset first), the feature settings, the selected
-     * algorithm and the settings of every algorithm.
+     * algorithm, the feature choices and the settings of every algorithm.
      *
      * @return file names (without extension) and settings lists
      */
@@ -1079,6 +1472,7 @@ public class ClusteringService {
         tmpMap.put(ClusteringService.DESCRIPTOR_SELECTION_FILE_NAME, this.descriptorSelection.settingsProperties());
         tmpMap.put(ClusteringService.FEATURE_SETTINGS_FILE_NAME, this.featureSettings);
         tmpMap.put(ClusteringService.SELECTED_ALGORITHM_FILE_NAME, this.clusteringSettings);
+        tmpMap.put(ClusteringService.FEATURE_CHOICES_FILE_NAME, this.featureChoiceSettings);
         for (IClusteringAlgorithm tmpAlgorithm : this.algorithmMap.values()) {
             tmpMap.put(ClusteringService.ALGORITHM_SETTINGS_FILE_NAME_PREFIX + tmpAlgorithm.getName(), tmpAlgorithm.settingsProperties());
         }
@@ -1097,12 +1491,56 @@ public class ClusteringService {
      * @return new setting
      */
     private static SimpleDoubleProperty createFractionSetting(Object aBean, String aName, double aDefault) {
+        return ClusteringService.createFractionSetting(aBean, aName, aDefault, true);
+    }
+    //
+    /**
+     * Creates a decimal setting with values in [0,1], or in (0,1] if 0 is excluded, that logs an illegal value and
+     * shows it to the user, as done for the fragmenter settings.
+     *
+     * @param aBean bean of the setting
+     * @param aName setting name (must be a valid preference name)
+     * @param aDefault default value
+     * @param anIsZeroAllowed false if 0 is no valid value
+     * @return new setting
+     */
+    private static SimpleDoubleProperty createFractionSetting(Object aBean, String aName, double aDefault, boolean anIsZeroAllowed) {
         return new SimpleDoubleProperty(aBean, aName, aDefault) {
             @Override
             public void set(double newValue) throws IllegalArgumentException {
-                if (!(newValue >= 0.0 && newValue <= 1.0)) {
+                if (!((anIsZeroAllowed ? newValue >= 0.0 : newValue > 0.0) && newValue <= 1.0)) {
                     IllegalArgumentException tmpException = new IllegalArgumentException(String.format(
-                            "%s must be in [0,1] but is %s.", this.getName(), newValue));
+                            "%s must be in %s0,1] but is %s.", this.getName(), anIsZeroAllowed ? "[" : "(", newValue));
+                    ClusteringService.LOGGER.log(Level.WARNING, tmpException.toString(), tmpException);
+                    GuiUtil.guiExceptionAlert(Message.get("Fragmenter.IllegalSettingValue.Title"),
+                            Message.get("Fragmenter.IllegalSettingValue.Header"),
+                            tmpException.toString(),
+                            tmpException);
+                    //re-throws the exception to properly reset the binding
+                    throw tmpException;
+                }
+                super.set(newValue);
+            }
+        };
+    }
+    //
+    /**
+     * Creates an integer setting with values from 1 to the given maximum that logs an illegal value and shows it to the
+     * user, as done for the fragmenter settings.
+     *
+     * @param aBean bean of the setting
+     * @param aName setting name (must be a valid preference name)
+     * @param aDefault default value
+     * @param aMaximum largest valid value
+     * @return new setting
+     */
+    private static SimpleIntegerProperty createIntegerSetting(Object aBean, String aName, int aDefault, int aMaximum) {
+        return new SimpleIntegerProperty(aBean, aName, aDefault) {
+            @Override
+            public void set(int newValue) throws IllegalArgumentException {
+                if (newValue < 1 || newValue > aMaximum) {
+                    IllegalArgumentException tmpException = new IllegalArgumentException(String.format(
+                            "%s must be between 1 and %d but is %d.", this.getName(), aMaximum, newValue));
                     ClusteringService.LOGGER.log(Level.WARNING, tmpException.toString(), tmpException);
                     GuiUtil.guiExceptionAlert(Message.get("Fragmenter.IllegalSettingValue.Title"),
                             Message.get("Fragmenter.IllegalSettingValue.Header"),

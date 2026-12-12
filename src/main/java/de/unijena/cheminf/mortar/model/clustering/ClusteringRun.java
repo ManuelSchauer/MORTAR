@@ -31,6 +31,7 @@ import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
 import de.unijena.cheminf.mortar.model.clustering.feature.RemovedFeature;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
@@ -113,6 +114,10 @@ public final class ClusteringRun {
      */
     private final String fragmentationName;
     /**
+     * Numbers of the dictionary of the fragment fingerprint, null if none is known.
+     */
+    private final FragmentFingerprintSource.DictionaryStatistics fragmentDictionaryStatistics;
+    /**
      * Current clustering result.
      */
     private final ClusteringResult result;
@@ -172,6 +177,36 @@ public final class ClusteringRun {
                          List<FeatureColumn> anUntransformedColumnList, FeaturePreprocessing aPreprocessing,
                          IClusteringAlgorithm anAlgorithm, String aFragmentationName, ClusteringResult aResult)
             throws NullPointerException, IllegalArgumentException {
+        this(aRawMatrix, aPreparedMatrix, aRemovedFeatureList, anUntransformedColumnList, aPreprocessing, anAlgorithm, aFragmentationName,
+                null, aResult);
+    }
+    //
+    /**
+     * Constructor with the numbers of the dictionary of the fragment fingerprint. The algorithm is copied, so later
+     * changes of its settings do not affect the run.
+     *
+     * @param aRawMatrix raw feature matrix; its molecules are the molecules of the run
+     * @param aPreparedMatrix prepared feature matrix with the same molecules
+     * @param aRemovedFeatureList columns removed by the filter; copied
+     * @param anUntransformedColumnList COUNT columns left untransformed because of negative values (see
+     *                                  {@link FeaturePreprocessing}); copied
+     * @param aPreprocessing preprocessing settings
+     * @param anAlgorithm algorithm with the settings of the run; copied
+     * @param aFragmentationName name of the fragmentation whose fragment fingerprint is part of the features, null if
+     *                           none
+     * @param aFragmentDictionaryStatistics numbers of the dictionary of the fragment fingerprint (how many fragments
+     *                                      its limits dropped), null if none is known
+     * @param aResult clustering result of the prepared matrix
+     * @throws NullPointerException if a parameter other than the fragmentation name and the statistics is null
+     * @throws IllegalArgumentException if the matrices or the result do not have the same rows, or the result was not
+     *                                  calculated with the algorithm
+     */
+    public ClusteringRun(FeatureMatrix aRawMatrix, FeatureMatrix aPreparedMatrix, List<RemovedFeature> aRemovedFeatureList,
+                         List<FeatureColumn> anUntransformedColumnList, FeaturePreprocessing aPreprocessing,
+                         IClusteringAlgorithm anAlgorithm, String aFragmentationName,
+                         FragmentFingerprintSource.DictionaryStatistics aFragmentDictionaryStatistics, ClusteringResult aResult)
+            throws NullPointerException, IllegalArgumentException {
+        this.fragmentDictionaryStatistics = aFragmentDictionaryStatistics;
         this.rawMatrix = Objects.requireNonNull(aRawMatrix, "Given raw matrix is null.");
         this.preparedMatrix = Objects.requireNonNull(aPreparedMatrix, "Given prepared matrix is null.");
         this.removedFeatureList = List.copyOf(Objects.requireNonNull(aRemovedFeatureList, "Given removed features are null."));
@@ -206,6 +241,7 @@ public final class ClusteringRun {
         this.preprocessing = aTemplateRun.preprocessing;
         this.algorithm = aTemplateRun.algorithm;
         this.fragmentationName = aTemplateRun.fragmentationName;
+        this.fragmentDictionaryStatistics = aTemplateRun.fragmentDictionaryStatistics;
         this.moleculeList = aTemplateRun.moleculeList;
         this.result = this.checkResult(aResult);
         this.stepResultMap = aTemplateRun.stepResultMap;
@@ -249,6 +285,15 @@ public final class ClusteringRun {
      */
     public List<RemovedFeature> getRemovedFeatures() {
         return this.removedFeatureList;
+    }
+    //
+    /**
+     * Returns the numbers of the dictionary of the fragment fingerprint, i.e. how many fragments its limits dropped.
+     *
+     * @return dictionary statistics, null if the run has no fragment fingerprint or they are not known
+     */
+    public FragmentFingerprintSource.DictionaryStatistics getFragmentDictionaryStatistics() {
+        return this.fragmentDictionaryStatistics;
     }
     //
     /**

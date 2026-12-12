@@ -69,8 +69,12 @@ import java.util.logging.Logger;
  * (circular fingerprint with type, radius and size, MACCS, PubChem) and the store of the user-defined presets.
  * <p>
  * Choosing a preset sets the check boxes; changing a check box afterwards so that it deviates from the preset switches
- * the preset to {@link #CUSTOM_PRESET_KEY}, except while a preset is applied. The display name of the preset applied
- * last is kept to propose a name when the modified selection is saved as a user-defined preset.
+ * the preset to {@link #CUSTOM_PRESET_KEY}, except while a preset is applied, and a change of a check box that makes
+ * the selection equal to a preset switches to this preset (the preset applied last first, then the presets in the
+ * order of {@link #getDescriptorPresetKeyList()}), so that custom means a selection that differs from every preset.
+ * The display name of the preset applied last is kept to propose a name when the modified selection is saved as a
+ * user-defined preset. A persisted key of a built-in preset that no longer exists (e.g. "BASIC" of an earlier version)
+ * is replaced by the default preset without a message, see {@link #reapplyReplacedPreset()}.
  * <p>
  * The settings are JavaFX properties with display names and tooltips, see {@link #settingsProperties()}; they are
  * persisted by the owner in this order (the preset first, so that a reload applies the preset before the check boxes
@@ -87,7 +91,7 @@ public final class DescriptorSelection {
     /**
      * Default descriptor preset.
      */
-    public static final DescriptorPresetOption DESCRIPTOR_PRESET_OPTION_DEFAULT = DescriptorPresetOption.FAST;
+    public static final DescriptorPresetOption DESCRIPTOR_PRESET_OPTION_DEFAULT = DescriptorPresetOption.COMPOSITION;
     /**
      * Key of the selected preset if the descriptor selection does not correspond to a preset.
      */
@@ -144,7 +148,7 @@ public final class DescriptorSelection {
      */
     private final String settingsDirectoryPath;
     /**
-     * Keys of all descriptor presets for the selection in the GUI (own presets first, then built-in, then custom);
+     * Keys of all descriptor presets for the selection in the GUI (built-in presets first, then own, then custom);
      * shared by all preset combo boxes so that they are updated when presets are saved or deleted.
      */
     private final ObservableList<String> descriptorPresetKeyList;
@@ -220,6 +224,15 @@ public final class DescriptorSelection {
      * Display name of the preset that was applied last, used to propose a name when the modified selection is saved.
      */
     private String lastAppliedPresetDisplayName;
+    /**
+     * Key of the preset that was applied last, preferred when a changed selection equals several presets.
+     */
+    private String lastAppliedPresetKey;
+    /**
+     * True after a key of a built-in preset that no longer exists was replaced by the default preset, until
+     * {@link #reapplyReplacedPreset()} applies the default preset again.
+     */
+    private boolean isRemovedPresetReplaced;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -249,6 +262,8 @@ public final class DescriptorSelection {
                 DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name());
         this.registerSetting(this.settings, this.descriptorPresetSetting, "descriptorPresetSetting");
         this.lastAppliedPresetDisplayName = DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.getDisplayName();
+        this.lastAppliedPresetKey = DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name();
+        this.isRemovedPresetReplaced = false;
         this.descriptorPresetKeyList = FXCollections.observableArrayList();
         this.updateDescriptorPresetKeyList();
         this.circularFingerprintSetting = new SimpleBooleanProperty(this, "Circular fingerprint setting",
@@ -306,11 +321,22 @@ public final class DescriptorSelection {
                     tmpDescriptor == Descriptor.WIENER_NUMBER ? tmpDescriptor.getComponentType() + " (WPOL: COUNT)"
                             : tmpDescriptor.getComponentType().name(), tmpDescriptor.isFast(),
                     tmpDescriptor.isSafe(), tmpDescriptor.requires3DCoordinates()));
-            //a manual change of a descriptor that deviates from the selected preset switches the selection to custom
+            //a manual change of a descriptor that deviates from the selected preset switches the selection to custom, a
+            // change that makes the selection equal to a preset switches to this preset
             tmpSetting.addListener((anObservable, anOldValue, aNewValue) -> {
+                if (this.isPresetBeingApplied) {
+                    return;
+                }
                 DescriptorPreset tmpPreset = this.getDescriptorPreset(this.descriptorPresetSetting.get());
-                if (!this.isPresetBeingApplied && tmpPreset != null && aNewValue != tmpPreset.includes(tmpDescriptor)) {
+                if (tmpPreset != null && aNewValue != tmpPreset.includes(tmpDescriptor)) {
                     this.descriptorPresetSetting.set(DescriptorSelection.CUSTOM_PRESET_KEY);
+                }
+                if (DescriptorSelection.CUSTOM_PRESET_KEY.equals(this.descriptorPresetSetting.get())) {
+                    String tmpMatchingKey = this.findPresetKeyOfSelection();
+                    if (tmpMatchingKey != null) {
+                        //applying the preset does not change a check box, it equals the selection
+                        this.descriptorPresetSetting.set(tmpMatchingKey);
+                    }
                 }
             });
         }
@@ -323,9 +349,14 @@ public final class DescriptorSelection {
             DescriptorPreset tmpPreset = this.getDescriptorPreset(aNewValue);
             if (tmpPreset != null) {
                 this.applyDescriptorPreset(tmpPreset);
-            } else if (aNewValue != null && !DescriptorSelection.CUSTOM_PRESET_KEY.equals(aNewValue)) {
-                //unknown key, e.g. a deleted user preset in the persisted settings
+            } else if (aNewValue != null && aNewValue.startsWith(DescriptorPreset.USER_PRESET_KEY_PREFIX)) {
+                //unknown own preset, e.g. a deleted user preset in the persisted settings; the check boxes are kept
                 this.descriptorPresetSetting.set(DescriptorSelection.CUSTOM_PRESET_KEY);
+            } else if (aNewValue != null && !DescriptorSelection.CUSTOM_PRESET_KEY.equals(aNewValue)) {
+                //built-in preset that no longer exists, e.g. "BASIC" of an earlier version in the persisted settings
+                DescriptorSelection.LOGGER.log(Level.INFO, "Descriptor preset {0} no longer exists, replaced by the default preset.", aNewValue);
+                this.isRemovedPresetReplaced = true;
+                this.descriptorPresetSetting.set(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name());
             }
         });
     }
@@ -461,18 +492,18 @@ public final class DescriptorSelection {
     }
     //
     /**
-     * Returns all presets for the selection in the GUI: the user-defined presets first (sorted by name), then the
-     * built-in presets.
+     * Returns all presets for the selection in the GUI: the built-in presets first (in enum order), then the
+     * user-defined presets (sorted by name).
      *
      * @return list of presets
      */
     public List<DescriptorPreset> getDescriptorPresets() {
         List<DescriptorPreset> tmpPresets = new ArrayList<>(this.userDescriptorPresetMap.size() + DescriptorPresetOption.values().length);
-        for (Map.Entry<String, Set<Descriptor>> tmpEntry : this.userDescriptorPresetMap.entrySet()) {
-            tmpPresets.add(DescriptorSelection.createUserPreset(tmpEntry.getKey(), tmpEntry.getValue()));
-        }
         for (DescriptorPresetOption tmpOption : DescriptorPresetOption.values()) {
             tmpPresets.add(tmpOption.toDescriptorPreset());
+        }
+        for (Map.Entry<String, Set<Descriptor>> tmpEntry : this.userDescriptorPresetMap.entrySet()) {
+            tmpPresets.add(DescriptorSelection.createUserPreset(tmpEntry.getKey(), tmpEntry.getValue()));
         }
         return tmpPresets;
     }
@@ -564,6 +595,7 @@ public final class DescriptorSelection {
                 tmpEntry.getValue().set(aPreset.includes(tmpEntry.getKey()));
             }
             this.lastAppliedPresetDisplayName = aPreset.displayName();
+            this.lastAppliedPresetKey = aPreset.key();
         } finally {
             this.isPresetBeingApplied = false;
         }
@@ -581,7 +613,7 @@ public final class DescriptorSelection {
     }
     //
     /**
-     * Returns the observable list of all preset keys (own presets first, then built-in presets, then the custom key).
+     * Returns the observable list of all preset keys (built-in presets first, then own presets, then the custom key).
      * It is updated when presets are saved, deleted or reloaded.
      *
      * @return unmodifiable observable list of preset keys
@@ -591,8 +623,25 @@ public final class DescriptorSelection {
     }
     //
     /**
+     * Applies the default preset again if a persisted key of a built-in preset that no longer exists was replaced by it
+     * (see the class description), because the persisted check boxes of the removed preset were set after the
+     * replacement and switched the selection to custom; to be called after the settings were reloaded. Nothing happens
+     * otherwise.
+     *
+     * @return true if the default preset was applied again
+     */
+    public boolean reapplyReplacedPreset() {
+        if (!this.isRemovedPresetReplaced) {
+            return false;
+        }
+        this.isRemovedPresetReplaced = false;
+        this.selectDescriptorPreset(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name());
+        return true;
+    }
+    //
+    /**
      * Returns a proposal for the name under which the current (modified) selection could be saved, e.g.
-     * "Fast (custom)".
+     * "Core properties (4) (custom)".
      *
      * @return proposed preset name
      */
@@ -629,6 +678,7 @@ public final class DescriptorSelection {
         String tmpKey = DescriptorPreset.getUserPresetKey(tmpName);
         this.descriptorPresetSetting.set(tmpKey);
         this.lastAppliedPresetDisplayName = tmpName;
+        this.lastAppliedPresetKey = tmpKey;
         this.persistUserDescriptorPresets();
         return tmpKey;
     }
@@ -889,7 +939,28 @@ public final class DescriptorSelection {
     }
     //
     /**
-     * Refills the observable list of preset keys: own presets first, then the built-in presets, then the custom key.
+     * Returns the key of a preset whose descriptors are exactly the checked ones: the preset applied last if it
+     * matches, otherwise the first matching preset in the order of {@link #getDescriptorPresets()}.
+     *
+     * @return preset key or null if the selection differs from every preset
+     */
+    private String findPresetKeyOfSelection() {
+        Set<Descriptor> tmpSelected = EnumSet.noneOf(Descriptor.class);
+        tmpSelected.addAll(Arrays.asList(this.getSelectedNonFingerprintDescriptors()));
+        DescriptorPreset tmpLastApplied = this.getDescriptorPreset(this.lastAppliedPresetKey);
+        if (tmpLastApplied != null && tmpLastApplied.descriptors().equals(tmpSelected)) {
+            return tmpLastApplied.key();
+        }
+        for (DescriptorPreset tmpPreset : this.getDescriptorPresets()) {
+            if (tmpPreset.descriptors().equals(tmpSelected)) {
+                return tmpPreset.key();
+            }
+        }
+        return null;
+    }
+    //
+    /**
+     * Refills the observable list of preset keys: the built-in presets first, then own presets, then the custom key.
      * The currently selected key is kept, because a combo box bound to it may reset it while its items are replaced.
      */
     private void updateDescriptorPresetKeyList() {

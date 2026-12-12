@@ -27,22 +27,27 @@ package de.unijena.cheminf.mortar.controller;
 
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
 import de.unijena.cheminf.mortar.model.clustering.DescriptorHistogram;
 import de.unijena.cheminf.mortar.model.clustering.FeatureCalculationTask;
 import de.unijena.cheminf.mortar.model.clustering.ParameterScan;
 import de.unijena.cheminf.mortar.model.clustering.StubClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureChoice;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureTransformation;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
 import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.io.IOException;
@@ -66,8 +71,8 @@ import java.util.function.DoubleConsumer;
 /**
  * Tests of the parts of the clustering controllers that do not need the JavaFX toolkit: the file names of a CSV export
  * with several files and the existing files to confirm, the hints and status text of a result, the tooltip of a
- * clustering tab, the input of the parameter scan, and the bars, tooltips and missing values of the descriptor
- * histogram.
+ * clustering tab, the entries of the feature choice combo box of the bar, the input of the parameter scan, and the bars,
+ * tooltips and missing values of the descriptor histogram.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -225,6 +230,53 @@ public class ClusteringControllerLogicTest {
         Assertions.assertTrue(tmpTooltip.contains("Features: 4 columns used, 0 removed by the feature filter"), tmpTooltip);
         Assertions.assertFalse(tmpTooltip.contains("0.1"), tmpTooltip);
         Assertions.assertFalse(tmpTooltip.contains("fragment fingerprint"), tmpTooltip);
+        //with a fragment fingerprint, the tooltip tells how many fragments each limit of its dictionary dropped
+        FragmentFingerprintSource.DictionaryStatistics tmpStatistics = new FragmentFingerprintSource.DictionaryStatistics(
+                new FragmentFingerprintSource.Limits(0.9, 0.005, 512, 2), 200, 700, 3, 150, 20, 2, 13, 512);
+        ClusteringRun tmpFragmentRun = new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), List.of(), tmpPreprocessing, tmpAlgorithm, "Ertl",
+                tmpStatistics, tmpResult);
+        String tmpFragmentTooltip = ClusteringTabController.createTooltipText(tmpFragmentRun);
+        Assertions.assertTrue(tmpFragmentTooltip.contains("Including the fragment fingerprint of Ertl"), tmpFragmentTooltip);
+        Assertions.assertTrue(tmpFragmentTooltip.contains("Fragment fingerprint: 512 of 700 fragments used; not used: 3 with fewer than 2 heavy atoms, "
+                + "150 in fewer than 2 molecules, 20 in less than 0.5 % and 2 in more than 90 % of the 200 fragmented molecules, "
+                + "13 beyond the maximum of 512 fragments"), tmpFragmentTooltip);
+        Assertions.assertEquals("1 %", ClusteringTabController.formatShare(0.01));
+        Assertions.assertEquals("100 %", ClusteringTabController.formatShare(1.0));
+    }
+    //
+    /**
+     * The entries of the feature choice combo box of the bar: the presets without "None", a separator, the fingerprints
+     * (the fragment fingerprint first and only for a fragmentation), a separator, "As in settings"; the display names
+     * and tooltips with the current parameters, and the description of the settings for "As in settings".
+     *
+     * @param aTempDirectory temporary settings directory, provided by JUnit
+     */
+    @Test
+    public void featureChoiceEntriesTest(@TempDir Path aTempDirectory) {
+        ClusteringService tmpService = new ClusteringService(aTempDirectory.toString());
+        ClusteringFeatureControls tmpControls = new ClusteringFeatureControls(tmpService);
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+                "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:2", "AS_IN_SETTINGS"), tmpControls.createItemKeys(false));
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+                "FINGERPRINT:FRAGMENT", "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:2", "AS_IN_SETTINGS"),
+                tmpControls.createItemKeys(true));
+        Assertions.assertEquals("+ Composition (10)", tmpControls.getDisplayName(FeatureChoice.ofPreset("COMPOSITION")));
+        Assertions.assertEquals("Fragment fingerprint", tmpControls.getDisplayName(FeatureChoice.FRAGMENT_FINGERPRINT));
+        Assertions.assertEquals("As in settings", tmpControls.getDisplayName(FeatureChoice.AS_IN_SETTINGS));
+        Assertions.assertTrue(tmpControls.getTooltipText(FeatureChoice.CIRCULAR_FINGERPRINT, false).contains("ECFP4 (radius 2) with 1024 bits"));
+        Assertions.assertTrue(tmpControls.getTooltipText(FeatureChoice.FRAGMENT_FINGERPRINT, true).contains("in 0 % to 100 % of them, at most 512"));
+        Assertions.assertTrue(tmpControls.getTooltipText(FeatureChoice.ofPreset("CORE"), false).startsWith("4 descriptors"));
+        //the settings: default preset, fragment fingerprint on
+        Assertions.assertEquals("+ Composition (10)", tmpControls.describeSettings(false));
+        Assertions.assertEquals("+ Composition (10) + Fragment fingerprint", tmpControls.describeSettings(true));
+        tmpService.getDescriptorSelection().selectDescriptorPreset("CORE");
+        tmpService.getDescriptorSelection().maccsFingerprintProperty().set(true);
+        Assertions.assertTrue(tmpControls.getTooltipText(FeatureChoice.AS_IN_SETTINGS, false).endsWith("currently: Core (4) + MACCS keys"));
+        tmpService.getDescriptorSelection().setDescriptorSelected(Descriptor.CHI_PATH, true);
+        Assertions.assertEquals("5 descriptors + MACCS keys", tmpControls.describeSettings(false));
+        tmpService.getDescriptorSelection().selectDescriptorPreset("NONE");
+        tmpService.getDescriptorSelection().maccsFingerprintProperty().set(false);
+        Assertions.assertEquals("nothing switched on", tmpControls.describeSettings(false));
     }
     //
     /**

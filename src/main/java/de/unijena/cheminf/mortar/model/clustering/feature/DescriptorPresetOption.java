@@ -29,14 +29,18 @@ import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
 import de.unijena.cheminf.mortar.model.util.IDisplayEnum;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * Enum for the built-in descriptor presets. Choosing a preset sets the check boxes of the descriptor list; changing a
- * check box afterwards switches the selection to custom, which can be saved as a user-defined preset. Fingerprints
- * are not part of the presets, they are chosen separately.
+ * Enum for the built-in descriptor presets: none, five curated presets that grow from four descriptors (each a
+ * superset of the previous one, from {@link #CORE} to {@link #EXTENDED}) and three presets with all descriptors of a
+ * kind ({@link #FAST}, {@link #ALL_2D}, {@link #ALL}). Choosing a preset sets the check boxes of the descriptor list;
+ * changing a check box afterwards switches the selection to custom, which can be saved as a user-defined preset.
+ * Fingerprints are not part of the presets, they are chosen separately. A persisted key of a preset that no longer
+ * exists (e.g. "BASIC" of an earlier version) is replaced by the default preset, see {@link DescriptorSelection}.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -48,10 +52,33 @@ public enum DescriptorPresetOption implements IDisplayEnum {
     NONE(Message.get("DescriptorSelection.DescriptorPresetOption.none.displayName"),
             Message.get("DescriptorSelection.DescriptorPresetOption.none.tooltip")),
     /**
-     * A small set of well interpretable physicochemical descriptors, see {@link #BASIC_DESCRIPTORS}.
+     * Smallest curated preset, the four main property axes, see {@link #CORE_DESCRIPTORS}.
      */
-    BASIC(Message.get("DescriptorSelection.DescriptorPresetOption.basic.displayName"),
-            Message.get("DescriptorSelection.DescriptorPresetOption.basic.tooltip")),
+    CORE(Message.get("DescriptorSelection.DescriptorPresetOption.core.displayName"),
+            Message.get("DescriptorSelection.DescriptorPresetOption.core.tooltip")),
+    /**
+     * Second curated preset, the core properties plus flexibility, hydrogen bond donors and aromaticity, see
+     * {@link #DRUG_LIKE_DESCRIPTORS}.
+     */
+    DRUG_LIKE(Message.get("DescriptorSelection.DescriptorPresetOption.drugLike.displayName"),
+            Message.get("DescriptorSelection.DescriptorPresetOption.drugLike.tooltip")),
+    /**
+     * Third curated preset (the default), the drug-like properties plus the composition (nitrogen, acidic groups, ring
+     * framework), see {@link #COMPOSITION_DESCRIPTORS}.
+     */
+    COMPOSITION(Message.get("DescriptorSelection.DescriptorPresetOption.composition.displayName"),
+            Message.get("DescriptorSelection.DescriptorPresetOption.composition.tooltip")),
+    /**
+     * Fourth curated preset, the composition preset plus shape and chain length descriptors, see
+     * {@link #SHAPE_DESCRIPTORS}.
+     */
+    SHAPE(Message.get("DescriptorSelection.DescriptorPresetOption.shape.displayName"),
+            Message.get("DescriptorSelection.DescriptorPresetOption.shape.tooltip")),
+    /**
+     * Largest curated preset, see {@link #EXTENDED_DESCRIPTORS}.
+     */
+    EXTENDED(Message.get("DescriptorSelection.DescriptorPresetOption.extended.displayName"),
+            Message.get("DescriptorSelection.DescriptorPresetOption.extended.tooltip")),
     /**
      * All fast and safe descriptors that do not need 3D coordinates.
      */
@@ -69,13 +96,39 @@ public enum DescriptorPresetOption implements IDisplayEnum {
             Message.get("DescriptorSelection.DescriptorPresetOption.all.tooltip"));
     //
     /**
-     * Descriptors of the BASIC preset: size, lipophilicity, polarity, hydrogen bonding, flexibility, aromaticity,
-     * saturation and complexity (proposal, to be agreed on).
+     * Descriptors of the {@link #CORE} preset, one per main property axis: size (molecular weight), lipophilicity
+     * (XLogP), polarity (TPSA) and saturation (fraction of sp3 carbons, the counterpart of aromaticity). The curated
+     * presets grow from this set, each a superset of the previous one; they consist of fast and reliable 2D
+     * descriptors with one column each whose pairwise absolute Spearman correlation is at most 0.8 on the two data
+     * sets of the analysis (at most 0.9 for {@link #EXTENDED}).
      */
-    public static final Set<Descriptor> BASIC_DESCRIPTORS = Collections.unmodifiableSet(EnumSet.of(
-            Descriptor.MOLECULAR_WEIGHT, Descriptor.ATOM_COUNT_HEAVY, Descriptor.X_LOG_P, Descriptor.TPSA,
-            Descriptor.H_BOND_ACCEPTOR_COUNT, Descriptor.H_BOND_DONOR_COUNT, Descriptor.ROTATABLE_BONDS_COUNT,
-            Descriptor.AROMATIC_ATOMS_COUNT, Descriptor.FRACTIONAL_CSP3, Descriptor.FRAGMENT_COMPLEXITY));
+    public static final Set<Descriptor> CORE_DESCRIPTORS = Collections.unmodifiableSet(EnumSet.of(
+            Descriptor.MOLECULAR_WEIGHT, Descriptor.X_LOG_P, Descriptor.TPSA, Descriptor.FRACTIONAL_CSP3));
+    /**
+     * Descriptors of the {@link #DRUG_LIKE} preset: {@link #CORE_DESCRIPTORS} plus rotatable bonds (flexibility),
+     * hydrogen bond donors and aromatic atoms (aromaticity).
+     */
+    public static final Set<Descriptor> DRUG_LIKE_DESCRIPTORS = DescriptorPresetOption.extend(DescriptorPresetOption.CORE_DESCRIPTORS,
+            Descriptor.ROTATABLE_BONDS_COUNT, Descriptor.H_BOND_DONOR_COUNT, Descriptor.AROMATIC_ATOMS_COUNT);
+    /**
+     * Descriptors of the {@link #COMPOSITION} preset: {@link #DRUG_LIKE_DESCRIPTORS} plus nitrogen atoms, acidic
+     * groups and the fraction of the heavy atoms in the Murcko framework (FMF).
+     */
+    public static final Set<Descriptor> COMPOSITION_DESCRIPTORS = DescriptorPresetOption.extend(DescriptorPresetOption.DRUG_LIKE_DESCRIPTORS,
+            Descriptor.ATOM_COUNT_N, Descriptor.ACIDIC_GROUP_COUNT, Descriptor.FMF);
+    /**
+     * Descriptors of the {@link #SHAPE} preset: {@link #COMPOSITION_DESCRIPTORS} plus the Petitjean number (shape),
+     * the longest aliphatic chain and the fractional polar surface area.
+     */
+    public static final Set<Descriptor> SHAPE_DESCRIPTORS = DescriptorPresetOption.extend(DescriptorPresetOption.COMPOSITION_DESCRIPTORS,
+            Descriptor.PETITJEAN_NUMBER, Descriptor.LONGEST_ALIPHATIC_CHAIN, Descriptor.FRACTIONAL_PSA);
+    /**
+     * Descriptors of the {@link #EXTENDED} preset: {@link #SHAPE_DESCRIPTORS} plus the largest pi system, hydrogen
+     * bond acceptors, rule-of-five violations, double bonds and hydrogen atoms.
+     */
+    public static final Set<Descriptor> EXTENDED_DESCRIPTORS = DescriptorPresetOption.extend(DescriptorPresetOption.SHAPE_DESCRIPTORS,
+            Descriptor.LARGEST_PI_SYSTEM, Descriptor.H_BOND_ACCEPTOR_COUNT, Descriptor.RULE_OF_FIVE, Descriptor.BOND_COUNT_DOUBLE,
+            Descriptor.ATOM_COUNT_H);
     /**
      * Language-specific name for display in GUI.
      */
@@ -108,7 +161,11 @@ public enum DescriptorPresetOption implements IDisplayEnum {
         }
         return switch (this) {
             case NONE -> false;
-            case BASIC -> DescriptorPresetOption.BASIC_DESCRIPTORS.contains(aDescriptor);
+            case CORE -> DescriptorPresetOption.CORE_DESCRIPTORS.contains(aDescriptor);
+            case DRUG_LIKE -> DescriptorPresetOption.DRUG_LIKE_DESCRIPTORS.contains(aDescriptor);
+            case COMPOSITION -> DescriptorPresetOption.COMPOSITION_DESCRIPTORS.contains(aDescriptor);
+            case SHAPE -> DescriptorPresetOption.SHAPE_DESCRIPTORS.contains(aDescriptor);
+            case EXTENDED -> DescriptorPresetOption.EXTENDED_DESCRIPTORS.contains(aDescriptor);
             case FAST -> aDescriptor.isFast() && aDescriptor.isSafe() && !aDescriptor.requires3DCoordinates();
             case ALL_2D -> !aDescriptor.requires3DCoordinates();
             case ALL -> true;
@@ -138,5 +195,19 @@ public enum DescriptorPresetOption implements IDisplayEnum {
     @Override
     public String getTooltipText() {
         return this.tooltip;
+    }
+    //
+    /**
+     * Returns an unmodifiable set of the given descriptors and the given further descriptors, to define a curated
+     * preset as superset of the previous one.
+     *
+     * @param aDescriptorSet descriptors of the previous preset
+     * @param aDescriptorArray further descriptors
+     * @return unmodifiable set
+     */
+    private static Set<Descriptor> extend(Set<Descriptor> aDescriptorSet, Descriptor... aDescriptorArray) {
+        Set<Descriptor> tmpDescriptors = EnumSet.copyOf(aDescriptorSet);
+        tmpDescriptors.addAll(Arrays.asList(aDescriptorArray));
+        return Collections.unmodifiableSet(tmpDescriptors);
     }
 }

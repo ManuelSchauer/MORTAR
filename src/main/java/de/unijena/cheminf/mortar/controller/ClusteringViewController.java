@@ -41,6 +41,7 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTask;
 import de.unijena.cheminf.mortar.model.clustering.FeatureCalculationTask;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureChoice;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.MatrixFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
@@ -50,6 +51,7 @@ import de.unijena.cheminf.mortar.model.util.LogUtil;
 
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
+import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.Property;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
@@ -78,19 +80,23 @@ import java.util.logging.Logger;
 
 /**
  * Controls the clustering part of the main view, so that the {@link MainViewController} only delegates to it: the
- * buttons of the clustering actions in the second action row of the table tabs ("Descriptors" and "Cluster" in the
- * molecules tab, "Cluster" in the fragments, items and descriptors tabs, each followed by the "Cancel" button of the
- * running job), the background job of the clustering (the calculation of the descriptors, a clustering, or a step
- * "Finer" or "Coarser"), the tab "Descriptors" with its CSV export, the tabs "Clustering" (one per source, see
- * {@link ClusteringTabController}), and the clustering settings window.
+ * controls of the clustering actions in the second action row of the table tabs (in the molecules tab the combo box
+ * of the feature choice, see {@link ClusteringFeatureControls}, and "Descriptors"; in the fragments and items tabs the
+ * combo box of their feature choice, which offers the fragment fingerprint, and "Cluster"; in the descriptors tab
+ * "Cluster"; each followed by the "Cancel" button of the running job), the background job of the
+ * clustering (the calculation of the descriptors, a clustering, or a step "Finer" or "Coarser"), the tab "Descriptors"
+ * with its CSV export, the tabs "Clustering" (one per source, see {@link ClusteringTabController}), and the clustering
+ * settings window.
  * <p>
  * "Cluster" clusters with the base value of the resolution scale of the selected algorithm; the source decides the
- * molecules and features: from the molecules tab the selected molecules (as for the fragmentation) with the
- * descriptors and fingerprints of the settings, from the descriptors tab the molecules and the calculated values of that
- * table (its feature matrix, see {@link MatrixFeatureSource}, so that changed settings cannot change them),
- * and from a fragments or items tab the selected molecules that underwent its fragmentation, with the fragment
- * fingerprint of the fragmentation built from these molecules (if switched on in the settings) and the descriptors and
- * fingerprints of the settings. Clustering a source again updates its clustering tab in place.
+ * molecules and features: from the descriptors tab the molecules and the calculated values of that table (its feature
+ * matrix, see {@link MatrixFeatureSource}, so that changed settings cannot change them), and from a fragments or items
+ * tab the selected molecules that underwent its fragmentation, with the features of the feature choice of the
+ * fragments and items tabs (the fragment fingerprint of the fragmentation is built from these molecules). "Descriptors"
+ * in the molecules tab calculates the features of the feature choice of the molecules tab (see
+ * {@link ClusteringService#getFeatureChoice(boolean)}); the molecules tab has no "Cluster", its molecules are clustered
+ * via "Descriptors" and the descriptors tab. Clustering a source again updates its clustering tab in place. The action
+ * buttons are disabled while the feature choice gives no feature.
  * <p>
  * The molecules of a job are assembled in one place, {@link #selectMolecules(List, String)}, in the canonical order of a
  * {@link ClusteringMoleculeSelector} (the import order), so that sorting a table does not change a clustering; every
@@ -181,10 +187,6 @@ public class ClusteringViewController {
      */
     private static final String DESCRIPTORS_CSV_FILE_NAME = "Descriptors";
     /**
-     * Key of the source "molecules tab" of a clustering tab.
-     */
-    private static final String MOLECULES_SOURCE_KEY = "MOLECULES";
-    /**
      * Key of the source "descriptors tab" of a clustering tab.
      */
     private static final String DESCRIPTORS_SOURCE_KEY = "DESCRIPTORS";
@@ -239,6 +241,10 @@ public class ClusteringViewController {
      * CSV export of the descriptor table.
      */
     private final CsvExportRunner descriptorsCsvExportRunner;
+    /**
+     * Creates the combo boxes of the feature choice.
+     */
+    private final ClusteringFeatureControls featureControls;
     //</editor-fold>
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
@@ -262,10 +268,6 @@ public class ClusteringViewController {
      * Button that starts the fragmentation, disabled while a job of this controller runs.
      */
     private Button fragmentationButton;
-    /**
-     * Button that starts the clustering of the selected molecules, in the molecules tab.
-     */
-    private Button moleculesClusterButton;
     /**
      * Tab "Descriptors", null if there is none.
      */
@@ -311,17 +313,18 @@ public class ClusteringViewController {
         this.clusteringTabControllerMap = new LinkedHashMap<>();
         this.isJobRunning = new ReadOnlyBooleanWrapper(this, "isJobRunning", false);
         this.descriptorsCsvExportRunner = new CsvExportRunner(aMainStage, aSettingsContainer, aStatusBarUpdater);
+        this.featureControls = new ClusteringFeatureControls(aClusteringService);
     }
     //</editor-fold>
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
-     * Adds the clustering buttons to the second action row of the given molecules tab: "Descriptors", "Cluster" and the
-     * "Cancel" button of the running job (only visible while a job runs). The given fragmentation button is disabled
-     * while a job of this controller runs, and its disabled state (the fragmentation runs) disables the buttons of this
-     * controller. The current order of the given list is recorded as canonical order of the jobs (see
-     * {@link ClusteringMoleculeSelector}); the molecules tab is created directly after the import, so the list is in
-     * import order.
+     * Adds the clustering controls to the second action row of the given molecules tab: the combo box of the feature
+     * choice of the molecules tab, "Descriptors" (disabled while the choice gives no feature) and the "Cancel" button of
+     * the running job (only visible while a job runs). The given fragmentation button is disabled while a job of this controller runs, and its disabled state
+     * (the fragmentation runs) disables the controls of this controller. The current order of the given list is
+     * recorded as canonical order of the jobs (see {@link ClusteringMoleculeSelector}); the molecules tab is created
+     * directly after the import, so the list is in import order.
      *
      * @param aMoleculesTab molecules tab
      * @param aMoleculeList all molecules in import order; the selected ones are used, like for the fragmentation
@@ -334,26 +337,26 @@ public class ClusteringViewController {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         this.fragmentationButton = Objects.requireNonNull(aFragmentationButton, "Given fragmentation button is null.");
         this.moleculeSelector = new ClusteringMoleculeSelector(aMoleculeList);
+        aMoleculesTab.addNodeToSecondActionRow(this.featureControls.createFeatureChoiceComboBox(false, this.createActionsBlockedBinding()));
+        BooleanBinding tmpNoFeatureBinding = this.featureControls.createNoFeatureBinding(false);
         this.descriptorsButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.descriptorsButton.text"));
-        this.descriptorsButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.moleculesTab.descriptorsButton.tooltip")));
-        this.descriptorsButton.disableProperty().bind(this.isJobRunning.or(aFragmentationButton.disableProperty()));
+        this.descriptorsButton.disableProperty().bind(this.isJobRunning.or(aFragmentationButton.disableProperty()).or(tmpNoFeatureBinding));
         this.descriptorsButton.setOnAction(anEvent -> this.startDescriptorCalculation(aMoleculeList));
-        aMoleculesTab.addNodeToSecondActionRow(this.descriptorsButton);
-        this.moleculesClusterButton = this.createClusterButton(Message.get("ClusteringViewController.clusterButton.tooltip"),
-                () -> this.startClustering(this.selectMolecules(aMoleculeList, null), null, null,
-                        ClusteringViewController.MOLECULES_SOURCE_KEY, Message.get("ClusteringViewController.source.molecules")));
-        aMoleculesTab.addNodeToSecondActionRow(this.moleculesClusterButton);
+        aMoleculesTab.addNodeToSecondActionRow(ClusteringFeatureControls.wrapActionButton(this.descriptorsButton,
+                Message.get("MainTabPane.moleculesTab.descriptorsButton.tooltip"), tmpNoFeatureBinding));
         this.cancelJobButton = this.createCancelJobButton();
         aMoleculesTab.addNodeToSecondActionRow(this.cancelJobButton);
     }
     //
     /**
-     * Adds "Cluster" and the "Cancel" button of the running job to the second action row of the given fragments or
+     * Adds the combo box of the feature choice of the fragments and items tabs, "Cluster" (disabled while the choice
+     * gives no feature) and the "Cancel" button of the running job to the second action row of the given fragments or
      * items tab. "Cluster" clusters the selected molecules of the given list (selection check box of the molecules tab)
-     * that underwent the given fragmentation, in canonical order, with the fragment fingerprint of the fragmentation
-     * built from these molecules (if switched on in the settings), see {@link #selectMolecules(List, String)} and
-     * {@link #startClustering(List, String, FeatureMatrix, String, String)}; if no such molecule exists, a message is
-     * shown. The fragments and the items tab of a fragmentation share one clustering tab.
+     * that underwent the given fragmentation, in canonical order, with the features of the feature choice (a fragment
+     * fingerprint of the fragmentation is built from these molecules), see
+     * {@link #selectMolecules(List, String)} and {@link #startClustering(List, String, FeatureMatrix, String, String)};
+     * if no such molecule exists, a message is shown. The fragments and the items tab of a fragmentation share one
+     * clustering tab.
      *
      * @param aFragmentationTab fragments or items tab of the fragmentation
      * @param aFragmentationName name of the fragmentation
@@ -366,16 +369,20 @@ public class ClusteringViewController {
         Objects.requireNonNull(aFragmentationTab, "Given tab is null.");
         Objects.requireNonNull(aFragmentationName, "Given fragmentation name is null.");
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
-        aFragmentationTab.addNodeToSecondActionRow(this.createClusterButton(
-                Message.get("ClusteringViewController.fragmentationClusterButton.tooltip"),
+        aFragmentationTab.addNodeToSecondActionRow(this.featureControls.createFeatureChoiceComboBox(true, this.createActionsBlockedBinding()));
+        BooleanBinding tmpNoFeatureBinding = this.featureControls.createNoFeatureBinding(true);
+        Button tmpClusterButton = this.createClusterButton(null, tmpNoFeatureBinding,
                 () -> this.startClustering(this.selectMolecules(aMoleculeList, aFragmentationName), aFragmentationName, null,
-                        ClusteringViewController.FRAGMENTATION_SOURCE_KEY_PREFIX + aFragmentationName, aFragmentationName)));
+                        ClusteringViewController.FRAGMENTATION_SOURCE_KEY_PREFIX + aFragmentationName, aFragmentationName));
+        aFragmentationTab.addNodeToSecondActionRow(ClusteringFeatureControls.wrapActionButton(tmpClusterButton,
+                Message.get("ClusteringViewController.fragmentationClusterButton.tooltip"), tmpNoFeatureBinding));
         aFragmentationTab.addNodeToSecondActionRow(this.createCancelJobButton());
     }
     //
     /**
-     * Clusters the given molecules in the background with the current settings and the base value of the resolution
-     * scale of the selected algorithm and shows the result in the clustering tab of the given source, which is created
+     * Clusters the given molecules in the background with the features of the feature choice of the source (of the
+     * fragments and items tabs if a fragmentation is given, otherwise of the molecules tab) or the given matrix, the
+     * current preprocessing settings and the base value of the resolution scale of the selected algorithm and shows the result in the clustering tab of the given source, which is created
      * or updated in place and selected. The molecules are clustered in canonical order (see
      * {@link ClusteringMoleculeSelector}), whatever the order of the given list. The status bar shows the phases of the
      * clustering; a cancelled clustering shows the result of the completed epochs, or leaves the tabs unchanged if there
@@ -383,13 +390,13 @@ public class ClusteringViewController {
      * selected.
      *
      * @param aMoleculeList molecules to cluster, e.g. from {@link #selectMolecules(List, String)}
-     * @param aFragmentationName name of the fragmentation whose fragment fingerprint is used (if switched on in the
-     *                           settings); null for none
-     * @param aFeatureMatrix calculated features to cluster instead of the descriptors and fingerprints of the settings,
+     * @param aFragmentationName name of the fragmentation of the molecules (fragments or items tab), whose fragment
+     *                           fingerprint is used if the feature choice uses it; null for none
+     * @param aFeatureMatrix calculated features to cluster instead of the features of the feature choice,
      *                       e.g. the matrix of the descriptors tab, whose rows must include the given molecules; it is
      *                       used as raw matrix of the clustering (see {@link MatrixFeatureSource}), so neither the
      *                       aromaticity model nor the fingerprint size nor the descriptor selection of the settings can
-     *                       change the values; null for the features of the settings
+     *                       change the values; null for the features of the feature choice
      * @param aSourceKey key of the source, one clustering tab per key
      * @param aSourceDisplayName name of the source shown in the title of the clustering tab
      * @return true if the clustering was started
@@ -411,9 +418,11 @@ public class ClusteringViewController {
                             : "ClusteringViewController.NoFragmentedMolecule.content"));
             return false;
         }
+        //the features of a molecules, fragments or items tab come from the feature choice of its kind of tab
+        boolean tmpIsFragmentation = aFragmentationName != null;
+        FeatureChoice tmpChoice = aFeatureMatrix == null ? this.clusteringService.getFeatureChoice(tmpIsFragmentation) : null;
         boolean tmpHasFeatures = aFeatureMatrix != null ? aFeatureMatrix.getColumnCount() > 0
-                : this.clusteringService.getDescriptorSelection().getSelectedDescriptors().length > 0
-                        || aFragmentationName != null && this.clusteringService.isFragmentFingerprintUsed();
+                : this.clusteringService.hasFeatures(tmpChoice, tmpIsFragmentation);
         if (!tmpHasFeatures) {
             GuiUtil.guiMessageAlert(Alert.AlertType.INFORMATION, Message.get("ClusteringViewController.NoDescriptorSelected.title"),
                     Message.get("ClusteringViewController.NoDescriptorSelected.header"),
@@ -423,7 +432,7 @@ public class ClusteringViewController {
         //the task is a snapshot of the current settings and the selected algorithm, on the canonical order of the molecules
         List<MoleculeDataModel> tmpMolecules = this.getMoleculeSelector().sort(aMoleculeList);
         ClusteringTask tmpClusteringTask = aFeatureMatrix == null
-                ? this.clusteringService.createClusteringTask(tmpMolecules, aFragmentationName, true)
+                ? this.clusteringService.createClusteringTask(tmpMolecules, tmpChoice, aFragmentationName, true)
                 : this.clusteringService.createClusteringTask(tmpMolecules, List.of(new MatrixFeatureSource(aFeatureMatrix)), null);
         Task<ClusteringRun> tmpJob = new Task<>() {
             @Override
@@ -544,11 +553,11 @@ public class ClusteringViewController {
     }
     //
     /**
-     * Calculates the descriptors and fingerprints of the current selection (see the clustering settings) for the
-     * selected molecules of the given list in the background and shows them in the tab "Descriptors", which replaces an
+     * Calculates the descriptors and fingerprints of the feature choice of the molecules tab (see
+     * {@link ClusteringService#getFeatureChoice(boolean)}) for the selected molecules of the given list in the background and shows them in the tab "Descriptors", which replaces an
      * existing one. The calculation runs on the canonical order of the molecules (see {@link #selectMolecules(List, String)}),
      * the tab shows them in the order of the given list. Nothing is started if a job is running; a message is shown if
-     * no molecule or no descriptor is selected.
+     * no molecule is selected or the choice gives no feature.
      *
      * @param aMoleculeList all molecules; the selected ones are used
      * @return true if the calculation was started
@@ -567,7 +576,8 @@ public class ClusteringViewController {
                     Message.get("ClusteringViewController.NoMoleculeSelected.content"));
             return false;
         }
-        if (this.clusteringService.getDescriptorSelection().getSelectedDescriptors().length == 0) {
+        FeatureChoice tmpChoice = this.clusteringService.getFeatureChoice(false);
+        if (!this.clusteringService.hasFeatures(tmpChoice, false)) {
             GuiUtil.guiMessageAlert(Alert.AlertType.INFORMATION, Message.get("ClusteringViewController.NoDescriptorSelected.title"),
                     Message.get("ClusteringViewController.NoDescriptorSelected.header"),
                     Message.get("ClusteringViewController.NoDescriptorSelected.content"));
@@ -575,7 +585,7 @@ public class ClusteringViewController {
         }
         //the task is a snapshot of the current settings
         FeatureCalculationTask tmpFeatureCalculationTask = this.clusteringService.createFeatureCalculationTask(
-                this.selectMolecules(aMoleculeList, null), true);
+                this.selectMolecules(aMoleculeList, null), tmpChoice, true);
         //the job stays running until its thread has ended, see DescriptorJob
         DescriptorJob tmpJob = new DescriptorJob(tmpFeatureCalculationTask, aJob -> Platform.runLater(() -> {
             if (this.isCurrentJob(aJob)) {
@@ -660,7 +670,6 @@ public class ClusteringViewController {
         this.clusteringTabControllerMap.clear();
         this.moleculeSelector = null;
         this.descriptorsButton = null;
-        this.moleculesClusterButton = null;
         this.cancelJobButton = null;
         this.fragmentationButton = null;
         //the cache is locked while a cancelled calculation finishes, so it is cleared in the background
@@ -949,16 +958,22 @@ public class ClusteringViewController {
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
      * Creates a "Cluster" button of standard size that runs the given action; it is disabled while a job of this
-     * controller or the fragmentation runs.
+     * controller or the fragmentation runs and while the given condition is true.
      *
-     * @param aTooltipText tooltip of the button, telling which molecules are clustered
+     * @param aTooltipText tooltip of the button, telling which molecules are clustered; null for none, e.g. if a
+     *                     container shows the tooltip
+     * @param aFurtherDisabledCondition further condition that disables the button, e.g. that no feature is chosen;
+     *                                  null for none
      * @param anAction action that starts the clustering
      * @return new button
      */
-    private Button createClusterButton(String aTooltipText, Runnable anAction) {
+    private Button createClusterButton(String aTooltipText, ObservableBooleanValue aFurtherDisabledCondition, Runnable anAction) {
         Button tmpButton = GuiUtil.getButtonOfStandardSize(Message.get("ClusteringViewController.clusterButton.text"));
-        tmpButton.setTooltip(GuiUtil.createTooltip(aTooltipText));
-        tmpButton.disableProperty().bind(this.createActionsBlockedBinding());
+        if (aTooltipText != null) {
+            tmpButton.setTooltip(GuiUtil.createTooltip(aTooltipText));
+        }
+        tmpButton.disableProperty().bind(aFurtherDisabledCondition == null ? this.createActionsBlockedBinding()
+                : Bindings.or(this.createActionsBlockedBinding(), aFurtherDisabledCondition));
         tmpButton.setOnAction(anEvent -> anAction.run());
         return tmpButton;
     }
@@ -1052,7 +1067,7 @@ public class ClusteringViewController {
         tmpCsvButton.setOnAction(anEvent -> this.exportDescriptorsCsv(tmpTableView));
         tmpTab.addNodeToFirstActionRow(tmpCsvButton);
         //second action row: clustering of exactly the molecules and values of this table
-        tmpTab.addNodeToSecondActionRow(this.createClusterButton(Message.get("ClusteringViewController.descriptorsClusterButton.tooltip"),
+        tmpTab.addNodeToSecondActionRow(this.createClusterButton(Message.get("ClusteringViewController.descriptorsClusterButton.tooltip"), null,
                 () -> this.startClustering(aFeatureMatrix.getMolecules(), null, aFeatureMatrix,
                         ClusteringViewController.DESCRIPTORS_SOURCE_KEY, Message.get("ClusteringViewController.source.descriptors"))));
         tmpTab.addNodeToSecondActionRow(this.createCancelJobButton());

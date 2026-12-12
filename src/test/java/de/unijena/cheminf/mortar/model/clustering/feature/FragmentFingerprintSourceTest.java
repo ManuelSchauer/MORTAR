@@ -129,6 +129,175 @@ class FragmentFingerprintSourceTest {
     }
     //
     /**
+     * Creates the test molecules of the limits: ten fragmented molecules and one without fragmentation (not counted
+     * for the shares). "O" (one heavy atom) occurs in 10 molecules, "C(=O)O" in 9, "c1ccccc1" in 5, "CC" in 3, "N" and
+     * "*C" (one heavy atom besides the pseudo atom) in 2, "S" in 1.
+     *
+     * @return test molecules
+     */
+    private static List<MoleculeDataModel> createLimitMolecules() {
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            Map<String, Integer> tmpFrequencies = new HashMap<>();
+            tmpFrequencies.put("O", 1);
+            if (i < 9) {
+                tmpFrequencies.put("C(=O)O", 2);
+            }
+            if (i < 5) {
+                tmpFrequencies.put("c1ccccc1", 1);
+            }
+            if (i < 3) {
+                tmpFrequencies.put("CC", 1);
+            }
+            if (i < 2) {
+                tmpFrequencies.put("N", 1);
+            } else if (i < 4) {
+                tmpFrequencies.put("*C", 1);
+            }
+            if (i == 9) {
+                tmpFrequencies.put("S", 1);
+            }
+            tmpMolecules.add(FragmentFingerprintSourceTest.createMolecule("m" + i, tmpFrequencies));
+        }
+        tmpMolecules.add(FragmentFingerprintSourceTest.createMolecule("unfragmented", null));
+        return tmpMolecules;
+    }
+    //
+    /**
+     * Calculates the fingerprint of the limit molecules with the given limits.
+     *
+     * @param aLimits limits of the dictionary
+     * @return source after the calculation
+     */
+    private static FragmentFingerprintSource calculateWithLimits(FragmentFingerprintSource.Limits aLimits) {
+        FragmentFingerprintSource tmpSource = new FragmentFingerprintSource(FragmentFingerprintSourceTest.FRAGMENTATION_NAME, FeatureType.COUNT,
+                aLimits);
+        Assertions.assertNull(tmpSource.getLastDictionaryStatistics());
+        FeatureMatrix tmpMatrix = tmpSource.calculate(FragmentFingerprintSourceTest.createLimitMolecules(), () -> false);
+        Assertions.assertEquals(tmpSource.getLastDictionaryStatistics().numberOfColumns(), tmpMatrix.getColumnCount());
+        return tmpSource;
+    }
+    //
+    /**
+     * Returns the column names of the fingerprint of the limit molecules with the given limits.
+     *
+     * @param aLimits limits of the dictionary
+     * @return column names in column order
+     */
+    private static List<String> getColumnNames(FragmentFingerprintSource.Limits aLimits) {
+        return new FragmentFingerprintSource(FragmentFingerprintSourceTest.FRAGMENTATION_NAME, FeatureType.COUNT, aLimits)
+                .calculate(FragmentFingerprintSourceTest.createLimitMolecules(), () -> false).getColumns().stream().map(FeatureColumn::name).toList();
+    }
+    //
+    /**
+     * Tests the dictionary without limits (only the absolute minimum frequency) and its statistics; the molecule without
+     * fragmentation is not counted.
+     */
+    @Test
+    void testNoLimits() {
+        Assertions.assertEquals(List.of("O", "C(=O)O", "c1ccccc1", "CC", "*C", "N"),
+                FragmentFingerprintSourceTest.getColumnNames(FragmentFingerprintSource.Limits.NONE));
+        FragmentFingerprintSource.DictionaryStatistics tmpStatistics = FragmentFingerprintSourceTest.calculateWithLimits(
+                FragmentFingerprintSource.Limits.NONE).getLastDictionaryStatistics();
+        Assertions.assertEquals(new FragmentFingerprintSource.DictionaryStatistics(FragmentFingerprintSource.Limits.NONE, 10, 7, 0, 1, 0, 0, 0, 6),
+                tmpStatistics);
+    }
+    //
+    /**
+     * Tests the maximum share: a fragment in more than the share of the fragmented molecules is dropped, one in exactly
+     * the share is kept, and 1 drops none.
+     */
+    @Test
+    void testMaximumShare() {
+        FragmentFingerprintSource.Limits tmpLimits = new FragmentFingerprintSource.Limits(0.9, 0.0, Integer.MAX_VALUE, 1);
+        Assertions.assertEquals(List.of("C(=O)O", "c1ccccc1", "CC", "*C", "N"), FragmentFingerprintSourceTest.getColumnNames(tmpLimits));
+        Assertions.assertEquals(1, FragmentFingerprintSourceTest.calculateWithLimits(tmpLimits).getLastDictionaryStatistics().droppedByMaximumShare());
+        Assertions.assertEquals(List.of("c1ccccc1", "CC", "*C", "N"),
+                FragmentFingerprintSourceTest.getColumnNames(new FragmentFingerprintSource.Limits(0.8, 0.0, Integer.MAX_VALUE, 1)));
+    }
+    //
+    /**
+     * Tests the minimum share: a fragment in less than the share of the fragmented molecules (the molecule without
+     * fragmentation does not count) is dropped, one in exactly the share is kept, and the absolute minimum of two
+     * molecules applies in addition and first.
+     */
+    @Test
+    void testMinimumShare() {
+        //2 of the 10 fragmented molecules are exactly 20 %
+        Assertions.assertEquals(List.of("O", "C(=O)O", "c1ccccc1", "CC", "*C", "N"),
+                FragmentFingerprintSourceTest.getColumnNames(new FragmentFingerprintSource.Limits(1.0, 0.2, Integer.MAX_VALUE, 1)));
+        FragmentFingerprintSource.Limits tmpLimits = new FragmentFingerprintSource.Limits(1.0, 0.25, Integer.MAX_VALUE, 1);
+        Assertions.assertEquals(List.of("O", "C(=O)O", "c1ccccc1", "CC"), FragmentFingerprintSourceTest.getColumnNames(tmpLimits));
+        FragmentFingerprintSource.DictionaryStatistics tmpStatistics = FragmentFingerprintSourceTest.calculateWithLimits(tmpLimits)
+                .getLastDictionaryStatistics();
+        Assertions.assertEquals(1, tmpStatistics.droppedByMinimumFrequency());
+        Assertions.assertEquals(2, tmpStatistics.droppedByMinimumShare());
+    }
+    //
+    /**
+     * Tests the maximum number of fragments: the most frequent ones are kept, equally frequent ones in the order of
+     * their SMILES codes.
+     */
+    @Test
+    void testMaximumNumber() {
+        FragmentFingerprintSource.Limits tmpLimits = new FragmentFingerprintSource.Limits(1.0, 0.0, 2, 1);
+        Assertions.assertEquals(List.of("O", "C(=O)O"), FragmentFingerprintSourceTest.getColumnNames(tmpLimits));
+        Assertions.assertEquals(4, FragmentFingerprintSourceTest.calculateWithLimits(tmpLimits).getLastDictionaryStatistics().droppedByMaximumNumber());
+        //"*C" and "N" occur in two molecules each, "*C" comes first by its SMILES code
+        Assertions.assertEquals(List.of("O", "C(=O)O", "c1ccccc1", "CC", "*C"),
+                FragmentFingerprintSourceTest.getColumnNames(new FragmentFingerprintSource.Limits(1.0, 0.0, 5, 1)));
+    }
+    //
+    /**
+     * Tests the minimum number of heavy atoms: hydrogen and pseudo atoms are not counted, 1 drops none, and a fragment
+     * is counted for this limit before the frequency limits.
+     */
+    @Test
+    void testMinimumNumberOfHeavyAtoms() {
+        Assertions.assertEquals(1, FragmentFingerprintSource.countHeavyAtoms("O"));
+        Assertions.assertEquals(1, FragmentFingerprintSource.countHeavyAtoms("*C"));
+        Assertions.assertEquals(1, FragmentFingerprintSource.countHeavyAtoms("[H]O[H]"));
+        Assertions.assertEquals(6, FragmentFingerprintSource.countHeavyAtoms("c1ccccc1"));
+        Assertions.assertEquals(0, FragmentFingerprintSource.countHeavyAtoms("[H][H]"));
+        Assertions.assertEquals(-1, FragmentFingerprintSource.countHeavyAtoms("C1CC"));
+        FragmentFingerprintSource.Limits tmpLimits = new FragmentFingerprintSource.Limits(1.0, 0.0, Integer.MAX_VALUE, 2);
+        Assertions.assertEquals(List.of("C(=O)O", "c1ccccc1", "CC"), FragmentFingerprintSourceTest.getColumnNames(tmpLimits));
+        FragmentFingerprintSource.DictionaryStatistics tmpStatistics = FragmentFingerprintSourceTest.calculateWithLimits(tmpLimits)
+                .getLastDictionaryStatistics();
+        //"S" occurs in a single molecule but is counted for the heavy atoms, the first limit
+        Assertions.assertEquals(4, tmpStatistics.droppedByHeavyAtoms());
+        Assertions.assertEquals(0, tmpStatistics.droppedByMinimumFrequency());
+        Assertions.assertEquals(List.of("c1ccccc1"),
+                FragmentFingerprintSourceTest.getColumnNames(new FragmentFingerprintSource.Limits(1.0, 0.0, Integer.MAX_VALUE, 4)));
+    }
+    //
+    /**
+     * Tests the combination of all limits and their order: heavy atoms, minimum frequency and share, maximum share,
+     * maximum number (the maximum number applies to the fragments within the shares); and the validation of the limits.
+     */
+    @Test
+    void testCombinationAndOrderOfLimits() {
+        FragmentFingerprintSource.Limits tmpLimits = new FragmentFingerprintSource.Limits(0.9, 0.25, 2, 2);
+        Assertions.assertEquals(List.of("C(=O)O", "c1ccccc1"), FragmentFingerprintSourceTest.getColumnNames(tmpLimits));
+        Assertions.assertEquals(new FragmentFingerprintSource.DictionaryStatistics(tmpLimits, 10, 7, 4, 0, 0, 0, 1, 2),
+                FragmentFingerprintSourceTest.calculateWithLimits(tmpLimits).getLastDictionaryStatistics());
+        //the maximum share drops "O" before the maximum number keeps the two most frequent fragments
+        FragmentFingerprintSource.Limits tmpShareAndNumber = new FragmentFingerprintSource.Limits(0.9, 0.0, 2, 1);
+        Assertions.assertEquals(List.of("C(=O)O", "c1ccccc1"), FragmentFingerprintSourceTest.getColumnNames(tmpShareAndNumber));
+        Assertions.assertEquals(new FragmentFingerprintSource.DictionaryStatistics(tmpShareAndNumber, 10, 7, 0, 1, 0, 1, 3, 2),
+                FragmentFingerprintSourceTest.calculateWithLimits(tmpShareAndNumber).getLastDictionaryStatistics());
+        //"O" exceeds the maximum share and has too few heavy atoms: counted for the heavy atoms
+        FragmentFingerprintSource.Limits tmpShareAndAtoms = new FragmentFingerprintSource.Limits(0.9, 0.0, Integer.MAX_VALUE, 2);
+        Assertions.assertEquals(0, FragmentFingerprintSourceTest.calculateWithLimits(tmpShareAndAtoms).getLastDictionaryStatistics().droppedByMaximumShare());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new FragmentFingerprintSource.Limits(0.0, 0.0, 1, 1));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new FragmentFingerprintSource.Limits(1.1, 0.0, 1, 1));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new FragmentFingerprintSource.Limits(1.0, -0.1, 1, 1));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new FragmentFingerprintSource.Limits(1.0, 0.0, 0, 1));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new FragmentFingerprintSource.Limits(1.0, 0.0, 1, 0));
+        Assertions.assertThrows(NullPointerException.class, () -> new FragmentFingerprintSource("x", FeatureType.BIT, null));
+    }
+    //
+    /**
      * Tests that the calculation is cancelled.
      */
     @Test

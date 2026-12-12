@@ -125,7 +125,7 @@ class ClusteringServiceTest {
         Assertions.assertEquals(List.of(tmpService.electronDonationModelProperty(), tmpService.cycleFinderProperty()),
                 tmpService.aromaticitySettingsProperties());
         Assertions.assertEquals(tmpService.aromaticitySettingsProperties(), tmpService.settingsProperties());
-        Assertions.assertEquals(DescriptorPresetOption.FAST.name(), tmpService.getDescriptorSelection().descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorPresetOption.COMPOSITION.name(), tmpService.getDescriptorSelection().descriptorPresetKeyProperty().get());
         Assertions.assertTrue(tmpService.getSettingsDirectoryPath().endsWith(java.io.File.separator));
         for (List<Property<?>> tmpList : List.of(tmpService.settingsProperties(), tmpService.getDescriptorSelection().settingsProperties())) {
             for (Property<?> tmpSetting : tmpList) {
@@ -146,11 +146,11 @@ class ClusteringServiceTest {
         ClusteringService tmpService = this.createService();
         //nothing persisted yet: the defaults stay
         tmpService.reloadSettings();
-        Assertions.assertEquals(DescriptorPresetOption.FAST.name(), tmpService.getDescriptorSelection().descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorPresetOption.COMPOSITION.name(), tmpService.getDescriptorSelection().descriptorPresetKeyProperty().get());
         tmpService.electronDonationModelProperty().set(IMoleculeFragmenter.ElectronDonationModelOption.CDK);
         tmpService.cycleFinderProperty().set(IMoleculeFragmenter.CycleFinderOption.RELEVANT);
         DescriptorSelection tmpSelection = tmpService.getDescriptorSelection();
-        tmpSelection.selectDescriptorPreset(DescriptorPresetOption.BASIC.name());
+        tmpSelection.selectDescriptorPreset(DescriptorPresetOption.CORE.name());
         tmpSelection.setDescriptorSelected(Descriptor.CHI_PATH, true);
         tmpSelection.setDescriptorSelected(Descriptor.TPSA, false);
         tmpSelection.circularFingerprintProperty().set(true);
@@ -186,10 +186,33 @@ class ClusteringServiceTest {
         tmpThird.restoreDefaultSettings();
         Assertions.assertEquals(IMoleculeFragmenter.ElectronDonationModelOption.DAYLIGHT, tmpThird.getElectronDonationModelOption());
         Assertions.assertEquals(IMoleculeFragmenter.CycleFinderOption.CDK_AROMATIC_SET, tmpThird.getCycleFinderOption());
-        Assertions.assertEquals(DescriptorPresetOption.FAST.name(), tmpThird.getDescriptorSelection().descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorPresetOption.COMPOSITION.name(), tmpThird.getDescriptorSelection().descriptorPresetKeyProperty().get());
         Assertions.assertEquals(1024, tmpThird.getDescriptorSelection().getCircularFingerprintSize());
         Assertions.assertFalse(tmpThird.getDescriptorSelection().pubChemFingerprintProperty().get());
         Assertions.assertNotNull(tmpThird.getDescriptorSelection().getDescriptorPreset(tmpKey));
+    }
+    //
+    /**
+     * Tests that a persisted descriptor preset that no longer exists ("Basic" of an earlier version, persisted with its
+     * check boxes) is replaced by the default preset with its descriptors after a reload.
+     *
+     * @throws Exception if the settings file cannot be written
+     */
+    @Test
+    void testRemovedPersistedPresetFallsBackToDefault() throws Exception {
+        List<Property<?>> tmpSelectionFile = new ArrayList<>();
+        tmpSelectionFile.add(new SimpleStringProperty(this, "Descriptor preset setting", "BASIC"));
+        for (Descriptor tmpDescriptor : new Descriptor[] {Descriptor.MOLECULAR_WEIGHT, Descriptor.ATOM_COUNT_HEAVY, Descriptor.FRAGMENT_COMPLEXITY}) {
+            tmpSelectionFile.add(new SimpleBooleanProperty(this, DescriptorSelection.getDescriptorSettingName(tmpDescriptor), true));
+        }
+        tmpSelectionFile.add(new SimpleBooleanProperty(this, DescriptorSelection.getDescriptorSettingName(Descriptor.TPSA), false));
+        PreferenceUtil.translateJavaFxPropertiesToPreferences(tmpSelectionFile, this.tempDirectory.toString() + java.io.File.separator
+                + ClusteringService.DESCRIPTOR_SELECTION_FILE_NAME + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION).writeRepresentation();
+        ClusteringService tmpService = this.createService();
+        tmpService.reloadSettings();
+        DescriptorSelection tmpSelection = tmpService.getDescriptorSelection();
+        Assertions.assertEquals(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name(), tmpSelection.descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorPresetOption.COMPOSITION_DESCRIPTORS, Set.of(tmpSelection.getSelectedNonFingerprintDescriptors()));
     }
     //
     /**
@@ -248,20 +271,27 @@ class ClusteringServiceTest {
         ClusteringService tmpService = this.createService();
         Assertions.assertTrue(tmpService.isFragmentFingerprintUsed());
         Assertions.assertEquals(FeatureType.COUNT, tmpService.getFragmentFingerprintType());
-        Assertions.assertEquals(CountTransformationOption.LOG1P, tmpService.countTransformationProperty().get());
+        Assertions.assertEquals(CountTransformationOption.NONE, tmpService.countTransformationProperty().get());
         Assertions.assertEquals(ContinuousTransformationOption.WINSORIZE, tmpService.continuousTransformationProperty().get());
         Assertions.assertFalse(tmpService.correlationFilterProperty().get());
         Assertions.assertEquals(0.95, tmpService.correlationThresholdProperty().get());
         Assertions.assertEquals(CorrelationMethodOption.SPEARMAN, tmpService.correlationMethodProperty().get());
         Assertions.assertEquals(0.1, tmpService.maximumNaNFractionProperty().get());
-        Assertions.assertEquals(List.of(tmpService.fragmentFingerprintProperty(), tmpService.fragmentFingerprintTypeProperty()),
+        Assertions.assertEquals(1.0, tmpService.fragmentMaximumMoleculeShareProperty().get());
+        Assertions.assertEquals(0.0, tmpService.fragmentMinimumMoleculeShareProperty().get());
+        Assertions.assertEquals(512, tmpService.fragmentMaximumNumberProperty().get());
+        Assertions.assertEquals(1, tmpService.fragmentMinimumNumberOfHeavyAtomsProperty().get());
+        Assertions.assertEquals(new FragmentFingerprintSource.Limits(1.0, 0.0, 512, 1), tmpService.getFragmentFingerprintLimits());
+        Assertions.assertEquals(List.of(tmpService.fragmentFingerprintProperty(), tmpService.fragmentFingerprintTypeProperty(),
+                        tmpService.fragmentMaximumMoleculeShareProperty(), tmpService.fragmentMinimumMoleculeShareProperty(),
+                        tmpService.fragmentMaximumNumberProperty(), tmpService.fragmentMinimumNumberOfHeavyAtomsProperty()),
                 tmpService.fragmentFingerprintSettingsProperties());
         Assertions.assertEquals(List.of(tmpService.countTransformationProperty(), tmpService.continuousTransformationProperty()),
                 tmpService.transformationSettingsProperties());
         Assertions.assertEquals(List.of(tmpService.correlationFilterProperty(), tmpService.correlationThresholdProperty(),
                 tmpService.correlationMethodProperty()), tmpService.featureFilterSettingsProperties());
         Assertions.assertEquals(List.of(tmpService.maximumNaNFractionProperty()), tmpService.advancedFeatureFilterSettingsProperties());
-        Assertions.assertEquals(8, tmpService.featureSettingsProperties().size());
+        Assertions.assertEquals(12, tmpService.featureSettingsProperties().size());
         Assertions.assertEquals(List.of(tmpService.selectedAlgorithmNameProperty(), tmpService.openOverviewAfterClusteringProperty()),
                 tmpService.clusteringSettingsProperties());
         Assertions.assertTrue(tmpService.isOverviewOpenedAfterClustering());
@@ -378,7 +408,7 @@ class ClusteringServiceTest {
         Assertions.assertEquals(0.1, tmpEuclid.convergenceThresholdProperty().get());
         Assertions.assertEquals(1, ((AbstractArt2aClustering) tmpService.getAlgorithm(Art2aCosineClustering.ALGORITHM_NAME)).randomSeedProperty().get());
         Assertions.assertEquals(0.5, tmpService.maximumNaNFractionProperty().get());
-        Assertions.assertEquals(CountTransformationOption.LOG1P, tmpService.countTransformationProperty().get());
+        Assertions.assertEquals(ClusteringService.COUNT_TRANSFORMATION_OPTION_DEFAULT, tmpService.countTransformationProperty().get());
     }
     //
     /**
@@ -418,8 +448,21 @@ class ClusteringServiceTest {
         Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpTask.getAlgorithmName());
         ClusteringRun tmpRun = tmpTask.call();
         Assertions.assertEquals(6, tmpRun.getResult().getRowCount());
+        //with the defaults (no share limits) every fragment that occurs in at least two molecules is used
         Assertions.assertEquals(List.of("C", "C(=O)O", "CO", "c1ccccc1"), tmpRun.getRawMatrix().getColumns().subList(0, 4).stream()
                 .map(FeatureColumn::name).toList());
+        Assertions.assertEquals(0, tmpRun.getFragmentDictionaryStatistics().droppedByMaximumShare());
+        //"C" occurs in every molecule, more than a maximum share of 90 %
+        tmpService.fragmentMaximumMoleculeShareProperty().set(0.9);
+        ClusteringRun tmpLimitedRun = tmpService.createClusteringTask(tmpMolecules, "Frag", false).call();
+        Assertions.assertEquals(List.of("C(=O)O", "CO", "c1ccccc1"), tmpLimitedRun.getRawMatrix().getColumns().subList(0, 3).stream()
+                .map(FeatureColumn::name).toList());
+        FragmentFingerprintSource.DictionaryStatistics tmpStatistics = tmpLimitedRun.getFragmentDictionaryStatistics();
+        Assertions.assertEquals(6, tmpStatistics.numberOfFragmentedMolecules());
+        Assertions.assertEquals(4, tmpStatistics.numberOfFragments());
+        Assertions.assertEquals(1, tmpStatistics.droppedByMaximumShare());
+        Assertions.assertEquals(3, tmpStatistics.numberOfColumns());
+        Assertions.assertSame(tmpStatistics, tmpLimitedRun.withResult(tmpLimitedRun.getResult()).getFragmentDictionaryStatistics());
         Assertions.assertEquals(FeatureKind.FRAGMENT, tmpRun.getPreparedMatrix().getColumn(0).kind());
         Assertions.assertEquals(Art2aEuclidClustering.ALGORITHM_NAME, tmpRun.getAlgorithmName());
         ResolutionStepTask tmpStepTask = tmpService.createResolutionStepTask(tmpRun, StepDirection.FINER);

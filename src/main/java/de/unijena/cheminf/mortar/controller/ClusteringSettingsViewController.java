@@ -92,14 +92,18 @@ import java.util.logging.Logger;
  *     collapsed section "Advanced" the aromaticity model of the descriptor calculation and, last, the descriptor preset
  *     (built-in and own presets) with "Save as..." and "Delete" above one row with a toggle switch per descriptor (a
  *     change of a toggle switches the preset to custom).</li>
- *     <li>"Features": the fragment fingerprint (on/off, type), the transformations of the count and continuous
- *     features, the correlation filter (on/off, threshold, coefficient) and, under "Advanced", the maximum fraction of
- *     missing values.</li>
+ *     <li>"Features": the fragment fingerprint (on/off, type, limits of its dictionary: maximum and minimum share of
+ *     the molecules, maximum number of fragments, minimum number of heavy atoms), the transformations of the count
+ *     and continuous features, the correlation filter (on/off, threshold, coefficient) and, under "Advanced", the
+ *     maximum fraction of missing values.</li>
  *     <li>"Clustering": the algorithm, the switch that opens the overview of the cluster representatives after a
  *     clustering and, under "Advanced", the settings of every available algorithm, each in a section of its own titled
  *     with the display name of the algorithm (an algorithm added to the clustering service appears without a change of
  *     this class).</li>
  * </ul>
+ * The descriptor selection, the fingerprint switches and the fragment fingerprint switch define the features of the entry
+ * "As in settings" of the feature choice beside "Descriptors" and "Cluster" (see {@link ClusteringFeatureControls});
+ * "Apply" after a change of one of them switches both feature choices to "As in settings".
  * "Default" restores only the settings of the selected tab. The settings take effect for the next "Cluster"; a
  * clustering tab keeps the algorithm and preprocessing of its run for "Finer" and "Coarser".
  * Further tabs are added in {@link #openClusteringSettingsView()} via
@@ -272,7 +276,13 @@ public class ClusteringSettingsViewController {
         this.clusteringSettingsViewStage.setOnCloseRequest(anEvent -> this.restoreRecentValues());
         //nothing of the closed window stays reachable from the long-lived settings
         this.clusteringSettingsViewStage.setOnHidden(anEvent -> this.removeListenersFromSettings());
-        this.settingsView.getApplyButton().setOnAction(anEvent -> this.clusteringSettingsViewStage.close());
+        this.settingsView.getApplyButton().setOnAction(anEvent -> {
+            //what was just set is what the bar uses
+            if (this.isFeatureSelectionChanged()) {
+                this.clusteringService.useSettingsForFeatureChoices();
+            }
+            this.clusteringSettingsViewStage.close();
+        });
         this.settingsView.getCancelButton().setOnAction(anEvent -> {
             this.restoreRecentValues();
             this.clusteringSettingsViewStage.close();
@@ -283,6 +293,26 @@ public class ClusteringSettingsViewController {
                 tmpDefaultAction.run();
             }
         });
+    }
+    //
+    /**
+     * Returns whether the features of "As in settings" were changed since the window was opened: the descriptor preset,
+     * a descriptor switch, a fingerprint switch (circular, MACCS, PubChem) or the switch of the fragment fingerprint.
+     *
+     * @return true if one of these settings has another value than when the window was opened
+     */
+    private boolean isFeatureSelectionChanged() {
+        DescriptorSelection tmpSelection = this.clusteringService.getDescriptorSelection();
+        List<Property<?>> tmpSettings = new ArrayList<>(List.of(tmpSelection.descriptorPresetKeyProperty(),
+                tmpSelection.circularFingerprintProperty(), tmpSelection.maccsFingerprintProperty(), tmpSelection.pubChemFingerprintProperty(),
+                this.clusteringService.fragmentFingerprintProperty()));
+        tmpSettings.addAll(tmpSelection.descriptorSelectionSettingsProperties());
+        for (Property<?> tmpSetting : tmpSettings) {
+            if (!Objects.equals(this.recentValueMap.get(tmpSetting), tmpSetting.getValue())) {
+                return true;
+            }
+        }
+        return false;
     }
     //
     /**

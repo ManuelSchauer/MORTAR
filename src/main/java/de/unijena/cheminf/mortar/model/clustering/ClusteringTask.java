@@ -29,6 +29,7 @@ import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
+import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
 import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
@@ -138,6 +139,10 @@ public class ClusteringTask implements Callable<ClusteringRun> {
      */
     private final FeatureCalculationTask featureCalculationTask;
     /**
+     * Feature sources in column order.
+     */
+    private final List<IFeatureSource> featureSourceList;
+    /**
      * Preprocessing settings.
      */
     private final FeaturePreprocessing preprocessing;
@@ -190,6 +195,7 @@ public class ClusteringTask implements Callable<ClusteringRun> {
     public ClusteringTask(List<MoleculeDataModel> aMoleculeList, List<IFeatureSource> aFeatureSourceList, FeaturePreprocessing aPreprocessing,
                           IClusteringAlgorithm anAlgorithm, String aFragmentationName) throws NullPointerException, IllegalArgumentException {
         this.featureCalculationTask = new FeatureCalculationTask(aMoleculeList, aFeatureSourceList);
+        this.featureSourceList = List.copyOf(aFeatureSourceList);
         this.moleculeList = this.featureCalculationTask.getMoleculeList();
         if (this.moleculeList.isEmpty()) {
             throw new IllegalArgumentException("No molecules to cluster.");
@@ -239,7 +245,8 @@ public class ClusteringTask implements Callable<ClusteringRun> {
             RunClustering tmpClustering = RunClustering.create(this.algorithm, tmpRawMatrix, tmpFilterResult.filteredMatrix());
             ClusteringResult tmpResult = tmpClustering.cluster(this.algorithm.getResolutionScale().getBaseValue(), this::isCancelledOrInterrupted);
             ClusteringRun tmpRun = new ClusteringRun(tmpRawMatrix, tmpFilterResult.filteredMatrix(), tmpFilterResult.removedFeatures(),
-                    tmpFilterResult.untransformedColumns(), this.preprocessing, this.algorithm, this.fragmentationName, tmpResult);
+                    tmpFilterResult.untransformedColumns(), this.preprocessing, this.algorithm, this.fragmentationName,
+                    this.getFragmentDictionaryStatistics(), tmpResult);
             tmpRun.adoptClustering(tmpClustering);
             this.updateProgress(1.0);
             this.setPhase(Phase.FINISHED);
@@ -336,6 +343,21 @@ public class ClusteringTask implements Callable<ClusteringRun> {
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Returns the numbers of the dictionary of the fragment fingerprint among the feature sources, after the features
+     * were calculated.
+     *
+     * @return dictionary statistics, null if there is no fragment fingerprint source
+     */
+    private FragmentFingerprintSource.DictionaryStatistics getFragmentDictionaryStatistics() {
+        for (IFeatureSource tmpSource : this.featureSourceList) {
+            if (tmpSource instanceof FragmentFingerprintSource tmpFragmentSource) {
+                return tmpFragmentSource.getLastDictionaryStatistics();
+            }
+        }
+        return null;
+    }
+    //
     /**
      * Returns whether the task was cancelled or the current thread was interrupted.
      *
