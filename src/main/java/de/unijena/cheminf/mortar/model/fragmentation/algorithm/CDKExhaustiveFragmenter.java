@@ -29,6 +29,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.io.Importer;
 import de.unijena.cheminf.mortar.model.util.BasicDefinitions;
+import de.unijena.cheminf.mortar.model.util.ChemUtil;
 import de.unijena.cheminf.mortar.model.util.CollectionUtil;
 import de.unijena.cheminf.mortar.model.util.IDisplayEnum;
 import de.unijena.cheminf.mortar.model.util.SimpleIDisplayEnumConstantProperty;
@@ -44,9 +45,11 @@ import org.openscience.cdk.smiles.SmilesGenerator;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -694,6 +697,17 @@ public class CDKExhaustiveFragmenter implements IMoleculeFragmenter {
         this.preserveStereoSetting.set(CDKExhaustiveFragmenter.DEFAULT_PRESERVE_STEREO_INFO);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * The CDK ExhaustiveFragmenter returns each fragment only once, but it identifies the fragments by SMILES codes
+     * whose canonical atom order can depend on the order of the atoms in the fragment, so that one compound can be
+     * returned twice, e.g. the allyl radical of hexa-1,5-diene ("C=CCCC=C") with unsaturated fragments, once from each
+     * end of the molecule. The returned fragments are therefore de-duplicated again with the unique SMILES codes of
+     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean)} (with stereochemistry, like the SMILES generator of
+     * the CDK fragmenter): of fragments with the same SMILES code, only the first one is kept, and the order of the
+     * fragments is kept. Fragments whose SMILES code cannot be created are kept.
+     */
     @Override
     public List<IAtomContainer> fragmentMolecule(IAtomContainer aMolecule) throws NullPointerException, IllegalArgumentException, CloneNotSupportedException {
         //<editor-fold desc="Parameter tests">
@@ -710,7 +724,16 @@ public class CDKExhaustiveFragmenter implements IMoleculeFragmenter {
             throw new IllegalArgumentException("An error occurred during fragmentation of molecule "
                     + aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY), anException);
         }
-        return List.of(this.cdkEFInstance.getFragmentsAsContainers());
+        IAtomContainer[] tmpFragments = this.cdkEFInstance.getFragmentsAsContainers();
+        Set<String> tmpUniqueSmilesSet = new HashSet<>(CollectionUtil.calculateInitialHashCollectionCapacity(tmpFragments.length));
+        List<IAtomContainer> tmpUniqueFragmentList = new ArrayList<>(tmpFragments.length);
+        for (IAtomContainer tmpFragment : tmpFragments) {
+            String tmpUniqueSmiles = ChemUtil.createUniqueSmiles(tmpFragment, true);
+            if (tmpUniqueSmiles == null || tmpUniqueSmilesSet.add(tmpUniqueSmiles)) {
+                tmpUniqueFragmentList.add(tmpFragment);
+            }
+        }
+        return List.copyOf(tmpUniqueFragmentList);
     }
 
     /**
