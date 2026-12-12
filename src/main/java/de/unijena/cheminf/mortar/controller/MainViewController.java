@@ -336,6 +336,17 @@ public class MainViewController {
         this.mainView.getMainMenuBar().getItemsExportToPDFMenuItem().addEventHandler(
                 EventType.ROOT,
                 anEvent -> this.exportFile(Exporter.ExportTypes.ITEM_PDF_FILE));
+        //clustering data: enabled while there is a descriptors or clustering tab, which also enables the export menu
+        this.mainView.getMainMenuBar().getClusteringDataExportMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openClusteringDataExportView());
+        this.mainView.getMainMenuBar().getClusteringDataExportMenuItem().disableProperty().bind(
+                this.clusteringViewController.hasExportableDataProperty().not());
+        this.clusteringViewController.hasExportableDataProperty().addListener((anObservable, anOldValue, aNewValue) -> {
+            if (aNewValue) {
+                this.mainView.getMainMenuBar().getExportMenu().setDisable(false);
+            }
+        });
         //</editor-fold>
         this.mainView.getMainMenuBar().getFragmentationSettingsMenuItem().addEventHandler(
                 EventType.ROOT,

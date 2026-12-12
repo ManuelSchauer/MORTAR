@@ -340,6 +340,15 @@ public class ClusteringTask implements Callable<ClusteringRun> {
     public String getAlgorithmName() {
         return this.algorithm.getName();
     }
+    //
+    /**
+     * Returns the feature sources of the task in column order, e.g. to describe the features of the run in an export.
+     *
+     * @return unmodifiable list of feature sources
+     */
+    public List<IFeatureSource> getFeatureSources() {
+        return this.featureSourceList;
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">

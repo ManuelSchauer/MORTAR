@@ -43,6 +43,7 @@ import de.unijena.cheminf.mortar.model.clustering.FeatureCalculationTask;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureChoice;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureSetup;
 import de.unijena.cheminf.mortar.model.clustering.feature.MatrixFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.io.FeatureMatrixCsvTable;
@@ -56,6 +57,7 @@ import javafx.beans.property.Property;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.value.ObservableBooleanValue;
+import javafx.collections.ListChangeListener;
 import javafx.concurrent.Task;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -85,8 +87,11 @@ import java.util.logging.Logger;
  * combo box of their feature choice, which offers the fragment fingerprint, and "Cluster"; in the descriptors tab
  * "Cluster"; each followed by the "Cancel" button of the running job), the background job of the
  * clustering (the calculation of the descriptors, a clustering, or a step "Finer" or "Coarser"), the tab "Descriptors"
- * with its CSV export, the tabs "Clustering" (one per source, see {@link ClusteringTabController}), and the clustering
- * settings window.
+ * with its CSV export, the tabs "Clustering" (one per source, see {@link ClusteringTabController}), the clustering
+ * settings window, and the export of the clustering data (File &gt; Export, see
+ * {@link ClusteringDataExportViewController}), which is possible while the descriptors tab or a clustering tab exists
+ * (see {@link #hasExportableDataProperty()}). The description of the features of the descriptors tab and of every
+ * clustering tab (see {@link FeatureSetup}) is kept for this export.
  * <p>
  * "Cluster" clusters with the base value of the resolution scale of the selected algorithm; the source decides the
  * molecules and features: from the descriptors tab the molecules and the calculated values of that table (its feature
@@ -245,6 +250,15 @@ public class ClusteringViewController {
      * Creates the combo boxes of the feature choice.
      */
     private final ClusteringFeatureControls featureControls;
+    /**
+     * True while the descriptors tab or a clustering tab is in the tab pane, i.e. while there is clustering data to
+     * export.
+     */
+    private final ReadOnlyBooleanWrapper exportableDataFlag;
+    /**
+     * Export of the clustering data: its dialog and its background job.
+     */
+    private final ClusteringDataExportViewController clusteringDataExportViewController;
     //</editor-fold>
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
@@ -281,6 +295,18 @@ public class ClusteringViewController {
      * Histogram window of the tab "Descriptors", null if none was opened.
      */
     private DescriptorHistogramViewController descriptorsHistogramController;
+    /**
+     * Table of the tab "Descriptors", null if there is none.
+     */
+    private DescriptorsDataTableView descriptorsTableView;
+    /**
+     * Description of the features of the tab "Descriptors", null if there is none.
+     */
+    private FeatureSetup descriptorsFeatureSetup;
+    /**
+     * Controller of the clustering tab that was selected last, null if none was.
+     */
+    private ClusteringTabController lastShownClusteringTabController;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -314,6 +340,16 @@ public class ClusteringViewController {
         this.isJobRunning = new ReadOnlyBooleanWrapper(this, "isJobRunning", false);
         this.descriptorsCsvExportRunner = new CsvExportRunner(aMainStage, aSettingsContainer, aStatusBarUpdater);
         this.featureControls = new ClusteringFeatureControls(aClusteringService);
+        this.exportableDataFlag = new ReadOnlyBooleanWrapper(this, "exportableDataFlag", false);
+        this.clusteringDataExportViewController = new ClusteringDataExportViewController(this, aMainStage);
+        //the export needs the descriptors tab or a clustering tab; tabs are removed by an import, "Clear" or closing them
+        this.mainTabPane.getTabs().addListener((ListChangeListener<Tab>) aChange -> this.updateExportableData());
+        this.mainTabPane.getSelectionModel().selectedItemProperty().addListener((anObservable, anOldTab, aNewTab) -> {
+            ClusteringTabController tmpController = this.getClusteringTabController(aNewTab);
+            if (tmpController != null) {
+                this.lastShownClusteringTabController = tmpController;
+            }
+        });
     }
     //</editor-fold>
     //
@@ -434,6 +470,10 @@ public class ClusteringViewController {
         ClusteringTask tmpClusteringTask = aFeatureMatrix == null
                 ? this.clusteringService.createClusteringTask(tmpMolecules, tmpChoice, aFragmentationName, true)
                 : this.clusteringService.createClusteringTask(tmpMolecules, List.of(new MatrixFeatureSource(aFeatureMatrix)), null);
+        //description of the features for the export: of the choice, or of the descriptors tab whose matrix is clustered
+        FeatureSetup tmpFeatureSetup = aFeatureMatrix == null
+                ? new FeatureSetup(this.featureControls.getDisplayName(tmpChoice), tmpClusteringTask.getFeatureSources())
+                : this.getDescriptorsFeatureSetup(aFeatureMatrix);
         Task<ClusteringRun> tmpJob = new Task<>() {
             @Override
             protected ClusteringRun call() throws Exception {
@@ -469,7 +509,7 @@ public class ClusteringViewController {
             }
             ClusteringRun tmpRun = tmpJob.getValue();
             try {
-                this.showClusteringRun(aSourceKey, aSourceDisplayName, aFragmentationName, tmpRun);
+                this.showClusteringRun(aSourceKey, aSourceDisplayName, aFragmentationName, tmpRun, tmpFeatureSetup);
                 this.finishJob(ClusteringViewController.createResultStatusText(tmpRun));
             } catch (RuntimeException anException) {
                 this.finishJob(Message.get("Status.failed"));
@@ -586,6 +626,8 @@ public class ClusteringViewController {
         //the task is a snapshot of the current settings
         FeatureCalculationTask tmpFeatureCalculationTask = this.clusteringService.createFeatureCalculationTask(
                 this.selectMolecules(aMoleculeList, null), tmpChoice, true);
+        FeatureSetup tmpFeatureSetup = new FeatureSetup(this.featureControls.getDisplayName(tmpChoice),
+                tmpFeatureCalculationTask.getFeatureSources());
         //the job stays running until its thread has ended, see DescriptorJob
         DescriptorJob tmpJob = new DescriptorJob(tmpFeatureCalculationTask, aJob -> Platform.runLater(() -> {
             if (this.isCurrentJob(aJob)) {
@@ -604,7 +646,7 @@ public class ClusteringViewController {
             }
             this.finishJob(Message.get("Status.finished"));
             try {
-                this.showDescriptorsTab(tmpJob.getValue(), tmpSelectedMolecules);
+                this.showDescriptorsTab(tmpJob.getValue(), tmpSelectedMolecules, tmpFeatureSetup);
             } catch (RuntimeException anException) {
                 ClusteringViewController.LOGGER.log(Level.SEVERE, anException.toString(), anException);
                 GuiUtil.guiExceptionAlert(Message.get("Error.ExceptionAlert.Title"),
@@ -656,8 +698,12 @@ public class ClusteringViewController {
             this.finishJob(Message.get("Status.canceled"));
         }
         this.descriptorsCsvExportRunner.cancel();
+        this.clusteringDataExportViewController.cancelExport();
         this.mainTabPane.getTabs().remove(this.descriptorsTab);
         this.descriptorsTab = null;
+        this.descriptorsTableView = null;
+        this.descriptorsFeatureSetup = null;
+        this.lastShownClusteringTabController = null;
         if (this.descriptorsHistogramController != null) {
             this.descriptorsHistogramController.close();
             this.descriptorsHistogramController = null;
@@ -668,6 +714,7 @@ public class ClusteringViewController {
             this.mainTabPane.getTabs().remove(tmpController.getTab());
         }
         this.clusteringTabControllerMap.clear();
+        this.updateExportableData();
         this.moleculeSelector = null;
         this.descriptorsButton = null;
         this.cancelJobButton = null;
@@ -711,6 +758,38 @@ public class ClusteringViewController {
      */
     public GridTabForTableView getDescriptorsTab() {
         return this.descriptorsTab;
+    }
+    //
+    /**
+     * Opens the dialog of the export of the clustering data (File &gt; Export), see
+     * {@link ClusteringDataExportViewController}; nothing happens if there is no data to export.
+     *
+     * @return true if the dialog was opened
+     */
+    public boolean openClusteringDataExportView() {
+        if (!this.exportableDataFlag.get()) {
+            return false;
+        }
+        return this.clusteringDataExportViewController.show();
+    }
+    //
+    /**
+     * Returns the property that is true while the descriptors tab or a clustering tab exists, i.e. while there is
+     * clustering data to export.
+     *
+     * @return read-only property
+     */
+    public ReadOnlyBooleanProperty hasExportableDataProperty() {
+        return this.exportableDataFlag.getReadOnlyProperty();
+    }
+    //
+    /**
+     * Returns the controller of the export of the clustering data.
+     *
+     * @return export controller
+     */
+    public ClusteringDataExportViewController getClusteringDataExportViewController() {
+        return this.clusteringDataExportViewController;
     }
     //</editor-fold>
     //
@@ -822,6 +901,59 @@ public class ClusteringViewController {
      */
     ClusteringService getClusteringService() {
         return this.clusteringService;
+    }
+    //
+    /**
+     * Returns the main tab pane.
+     *
+     * @return tab pane
+     */
+    TabPane getMainTabPane() {
+        return this.mainTabPane;
+    }
+    //
+    /**
+     * Returns the controllers of the clustering tabs that are in the tab pane and show a run, in the order of the tabs.
+     *
+     * @return new list of controllers
+     */
+    List<ClusteringTabController> getShownClusteringTabControllers() {
+        List<ClusteringTabController> tmpControllers = new ArrayList<>();
+        for (Tab tmpTab : this.mainTabPane.getTabs()) {
+            ClusteringTabController tmpController = this.getClusteringTabController(tmpTab);
+            if (tmpController != null && tmpController.getRun() != null) {
+                tmpControllers.add(tmpController);
+            }
+        }
+        return tmpControllers;
+    }
+    //
+    /**
+     * Returns the controller of the clustering tab that was selected last, if it is still in the tab pane.
+     *
+     * @return controller, null if there is none
+     */
+    ClusteringTabController getLastShownClusteringTabController() {
+        ClusteringTabController tmpController = this.lastShownClusteringTabController;
+        return tmpController != null && this.mainTabPane.getTabs().contains(tmpController.getTab()) ? tmpController : null;
+    }
+    //
+    /**
+     * Returns the table of the tab "Descriptors", if the tab is in the tab pane.
+     *
+     * @return table view, null if there is none
+     */
+    DescriptorsDataTableView getDescriptorsTableView() {
+        return this.descriptorsTab != null && this.mainTabPane.getTabs().contains(this.descriptorsTab) ? this.descriptorsTableView : null;
+    }
+    //
+    /**
+     * Returns the description of the features of the tab "Descriptors".
+     *
+     * @return feature setup, null if there is no descriptors tab or it is unknown
+     */
+    FeatureSetup getDescriptorsFeatureSetup() {
+        return this.descriptorsFeatureSetup;
     }
     //
     /**
@@ -987,8 +1119,10 @@ public class ClusteringViewController {
      * @param aSourceFragmentationName name of the fragmentation whose fragments or items tab is the source, null for
      *                                 another source
      * @param aRun clustering run
+     * @param aFeatureSetup description of the features of the run, null if unknown
      */
-    private void showClusteringRun(String aSourceKey, String aSourceDisplayName, String aSourceFragmentationName, ClusteringRun aRun) {
+    private void showClusteringRun(String aSourceKey, String aSourceDisplayName, String aSourceFragmentationName, ClusteringRun aRun,
+                                   FeatureSetup aFeatureSetup) {
         ClusteringTabController tmpController = this.clusteringTabControllerMap.get(aSourceKey);
         if (tmpController == null || !this.mainTabPane.getTabs().contains(tmpController.getTab())) {
             tmpController = new ClusteringTabController(this, this.mainStage, this.mainTabPane, this.settingsContainer, this.configuration,
@@ -996,8 +1130,10 @@ public class ClusteringViewController {
             this.clusteringTabControllerMap.put(aSourceKey, tmpController);
             this.mainTabPane.getTabs().add(tmpController.getTab());
         }
+        tmpController.setFeatureSetup(aFeatureSetup);
         tmpController.showRun(aRun);
         this.mainTabPane.getSelectionModel().select(tmpController.getTab());
+        this.updateExportableData();
     }
     //
     /**
@@ -1020,8 +1156,10 @@ public class ClusteringViewController {
      *
      * @param aFeatureMatrix calculated features of the molecules
      * @param aMoleculeList molecules in the order in which the table shows them
+     * @param aFeatureSetup description of the features
      */
-    private void showDescriptorsTab(FeatureMatrix aFeatureMatrix, List<MoleculeDataModel> aMoleculeList) {
+    private void showDescriptorsTab(FeatureMatrix aFeatureMatrix, List<MoleculeDataModel> aMoleculeList, FeatureSetup aFeatureSetup) {
+        this.descriptorsFeatureSetup = aFeatureSetup;
         GridTabForTableView tmpNewTab = this.createDescriptorsTab(aFeatureMatrix, aMoleculeList);
         int tmpIndex = this.descriptorsTab == null ? -1 : this.mainTabPane.getTabs().indexOf(this.descriptorsTab);
         if (tmpIndex >= 0) {
@@ -1031,6 +1169,7 @@ public class ClusteringViewController {
         }
         this.descriptorsTab = tmpNewTab;
         this.mainTabPane.getSelectionModel().select(tmpNewTab);
+        this.updateExportableData();
     }
     //
     /**
@@ -1048,6 +1187,7 @@ public class ClusteringViewController {
         DescriptorsDataTableView tmpTableView = new DescriptorsDataTableView(aFeatureMatrix, this.configuration);
         //a modifiable list, it is sorted in place
         tmpTableView.setItemsList(new ArrayList<>(aMoleculeList));
+        this.descriptorsTableView = tmpTableView;
         GridTabForTableView tmpTab = new GridTabForTableView(Message.get("MainTabPane.descriptorsTab.title"),
                 TabNames.DESCRIPTORS.name(), tmpTableView);
         tmpTab.setTooltip(GuiUtil.createTooltip(tmpTableView.getNumberOfHiddenColumns() == 0
@@ -1114,6 +1254,26 @@ public class ClusteringViewController {
         this.descriptorsHistogramController = tmpController;
         tmpController.closeWhenRemoved(aTab);
         tmpController.show();
+    }
+    //
+    /**
+     * Returns the description of the features of the given matrix if it is the matrix of the tab "Descriptors".
+     *
+     * @param aFeatureMatrix matrix
+     * @return feature setup of the descriptors tab, null for another matrix
+     */
+    private FeatureSetup getDescriptorsFeatureSetup(FeatureMatrix aFeatureMatrix) {
+        return this.descriptorsTableView != null && this.descriptorsTableView.getFeatureMatrix() == aFeatureMatrix
+                ? this.descriptorsFeatureSetup : null;
+    }
+    //
+    /**
+     * Updates whether there is clustering data to export: the descriptors tab or a clustering tab is in the tab pane.
+     */
+    private void updateExportableData() {
+        boolean tmpHasData = this.descriptorsTab != null && this.mainTabPane.getTabs().contains(this.descriptorsTab)
+                || !this.getShownClusteringTabControllers().isEmpty();
+        this.exportableDataFlag.set(tmpHasData);
     }
     //
     /**

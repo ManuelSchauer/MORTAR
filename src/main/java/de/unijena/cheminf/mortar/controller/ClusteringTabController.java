@@ -39,6 +39,7 @@ import de.unijena.cheminf.mortar.model.clustering.ResolutionStepResult;
 import de.unijena.cheminf.mortar.model.clustering.ResolutionStepTask;
 import de.unijena.cheminf.mortar.model.clustering.algorithm.StepDirection;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureSetup;
 import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.io.ClusteringCsvTables;
@@ -179,6 +180,10 @@ public class ClusteringTabController {
      * Histogram window of the tab, null if none was opened.
      */
     private DescriptorHistogramViewController histogramViewController;
+    /**
+     * Description of the features of the current run, null if unknown.
+     */
+    private FeatureSetup featureSetup;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -543,6 +548,34 @@ public class ClusteringTabController {
      */
     public GridTabForTableView getTab() {
         return this.tab;
+    }
+    //
+    /**
+     * Returns the name of the source of the tab, e.g. "Molecules" or the name of a fragmentation.
+     *
+     * @return source display name
+     */
+    public String getSourceDisplayName() {
+        return this.sourceDisplayName;
+    }
+    //
+    /**
+     * Returns the description of the features of the current run, e.g. for the export of the clustering data.
+     *
+     * @return feature setup, null if unknown
+     */
+    public FeatureSetup getFeatureSetup() {
+        return this.featureSetup;
+    }
+    //
+    /**
+     * Sets the description of the features of the run that is shown next, see {@link #showRun(ClusteringRun)}; the
+     * steps "Finer" and "Coarser" and "Use" of the parameter scan keep the features and so the description.
+     *
+     * @param aFeatureSetup feature setup, null if unknown
+     */
+    public void setFeatureSetup(FeatureSetup aFeatureSetup) {
+        this.featureSetup = aFeatureSetup;
     }
     //
     /**

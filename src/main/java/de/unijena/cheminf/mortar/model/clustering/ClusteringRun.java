@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalDouble;
+import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
@@ -436,6 +437,19 @@ public final class ClusteringRun {
      */
     public ClusteringResult getKeptResult(double aResolution) {
         return Double.isNaN(aResolution) ? null : this.stepResultMap.get(aResolution);
+    }
+    //
+    /**
+     * Returns all results the run has: the kept results (see the class description) and the current result, if it is
+     * not kept (e.g. a result taken over from a parameter scan between two steps of the scale, or a cancelled one), in
+     * ascending order of the resolution; of a kept resolution, the current result is returned if it has this resolution.
+     *
+     * @return new list of results, at least the current one
+     */
+    public List<ClusteringResult> getCalculatedResults() {
+        Map<Double, ClusteringResult> tmpResultMap = new TreeMap<>(this.stepResultMap);
+        tmpResultMap.put(this.result.getResolution(), this.result);
+        return new ArrayList<>(tmpResultMap.values());
     }
     //
     /**
