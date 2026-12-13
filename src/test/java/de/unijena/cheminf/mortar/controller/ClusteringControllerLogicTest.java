@@ -25,6 +25,7 @@
 
 package de.unijena.cheminf.mortar.controller;
 
+import de.unijena.cheminf.mortar.model.clustering.ClusterProfile;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
@@ -419,5 +420,37 @@ public class ClusteringControllerLogicTest {
             tmpEntries.add(ParameterScanViewController.getInsertionIndex(tmpEntries, tmpEntry), tmpEntry);
         }
         Assertions.assertEquals(List.of(0.2, 0.2, 0.3, 0.5, 0.9), tmpEntries.stream().map(ParameterScan.ScanEntry::resolution).toList());
+    }
+    //
+    /**
+     * Tests the logic of the profile in the histogram window without GUI: the entries of the choice with and without
+     * descriptor columns (a clustering without descriptors offers only the profile, the descriptors tab no profile) and
+     * the CSV tables, of which only those with rows are exported (the fragment table alone keeps its suffix).
+     */
+    @Test
+    public void profileChoiceAndCsvTablesTest() {
+        Assertions.assertEquals(List.of(-1), DescriptorHistogramViewController.createChoiceItems(new int[0], true));
+        Assertions.assertEquals(List.of(-1, 2, 5), DescriptorHistogramViewController.createChoiceItems(new int[] {2, 5}, true));
+        Assertions.assertEquals(List.of(2, 5), DescriptorHistogramViewController.createChoiceItems(new int[] {2, 5}, false));
+        Assertions.assertTrue(DescriptorHistogramViewController.createChoiceItems(new int[0], false).isEmpty());
+        //fragments only: rows 0 and 1 form the cluster
+        List<List<String>> tmpKeys = List.of(List.of("A"), List.of("A", "B"), List.of("B"), List.of("C"));
+        ClusterProfile.FragmentComparison tmpFragments = ClusterProfile.compareFragments(tmpKeys, new int[] {0, 1});
+        List<ClusterProfile.DescriptorDifference> tmpNoDescriptors = ClusterProfile.compareDescriptors(List.of(), new int[] {0, 1});
+        Assertions.assertTrue(tmpNoDescriptors.isEmpty());
+        List<CsvExportRunner.Table> tmpFragmentTables = DescriptorHistogramViewController.createProfileCsvTables(tmpNoDescriptors, List.of(),
+                tmpFragments);
+        Assertions.assertEquals(1, tmpFragmentTables.size());
+        Assertions.assertEquals("_fragments", tmpFragmentTables.getFirst().fileNameSuffix());
+        Assertions.assertEquals(ClusterProfile.getFragmentTableHeader(), tmpFragmentTables.getFirst().header());
+        //neither descriptors nor a fragmentation: no table
+        Assertions.assertTrue(DescriptorHistogramViewController.createProfileCsvTables(tmpNoDescriptors, List.of(), null).isEmpty());
+        //descriptors and fragments: both, the descriptor table first without suffix
+        List<ClusterProfile.DescriptorDifference> tmpDescriptors = ClusterProfile.compareDescriptors(
+                List.of(new float[] {1f, 2f, 3f, 4f}), new int[] {0, 1});
+        List<CsvExportRunner.Table> tmpBoth = DescriptorHistogramViewController.createProfileCsvTables(tmpDescriptors, List.of("d"), tmpFragments);
+        Assertions.assertEquals(List.of("", "_fragments"), tmpBoth.stream().map(CsvExportRunner.Table::fileNameSuffix).toList());
+        Assertions.assertEquals(List.of(""), DescriptorHistogramViewController.createProfileCsvTables(tmpDescriptors, List.of("d"), null)
+                .stream().map(CsvExportRunner.Table::fileNameSuffix).toList());
     }
 }

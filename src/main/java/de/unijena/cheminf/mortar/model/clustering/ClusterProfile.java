@@ -158,9 +158,10 @@ public final class ClusterProfile {
     /**
      * Compares the given descriptor columns between the cluster and all molecules, see the class description.
      *
-     * @param aColumnValueList values of the columns, each with one value per molecule (row) and all of the same length
-     * @param aClusterRows rows of the members of the cluster, without duplicates
-     * @return differences of the columns that are not left out, in the default order
+     * @param aColumnValueList values of the columns, each with one value per molecule (row) and all of the same length;
+     *                         may be empty, e.g. for a clustering without descriptor columns
+     * @param aClusterRows rows of the members of the cluster, without duplicates; not checked if there is no column
+     * @return differences of the columns that are not left out, in the default order; empty without columns
      * @throws NullPointerException if a parameter or a column is null
      * @throws IllegalArgumentException if the columns differ in length or the cluster rows are out of range or contain a
      *                                  row twice
@@ -169,7 +170,11 @@ public final class ClusterProfile {
             throws NullPointerException, IllegalArgumentException {
         Objects.requireNonNull(aColumnValueList, "Given column value list is null.");
         Objects.requireNonNull(aClusterRows, "Given cluster rows are null.");
-        int tmpRowCount = aColumnValueList.isEmpty() ? 0 : Objects.requireNonNull(aColumnValueList.getFirst(), "Given column is null.").length;
+        if (aColumnValueList.isEmpty()) {
+            //e.g. a clustering without descriptor columns; the cluster rows cannot be checked without a column
+            return List.of();
+        }
+        int tmpRowCount = Objects.requireNonNull(aColumnValueList.getFirst(), "Given column is null.").length;
         ClusterProfile.checkClusterRows(aClusterRows, tmpRowCount);
         List<DescriptorDifference> tmpDifferences = new ArrayList<>(aColumnValueList.size());
         for (int c = 0; c < aColumnValueList.size(); c++) {

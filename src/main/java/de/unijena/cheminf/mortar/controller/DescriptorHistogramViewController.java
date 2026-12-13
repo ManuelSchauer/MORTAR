@@ -48,6 +48,7 @@ import de.unijena.cheminf.mortar.model.util.FileUtil;
 import de.unijena.cheminf.mortar.model.util.LogUtil;
 
 import javafx.application.Platform;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.concurrent.Task;
@@ -146,6 +147,10 @@ public class DescriptorHistogramViewController {
      */
     private static final int PROFILE_ITEM = -1;
     /**
+     * Applied column index if the matrix has no descriptor column (only the profile is shown).
+     */
+    private static final int NO_DESCRIPTOR_COLUMN = -2;
+    /**
      * Suffix of the file name of the fragment table of the CSV export of the profile.
      */
     private static final String FRAGMENTS_CSV_FILE_NAME_SUFFIX = "_fragments";
@@ -177,6 +182,10 @@ public class DescriptorHistogramViewController {
      * context of the descriptors tab.
      */
     private final ClusteringTabController tabController;
+    /**
+     * True while the profile is shown and none of its tables has a row, which disables "CSV".
+     */
+    private final SimpleBooleanProperty isProfileWithoutRows;
     //</editor-fold>
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
@@ -331,6 +340,7 @@ public class DescriptorHistogramViewController {
         this.appliedNumberOfBins = DescriptorHistogram.DEFAULT_NUMBER_OF_BINS;
         this.isFillingControls = false;
         this.clusteringChangedNote = "";
+        this.isProfileWithoutRows = new SimpleBooleanProperty(this, "isProfileWithoutRows", false);
         //the window of a clustering tab opens with the profile
         this.isProfileShown = this.isClusteringContext;
         this.descriptorDifferenceList = List.of();
@@ -339,7 +349,8 @@ public class DescriptorHistogramViewController {
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
     /**
-     * Returns whether the matrix has a descriptor column for a histogram; without one, the window cannot be shown.
+     * Returns whether the matrix has a descriptor column for a histogram; without one, the window of the descriptors tab
+     * cannot be shown, while the window of a clustering tab shows only the profile with its fragments.
      *
      * @return true if there is at least one molecular descriptor column
      */
@@ -349,14 +360,15 @@ public class DescriptorHistogramViewController {
     //
     /**
      * Creates and shows the window with the first descriptor column, the default number of bins and the cluster given
-     * to the constructor; in the context of a clustering tab with the profile of the cluster. Nothing happens if the
-     * window is shown already or there is no descriptor column.
+     * to the constructor; in the context of a clustering tab with the profile of the cluster, also without a descriptor
+     * column. Nothing happens if the window is shown already or, in the context of the descriptors tab, there is no
+     * descriptor column.
      */
     public void show() {
-        if (this.stage != null || !this.hasDescriptorColumns()) {
+        if (this.stage != null || !this.isClusteringContext && !this.hasDescriptorColumns()) {
             return;
         }
-        this.appliedColumnIndex = this.selectableColumnIndices[0];
+        this.appliedColumnIndex = this.hasDescriptorColumns() ? this.selectableColumnIndices[0] : DescriptorHistogramViewController.NO_DESCRIPTOR_COLUMN;
         this.stage = new Stage();
         this.stage.initOwner(this.mainStage);
         //not modal: the window stays open next to its tab and follows its result
@@ -436,8 +448,8 @@ public class DescriptorHistogramViewController {
      * source again: the applied descriptor is kept if the new raw matrix has a descriptor column with its name (otherwise
      * the first one is shown), the number of bins is kept, and cluster 1 is shown, since the clusters are numbered by
      * size and a kept number would silently show another cluster; the info line says that the clustering changed. A
-     * shown profile stays shown, with cluster 1. Nothing happens in the context of the descriptors tab or if the window
-     * is not shown.
+     * shown profile stays shown, with cluster 1; without a descriptor column, only the profile is shown. Nothing happens
+     * in the context of the descriptors tab or if the window is not shown.
      *
      * @param aRun new run of the clustering tab
      * @param aTitleSource name of the source in the window title, e.g. the new title of the clustering tab
@@ -449,18 +461,19 @@ public class DescriptorHistogramViewController {
         if (!this.isClusteringContext || this.stage == null) {
             return;
         }
-        String tmpColumnName = this.matrix.getColumn(this.appliedColumnIndex).name();
+        String tmpColumnName = this.appliedColumnIndex >= 0 ? this.matrix.getColumn(this.appliedColumnIndex).name() : null;
         this.setData(aRun.getRawMatrix(), aRun, aTitleSource);
-        if (!this.hasDescriptorColumns()) {
-            this.close();
-            return;
-        }
-        this.appliedColumnIndex = this.selectableColumnIndices[0];
-        for (int tmpIndex : this.selectableColumnIndices) {
-            if (this.matrix.getColumn(tmpIndex).name().equals(tmpColumnName)) {
-                this.appliedColumnIndex = tmpIndex;
-                break;
+        if (this.hasDescriptorColumns()) {
+            this.appliedColumnIndex = this.selectableColumnIndices[0];
+            for (int tmpIndex : this.selectableColumnIndices) {
+                if (this.matrix.getColumn(tmpIndex).name().equals(tmpColumnName)) {
+                    this.appliedColumnIndex = tmpIndex;
+                    break;
+                }
             }
+        } else {
+            this.appliedColumnIndex = DescriptorHistogramViewController.NO_DESCRIPTOR_COLUMN;
+            this.isProfileShown = true;
         }
         this.appliedClusterNumber = DescriptorHistogramViewController.getValidClusterNumber(1, aRun.getResult().getNumberOfClusters());
         this.clusteringChangedNote = String.format(Message.get("DescriptorHistogramViewController.clusteringChanged"),
@@ -812,7 +825,8 @@ public class DescriptorHistogramViewController {
                 this.updateChart();
             }
         });
-        this.view.getCsvButton().disableProperty().bind(this.csvExportRunner.isRunningProperty());
+        //with the profile, "CSV" needs a table with rows
+        this.view.getCsvButton().disableProperty().bind(this.csvExportRunner.isRunningProperty().or(this.isProfileWithoutRows));
         this.view.getCsvButton().setOnAction(anEvent -> this.exportCsv());
         this.view.getPngButton().setOnAction(anEvent -> this.savePng());
         this.view.getCloseButton().setOnAction(anEvent -> this.close());
@@ -834,16 +848,14 @@ public class DescriptorHistogramViewController {
      * Sets the items and values of the controls, see {@link #fillControls()}.
      */
     private void fillControlsWithAppliedValues() {
-        List<Integer> tmpColumns = new ArrayList<>(this.selectableColumnIndices.length + 1);
-        if (this.isClusteringContext) {
-            tmpColumns.add(DescriptorHistogramViewController.PROFILE_ITEM);
-        }
-        for (int tmpIndex : this.selectableColumnIndices) {
-            tmpColumns.add(tmpIndex);
-        }
-        this.view.getDescriptorComboBox().setItems(FXCollections.observableArrayList(tmpColumns));
+        this.view.getDescriptorComboBox().setItems(FXCollections.observableArrayList(
+                DescriptorHistogramViewController.createChoiceItems(this.selectableColumnIndices, this.isClusteringContext)));
         this.view.getDescriptorComboBox().setValue(this.isProfileShown ? DescriptorHistogramViewController.PROFILE_ITEM : this.appliedColumnIndex);
-        this.updateBinsControl(this.appliedColumnIndex);
+        //without a descriptor column, the profile is the only entry
+        this.view.getDescriptorComboBox().setDisable(!this.hasDescriptorColumns());
+        if (this.hasDescriptorColumns()) {
+            this.updateBinsControl(this.appliedColumnIndex);
+        }
         this.view.getBinsTextField().setText(Integer.toString(this.appliedNumberOfBins));
         if (this.run != null) {
             int tmpNumberOfClusters = this.run.getResult().getNumberOfClusters();
@@ -884,6 +896,7 @@ public class DescriptorHistogramViewController {
                 this.updateProfile();
                 return;
             }
+            this.isProfileWithoutRows.set(false);
             //the controls of the bins after the profile
             this.updateBinsControl(this.appliedColumnIndex);
         }
@@ -1186,7 +1199,10 @@ public class DescriptorHistogramViewController {
         }
         this.descriptorDifferenceList = this.appliedClusterNumber > 0
                 ? ClusterProfile.compareDescriptors(tmpColumnValues, tmpClusterRows) : List.of();
-        this.profileView.setDescriptorDifferences(this.descriptorDifferenceList, tmpColumns, Message.get(this.appliedClusterNumber > 0
+        //without descriptor columns, the descriptor table keeps its place but is disabled
+        this.profileView.setDescriptorTableEnabled(this.hasDescriptorColumns());
+        this.profileView.setDescriptorDifferences(this.descriptorDifferenceList, tmpColumns, Message.get(!this.hasDescriptorColumns()
+                ? "DescriptorHistogramViewController.profile.noDescriptorColumns" : this.appliedClusterNumber > 0
                 ? "DescriptorHistogramViewController.profile.noDescriptorDifference" : "DescriptorHistogramViewController.profile.noCluster"));
         //fragmentations, read again every time
         List<String> tmpFragmentationNames = this.getAvailableFragmentationNames();
@@ -1220,6 +1236,8 @@ public class DescriptorHistogramViewController {
         this.profileView.setFragmentDifferences(this.fragmentComparison == null ? List.of() : this.fragmentComparison.differences(),
                 tmpFragmentMap, tmpFragmentsPlaceholder);
         this.view.setChart(this.profileView);
+        this.isProfileWithoutRows.set(this.descriptorDifferenceList.isEmpty()
+                && (this.fragmentComparison == null || this.fragmentComparison.differences().isEmpty()));
         //info line
         String tmpComparedText = this.appliedClusterNumber == 0 ? "" : String.format(Message.get("DescriptorHistogramViewController.profile.compared"),
                 this.appliedClusterNumber, tmpClusterRows.length, this.matrix.getRowCount());
@@ -1276,10 +1294,10 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
-     * Exports the two tables of the shown profile in their default order with one file chooser: the descriptor table
-     * under the chosen name and, if there is a fragmentation, the fragment table under the chosen name with the suffix
-     * {@value #FRAGMENTS_CSV_FILE_NAME_SUFFIX}; see {@link ClusterProfile#getDescriptorTableRows(List, List)} and
-     * {@link ClusterProfile#getFragmentTableRows(List)}.
+     * Exports the tables of the shown profile that have rows, in their default order, with one file chooser, see
+     * {@link #createProfileCsvTables(List, List, ClusterProfile.FragmentComparison)}: the descriptor table under the
+     * chosen name and the fragment table under the chosen name with the suffix {@value #FRAGMENTS_CSV_FILE_NAME_SUFFIX};
+     * if there is only the fragment table, the proposed name already has the suffix.
      *
      * @return true if the export was started
      */
@@ -1288,14 +1306,13 @@ public class DescriptorHistogramViewController {
         for (int tmpIndex : this.selectableColumnIndices) {
             tmpColumnNames.add(this.matrix.getColumn(tmpIndex).name());
         }
-        List<CsvExportRunner.Table> tmpTables = new ArrayList<>(2);
-        tmpTables.add(new CsvExportRunner.Table("", ClusterProfile.getDescriptorTableHeader(),
-                ClusterProfile.getDescriptorTableRows(this.descriptorDifferenceList, tmpColumnNames)));
-        if (this.fragmentComparison != null) {
-            tmpTables.add(new CsvExportRunner.Table(DescriptorHistogramViewController.FRAGMENTS_CSV_FILE_NAME_SUFFIX,
-                    ClusterProfile.getFragmentTableHeader(), ClusterProfile.getFragmentTableRows(this.fragmentComparison.differences())));
+        List<CsvExportRunner.Table> tmpTables = DescriptorHistogramViewController.createProfileCsvTables(this.descriptorDifferenceList,
+                tmpColumnNames, this.fragmentComparison);
+        if (tmpTables.isEmpty()) {
+            return false;
         }
-        return this.csvExportRunner.exportTables(FileUtil.replaceIllegalFileNameCharacters(this.getProfileFileName(), "_"), tmpTables);
+        return this.csvExportRunner.exportTables(FileUtil.replaceIllegalFileNameCharacters(this.getProfileFileName()
+                + tmpTables.getFirst().fileNameSuffix(), "_"), tmpTables);
     }
     //
     /**
@@ -1327,6 +1344,51 @@ public class DescriptorHistogramViewController {
         }
         this.observedTab = null;
         this.tabRemovalListener = null;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Returns the items of the descriptor choice: in the context of a clustering tab the profile first, then the given
+     * descriptor columns; without descriptor columns, the profile is the only item of a clustering tab.
+     *
+     * @param aSelectableColumnIndices indices of the descriptor columns
+     * @param anIsClusteringContext true in the context of a clustering tab
+     * @return new list of items, {@link #PROFILE_ITEM} for the profile
+     */
+    static List<Integer> createChoiceItems(int[] aSelectableColumnIndices, boolean anIsClusteringContext) {
+        List<Integer> tmpItems = new ArrayList<>(aSelectableColumnIndices.length + 1);
+        if (anIsClusteringContext) {
+            tmpItems.add(DescriptorHistogramViewController.PROFILE_ITEM);
+        }
+        for (int tmpIndex : aSelectableColumnIndices) {
+            tmpItems.add(tmpIndex);
+        }
+        return tmpItems;
+    }
+    //
+    /**
+     * Returns the tables of the CSV export of a profile that have rows: the descriptor table (no file name suffix) if
+     * there is a descriptor difference, and the fragment table (suffix {@value #FRAGMENTS_CSV_FILE_NAME_SUFFIX}) if there
+     * is a fragment difference.
+     *
+     * @param aDescriptorDifferenceList descriptor differences
+     * @param aColumnNameList names of the descriptor columns by the column positions of the differences
+     * @param aFragmentComparison fragment comparison, null if there is no fragmentation
+     * @return new list of tables, empty if no table has rows
+     */
+    static List<CsvExportRunner.Table> createProfileCsvTables(List<ClusterProfile.DescriptorDifference> aDescriptorDifferenceList,
+                                                              List<String> aColumnNameList, ClusterProfile.FragmentComparison aFragmentComparison) {
+        List<CsvExportRunner.Table> tmpTables = new ArrayList<>(2);
+        if (!aDescriptorDifferenceList.isEmpty()) {
+            tmpTables.add(new CsvExportRunner.Table("", ClusterProfile.getDescriptorTableHeader(),
+                    ClusterProfile.getDescriptorTableRows(aDescriptorDifferenceList, aColumnNameList)));
+        }
+        if (aFragmentComparison != null && !aFragmentComparison.differences().isEmpty()) {
+            tmpTables.add(new CsvExportRunner.Table(DescriptorHistogramViewController.FRAGMENTS_CSV_FILE_NAME_SUFFIX,
+                    ClusterProfile.getFragmentTableHeader(), ClusterProfile.getFragmentTableRows(aFragmentComparison.differences())));
+        }
+        return tmpTables;
     }
     //</editor-fold>
     //

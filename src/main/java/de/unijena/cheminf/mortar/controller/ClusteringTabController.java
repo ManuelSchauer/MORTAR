@@ -34,6 +34,7 @@ import de.unijena.cheminf.mortar.gui.views.ClusteringDataTableView;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringResultSummary;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ResolutionStepResult;
 import de.unijena.cheminf.mortar.model.clustering.ResolutionStepTask;
@@ -50,11 +51,17 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.concurrent.Task;
+import javafx.geometry.Insets;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.Label;
 import javafx.scene.control.Pagination;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.input.MouseButton;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import javafx.scene.text.Text;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -77,7 +84,9 @@ import java.util.logging.Logger;
  * "Clustering - Molecules (12)". Clustering the same source again and the steps "Finer" and "Coarser" update this tab
  * in place via {@link #showRun(ClusteringRun)}; the tooltip of the tab tells the algorithm, the numbers of molecules,
  * unclustered molecules and feature columns, and the hints of the result (not converged, maximum number of clusters
- * reached, cancelled). The resolution value of the run is not shown.
+ * reached, cancelled). A line above the table shows the result at a glance (molecules, clusters, singletons, molecules
+ * not clustered, features used, algorithm and resolution, see {@link ClusteringResultSummary}); it has a tooltip only if
+ * it is cut or molecules could not be clustered.
  * <p>
  * The bar of the tab: "CSV" in the first action row; "Finer", "Coarser", "Scan..." and the "Cancel" button of the
  * running job in the second action row; "Overview" and "Hist" in the view buttons. If switched on in the clustering
@@ -145,6 +154,10 @@ public class ClusteringTabController {
      * Pagination of the table.
      */
     private final Pagination pagination;
+    /**
+     * Line above the table with the result at a glance, see {@link ClusteringResultSummary}.
+     */
+    private final Label summaryLabel;
     /**
      * CSV export of the clustering.
      */
@@ -222,6 +235,16 @@ public class ClusteringTabController {
         this.pagination = ClusteringViewController.createPagination(0, aSettingsContainer);
         this.pagination.setPageFactory(aPageIndex -> this.tableView.createClusteringTableViewPage(aPageIndex, this.settingsContainer));
         this.tab.addPaginationToGridPane(this.pagination);
+        //the line with the result at a glance above the table; the content of the tab is wrapped, the tab itself unchanged
+        this.summaryLabel = new Label();
+        this.summaryLabel.setPadding(new Insets(GuiDefinitions.GUI_SPACING_VALUE, GuiDefinitions.GUI_INSETS_VALUE, 0.0,
+                GuiDefinitions.GUI_INSETS_VALUE));
+        this.summaryLabel.setMinWidth(0.0);
+        this.summaryLabel.setMaxWidth(Double.MAX_VALUE);
+        this.summaryLabel.widthProperty().addListener((anObservable, anOldValue, aNewValue) -> this.updateSummaryTooltip());
+        Node tmpGridContent = this.tab.getContent();
+        VBox.setVgrow(tmpGridContent, Priority.ALWAYS);
+        this.tab.setContent(new VBox(this.summaryLabel, tmpGridContent));
         this.createBar();
         //the windows of the tab are closed when the tab is removed (import, "Clear")
         this.tab.tabPaneProperty().addListener((anObservable, anOldTabPane, aNewTabPane) -> {
@@ -268,6 +291,8 @@ public class ClusteringTabController {
         ClusteringResult tmpResult = aRun.getResult();
         this.tab.setTitle(this.createTitle(tmpResult.getNumberOfClusters()));
         this.tab.setTooltip(GuiUtil.createTooltip(ClusteringTabController.createTooltipText(aRun)));
+        this.summaryLabel.setText(ClusteringResultSummary.createText(aRun));
+        this.updateSummaryTooltip();
         this.tableView.setClusters(aRun.getMolecules(), tmpResult);
         int tmpRowsPerPage = this.settingsContainer.getRowsPerPageSetting();
         this.pagination.setPageCount(Math.max(1, (tmpResult.getNumberOfClusters() + tmpRowsPerPage - 1) / tmpRowsPerPage));
@@ -381,8 +406,8 @@ public class ClusteringTabController {
     //
     /**
      * Opens the histogram window of this tab in the profile of the given cluster, or brings the open window to the
-     * front and switches it to the profile of that cluster. A message is shown if the features of the run contain no
-     * molecular descriptor.
+     * front and switches it to the profile of that cluster; without a molecular descriptor in the features, the profile
+     * shows only the fragments.
      *
      * @param aClusterNumber cluster number (1 to n); another value gives cluster 1
      * @return true if the window shows the profile
@@ -440,8 +465,8 @@ public class ClusteringTabController {
     //
     /**
      * Opens the histogram window of this tab for the current run, with the cluster of the selected table row (cluster 1
-     * if no row is selected) in the profile, or brings the open one to the front. A message is shown if the features of
-     * the run contain no molecular descriptor.
+     * if no row is selected) in the profile, or brings the open one to the front. Without a molecular descriptor in the
+     * features, the window shows only the profile with the fragments.
      *
      * @return true if the window is shown
      */
@@ -588,6 +613,15 @@ public class ClusteringTabController {
     }
     //
     /**
+     * Returns the line above the table with the result at a glance.
+     *
+     * @return label
+     */
+    public Label getSummaryLabel() {
+        return this.summaryLabel;
+    }
+    //
+    /**
      * Returns the table of the clusters.
      *
      * @return table view
@@ -711,8 +745,8 @@ public class ClusteringTabController {
     }
     //
     /**
-     * Opens a new histogram window of this tab for the current run in the profile of the given cluster. A message is
-     * shown if the features of the run contain no molecular descriptor.
+     * Opens a new histogram window of this tab for the current run in the profile of the given cluster; without a
+     * molecular descriptor in the features, the profile shows only the fragments.
      *
      * @param aClusterNumber cluster number (1 to n); another value gives cluster 1
      * @return true if the window is shown
@@ -721,10 +755,6 @@ public class ClusteringTabController {
         DescriptorHistogramViewController tmpController = new DescriptorHistogramViewController(this.mainStage, this.settingsContainer,
                 this.clusteringViewController.getConfiguration(), this.clusteringViewController.getStatusBarUpdater(), this.run,
                 this.tab.getTitle(), aClusterNumber, this);
-        if (!tmpController.hasDescriptorColumns()) {
-            DescriptorHistogramViewController.showNoDescriptorColumnsMessage();
-            return false;
-        }
         this.histogramViewController = tmpController;
         tmpController.show();
         return true;
@@ -745,6 +775,29 @@ public class ClusteringTabController {
         }
         this.openRepresentativesOverview();
         return true;
+    }
+    //
+    /**
+     * Sets the tooltip of the result line only if it adds something: the whole line if it is cut, and why molecules could
+     * not be clustered if there are such molecules; otherwise the line has no tooltip.
+     */
+    private void updateSummaryTooltip() {
+        if (this.run == null) {
+            return;
+        }
+        List<String> tmpLines = new ArrayList<>(2);
+        String tmpText = this.summaryLabel.getText();
+        Text tmpMeasure = new Text(tmpText);
+        tmpMeasure.setFont(this.summaryLabel.getFont());
+        double tmpAvailableWidth = this.summaryLabel.getWidth() - this.summaryLabel.getPadding().getLeft() - this.summaryLabel.getPadding().getRight();
+        if (this.summaryLabel.getWidth() > 0.0 && tmpMeasure.getLayoutBounds().getWidth() > tmpAvailableWidth) {
+            tmpLines.add(tmpText);
+        }
+        int tmpUnclustered = this.run.getResult().getNumberOfUnclusteredRows();
+        if (tmpUnclustered > 0) {
+            tmpLines.add(String.format(Message.get("ClusteringTabController.tooltip.unclustered"), tmpUnclustered));
+        }
+        this.summaryLabel.setTooltip(tmpLines.isEmpty() ? null : GuiUtil.createTooltip(String.join("\n", tmpLines)));
     }
     //
     /**

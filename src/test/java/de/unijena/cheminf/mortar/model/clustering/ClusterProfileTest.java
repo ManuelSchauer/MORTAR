@@ -268,4 +268,17 @@ class ClusterProfileTest {
         Assertions.assertEquals(List.of("C", 0, "0.00", 1, "25.00", "-25.00"), tmpFragmentRows.get(1));
         Assertions.assertEquals(List.of("E", 1, "50.00", 2, "50.00", "0.00"), tmpFragmentRows.getLast());
     }
+    //
+    /**
+     * Tests the profile of a clustering without descriptor columns (e.g. fragment fingerprint only): an empty descriptor
+     * list, also for cluster rows that could not be checked without a column, and the usual fragment list.
+     */
+    @Test
+    void testProfileWithoutDescriptorColumns() {
+        Assertions.assertTrue(ClusterProfile.compareDescriptors(List.of(), new int[] {0, 1, 2}).isEmpty());
+        Assertions.assertTrue(ClusterProfile.compareDescriptors(List.of(), new int[0]).isEmpty());
+        FragmentComparison tmpComparison = ClusterProfile.compareFragments(ClusterProfileTest.createFragmentKeys(), new int[] {0, 1, 2});
+        Assertions.assertEquals(List.of("A", "C", "G", "H", "B", "E"), tmpComparison.differences().stream().map(FragmentDifference::key).toList());
+        Assertions.assertEquals(50.0, tmpComparison.differences().getFirst().difference(), ClusterProfileTest.TOLERANCE);
+    }
 }

@@ -86,7 +86,8 @@ import java.util.logging.Logger;
  * difference, its length is the absolute difference relative to the largest one of the table; the two colours are the
  * orange of the cluster series of the histogram and a blue, which can be told apart with the common colour vision
  * deficiencies. The context menu of a row offers "Show Histogram" (descriptor) or "Show Molecules" (fragment); the
- * actions and the double click are set by the controller.
+ * actions and the double click are set by the controller. For a clustering without descriptor columns, the descriptor
+ * table keeps its place but is disabled, see {@link #setDescriptorTableEnabled(boolean)}.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -145,6 +146,10 @@ public class ClusterProfileView extends GridPane {
      * Context menu entry of a fragment row that shows the molecules of the cluster that contain it.
      */
     private final MenuItem showMoleculesMenuItem;
+    /**
+     * Caption and table of the descriptors.
+     */
+    private final VBox descriptorBox;
     /**
      * Depictions of the fragments by their keys, for the rows that were shown.
      */
@@ -247,7 +252,8 @@ public class ClusterProfileView extends GridPane {
         tmpRow.setVgrow(Priority.ALWAYS);
         this.getRowConstraints().add(tmpRow);
         this.setHgap(GuiDefinitions.GUI_INSETS_VALUE);
-        this.add(ClusterProfileView.createCaptionedBox(Message.get("ClusterProfileView.descriptorsCaption.text"), this.descriptorTableView), 0, 0);
+        this.descriptorBox = ClusterProfileView.createCaptionedBox(Message.get("ClusterProfileView.descriptorsCaption.text"), this.descriptorTableView);
+        this.add(this.descriptorBox, 0, 0);
         this.add(ClusterProfileView.createCaptionedBox(Message.get("ClusterProfileView.fragmentsCaption.text"), this.fragmentTableView), 1, 0);
     }
     //</editor-fold>
@@ -292,6 +298,16 @@ public class ClusterProfileView extends GridPane {
         //the list of the table is kept, so that a sort column chosen by the user stays
         this.fragmentTableView.getItems().setAll(aDifferenceList);
         this.fragmentTableView.sort();
+    }
+    //
+    /**
+     * Enables or disables (greys) the caption and the table of the descriptors, e.g. disables them for a clustering
+     * without descriptor columns; the table keeps its place.
+     *
+     * @param anIsEnabled true to enable
+     */
+    public void setDescriptorTableEnabled(boolean anIsEnabled) {
+        this.descriptorBox.setDisable(!anIsEnabled);
     }
     //
     /**
