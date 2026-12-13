@@ -25,6 +25,7 @@
 
 package de.unijena.cheminf.mortar.controller;
 
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
@@ -194,10 +195,11 @@ final class ClusteringFeatureControls {
     //
     //<editor-fold desc="package-private static final class constants" defaultstate="collapsed">
     /**
-     * Width of the combo box, so that combo box, action button and "Cancel" end left of the centred navigation at the
-     * minimum window width of 1024 pixels.
+     * Width of the combo box: two buttons and the spacing between them, so that it ends with the second button of the
+     * row above it, and so that combo box, action button and "Cancel" end left of the centred navigation at the minimum
+     * window width of 1024 pixels.
      */
-    static final double COMBO_BOX_WIDTH = 160.0;
+    static final double COMBO_BOX_WIDTH = GuiDefinitions.GUI_BUTTON_WIDTH_VALUE * 2 + GuiDefinitions.GUI_SPACING_VALUE;
     /**
      * Number of entries the opened combo box shows without scrolling.
      */
