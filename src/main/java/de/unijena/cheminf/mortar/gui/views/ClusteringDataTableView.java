@@ -201,7 +201,14 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
         this.selectionColumn.setCellFactory(aColumn -> new CheckBoxTableCell<>());
         this.getColumns().add(this.selectionColumn);
         this.selectAllCheckBox.setOnAction(anEvent -> {
-            //as in the molecules tab: the state of the header check box decides, the single changes are not evaluated
+            //a click selects all clusters unless all are selected, then it deselects all; the indeterminate state only
+            //shows that some clusters are selected and is never the result of a click (a check box that allows this
+            //state goes from "not selected" to it first)
+            if (this.selectAllCheckBox.isIndeterminate()) {
+                this.selectAllCheckBox.setIndeterminate(false);
+                this.selectAllCheckBox.setSelected(true);
+            }
+            //the state of the header check box decides, the single changes are not evaluated
             this.isSelectAllCheckBoxAction = true;
             try {
                 for (BooleanProperty tmpSelection : this.representativeToSelectionMap.values()) {
