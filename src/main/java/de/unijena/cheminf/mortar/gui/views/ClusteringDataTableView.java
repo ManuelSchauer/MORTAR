@@ -27,6 +27,7 @@ package de.unijena.cheminf.mortar.gui.views;
 
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
 import de.unijena.cheminf.mortar.gui.util.ClusteringTableUtil;
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
@@ -35,11 +36,17 @@ import de.unijena.cheminf.mortar.model.data.DataModelPropertiesForTableView;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.ReadOnlyIntegerProperty;
+import javafx.beans.property.ReadOnlyIntegerWrapper;
 import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
@@ -49,6 +56,7 @@ import javafx.scene.control.SortEvent;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.control.cell.CheckBoxTableCell;
 import javafx.scene.control.cell.PropertyValueFactory;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -71,12 +79,40 @@ import java.util.function.Function;
  * Like the other table views, the items are {@link MoleculeDataModel} instances, here the representatives of the
  * clusters; the cluster columns read their values from the {@link ClusterSummary} of the representative. The table is
  * shown page by page in a pagination; all columns are sorted over all pages, the numbers numerically.
+ * <p>
+ * The first column selects clusters with a check box per cluster and a check box in its header that selects or
+ * deselects all clusters, built like the selection column of the molecules tab ({@link MoleculesDataTableView}: same
+ * cell type, header control, width and action of the header check box). The selection is a state of this table, not of
+ * the molecules (the representatives keep their own selection of the molecules tab); all clusters are selected when
+ * new clusters are set (see {@link #setClusters(List, ClusteringResult)}), since the cluster numbers change. It is kept
+ * across pages and when the table is sorted; a change of a check box is reported to the listener set via
+ * {@link #setOnClusterSelectionChanged(Runnable)}.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
  */
 public class ClusteringDataTableView extends TableView<MoleculeDataModel> implements IDataTableView {
     //<editor-fold desc="private final variables" defaultstate="collapsed">
+    /**
+     * TableColumn with the check box that selects the cluster.
+     */
+    private final TableColumn<MoleculeDataModel, Boolean> selectionColumn;
+    /**
+     * CheckBox in the header of the selection column to select or deselect all clusters.
+     */
+    private final CheckBox selectAllCheckBox;
+    /**
+     * Map of a representative (item) to the selection state of its cluster, by identity.
+     */
+    private final Map<MoleculeDataModel, BooleanProperty> representativeToSelectionMap;
+    /**
+     * Number of selected clusters.
+     */
+    private final ReadOnlyIntegerWrapper selectedClusterCount;
+    /**
+     * Listener of the selection states of the clusters.
+     */
+    private final ChangeListener<Boolean> selectionListener;
     /**
      * TableColumn for the cluster number.
      */
@@ -120,6 +156,15 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
      * Observable list which contains all items of this table view, not only the ones of the shown page.
      */
     private ObservableList<MoleculeDataModel> itemsObservableList;
+    /**
+     * True while the check box in the header sets the selection of all clusters, so that the single changes are not
+     * evaluated.
+     */
+    private boolean isSelectAllCheckBoxAction;
+    /**
+     * Called after the selection of the clusters was changed by the user; null for none.
+     */
+    private Runnable clusterSelectionChangedListener;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -135,8 +180,47 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
         this.itemsObservableList = FXCollections.observableArrayList();
         this.representativeToClusterMap = new IdentityHashMap<>();
         this.numericColumnToValueFunctionMap = new IdentityHashMap<>(4);
-        this.setEditable(false);
+        this.representativeToSelectionMap = new IdentityHashMap<>();
+        this.selectedClusterCount = new ReadOnlyIntegerWrapper(this, "numberOfSelectedClusters", 0);
+        this.isSelectAllCheckBoxAction = false;
+        //only the selection column is editable
+        this.setEditable(true);
         this.getSelectionModel().setCellSelectionEnabled(true);
+        //-selectionColumn, as in the molecules tab
+        this.selectionColumn = new TableColumn<>();
+        this.selectAllCheckBox = new CheckBox();
+        this.selectAllCheckBox.setAllowIndeterminate(true);
+        this.selectAllCheckBox.setSelected(true);
+        this.selectionColumn.setGraphic(this.selectAllCheckBox);
+        this.selectionColumn.setMinWidth(GuiDefinitions.GUI_MOLECULES_TAB_TABLEVIEW_SELECTION_COLUMN_WIDTH);
+        this.selectionColumn.prefWidthProperty().bind(this.widthProperty().multiply(0.05)); //magic number, as in the molecules tab
+        this.selectionColumn.setResizable(false);
+        this.selectionColumn.setEditable(true);
+        this.selectionColumn.setSortable(false);
+        this.selectionColumn.setCellValueFactory(aCellData -> this.representativeToSelectionMap.get(aCellData.getValue()));
+        this.selectionColumn.setCellFactory(aColumn -> new CheckBoxTableCell<>());
+        this.getColumns().add(this.selectionColumn);
+        this.selectAllCheckBox.setOnAction(anEvent -> {
+            //as in the molecules tab: the state of the header check box decides, the single changes are not evaluated
+            this.isSelectAllCheckBoxAction = true;
+            try {
+                for (BooleanProperty tmpSelection : this.representativeToSelectionMap.values()) {
+                    tmpSelection.set(this.selectAllCheckBox.isSelected());
+                }
+            } finally {
+                this.isSelectAllCheckBoxAction = false;
+            }
+            this.updateNumberOfSelectedClusters();
+            this.notifyClusterSelectionChanged();
+        });
+        this.selectionListener = (anObservable, anOldValue, aNewValue) -> {
+            if (this.isSelectAllCheckBoxAction) {
+                return;
+            }
+            this.updateNumberOfSelectedClusters();
+            this.updateSelectAllCheckBox();
+            this.notifyClusterSelectionChanged();
+        };
         //-clusterColumn
         this.clusterColumn = this.createNumericColumn("MainTabPane.clusteringTab.tableView.clusterColumn", ClusterSummary::clusterNumber,
                 0.1);
@@ -156,7 +240,7 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
             }
         });
         this.structureColumn.setMinWidth(150); //magic number, as in the fragments tab
-        this.structureColumn.prefWidthProperty().bind(this.widthProperty().multiply(0.4)); //magic number
+        this.structureColumn.prefWidthProperty().bind(this.widthProperty().multiply(0.35)); //magic number, 0.05 less for the selection column
         this.getColumns().add(this.structureColumn);
         //-nameColumn
         this.nameColumn = new TableColumn<>();
@@ -218,10 +302,21 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
     public void setClusters(List<MoleculeDataModel> aMoleculeList, ClusteringResult aResult) throws NullPointerException, IllegalArgumentException {
         List<MoleculeDataModel> tmpRepresentatives = ClusteringTableUtil.getRepresentatives(aMoleculeList, aResult);
         this.representativeToClusterMap.clear();
+        for (BooleanProperty tmpSelection : this.representativeToSelectionMap.values()) {
+            tmpSelection.removeListener(this.selectionListener);
+        }
+        this.representativeToSelectionMap.clear();
         List<ClusterSummary> tmpSummaries = aResult.getClusterSummaries();
         for (int k = 0; k < tmpSummaries.size(); k++) {
             this.representativeToClusterMap.put(tmpRepresentatives.get(k), tmpSummaries.get(k));
+            //all clusters are selected, as the molecules after an import
+            BooleanProperty tmpSelection = new SimpleBooleanProperty(true);
+            tmpSelection.addListener(this.selectionListener);
+            this.representativeToSelectionMap.put(tmpRepresentatives.get(k), tmpSelection);
         }
+        this.selectAllCheckBox.setSelected(true);
+        this.selectAllCheckBox.setIndeterminate(false);
+        this.updateNumberOfSelectedClusters();
         this.getSortOrder().clear();
         this.setItemsList(tmpRepresentatives);
     }
@@ -344,9 +439,94 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
         }
         return this.representativeToClusterMap.get(this.getItems().get(tmpRow));
     }
+    //
+    /**
+     * Returns the numbers of the selected clusters (check box in the selection column).
+     *
+     * @return new list of cluster numbers in ascending order, empty if no cluster is selected
+     */
+    public List<Integer> getSelectedClusterNumbers() {
+        List<Integer> tmpNumbers = new ArrayList<>(this.representativeToSelectionMap.size());
+        for (Map.Entry<MoleculeDataModel, BooleanProperty> tmpEntry : this.representativeToSelectionMap.entrySet()) {
+            if (tmpEntry.getValue().get()) {
+                tmpNumbers.add(this.representativeToClusterMap.get(tmpEntry.getKey()).clusterNumber());
+            }
+        }
+        tmpNumbers.sort(Comparator.naturalOrder());
+        return tmpNumbers;
+    }
+    //
+    /**
+     * Returns the selection state of the cluster with the given number, which the check box of its row shows.
+     *
+     * @param aClusterNumber cluster number (1 to n)
+     * @return selection property, null if there is no such cluster
+     */
+    public BooleanProperty getClusterSelectionProperty(int aClusterNumber) {
+        for (Map.Entry<MoleculeDataModel, ClusterSummary> tmpEntry : this.representativeToClusterMap.entrySet()) {
+            if (tmpEntry.getValue().clusterNumber() == aClusterNumber) {
+                return this.representativeToSelectionMap.get(tmpEntry.getKey());
+            }
+        }
+        return null;
+    }
+    //
+    /**
+     * Returns whether the given event target lies in a cell of the selection column, e.g. to ignore a double click on a
+     * check box.
+     *
+     * @param aTarget target of a mouse event
+     * @return true if the target is in a cell of the selection column
+     */
+    public boolean isInSelectionColumn(Object aTarget) {
+        for (Node tmpNode = aTarget instanceof Node tmpTargetNode ? tmpTargetNode : null; tmpNode != null && tmpNode != this;
+                tmpNode = tmpNode.getParent()) {
+            if (tmpNode instanceof TableCell<?, ?> tmpCell) {
+                return tmpCell.getTableColumn() == this.selectionColumn;
+            }
+        }
+        return false;
+    }
+    //
+    /**
+     * Sets the listener that is called after the user changed the selection of the clusters (a check box of a row or
+     * the check box in the header); not called when new clusters are set.
+     *
+     * @param aListener listener, null for none
+     */
+    public void setOnClusterSelectionChanged(Runnable aListener) {
+        this.clusterSelectionChangedListener = aListener;
+    }
+    //
+    /**
+     * Returns the number of selected clusters.
+     *
+     * @return read-only property
+     */
+    public ReadOnlyIntegerProperty numberOfSelectedClustersProperty() {
+        return this.selectedClusterCount.getReadOnlyProperty();
+    }
     //</editor-fold>
     //
     //<editor-fold desc="properties" defaultstate="collapsed">
+    /**
+     * Returns the column with the check box that selects the cluster.
+     *
+     * @return selection column
+     */
+    public TableColumn<MoleculeDataModel, Boolean> getSelectionColumn() {
+        return this.selectionColumn;
+    }
+    //
+    /**
+     * Returns the check box in the header of the selection column that selects or deselects all clusters.
+     *
+     * @return check box
+     */
+    public CheckBox getSelectAllCheckBox() {
+        return this.selectAllCheckBox;
+    }
+    //
     /**
      * Returns the column of the cluster number.
      *
@@ -434,6 +614,46 @@ public class ClusteringDataTableView extends TableView<MoleculeDataModel> implem
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
+    /**
+     * Updates the number of selected clusters.
+     */
+    private void updateNumberOfSelectedClusters() {
+        int tmpCount = 0;
+        for (BooleanProperty tmpSelection : this.representativeToSelectionMap.values()) {
+            if (tmpSelection.get()) {
+                tmpCount++;
+            }
+        }
+        this.selectedClusterCount.set(tmpCount);
+    }
+    //
+    /**
+     * Sets the state of the check box in the header after a check box of a row was changed, as the molecules tab does
+     * it: selected if all clusters are selected, not selected if none is, otherwise indeterminate.
+     */
+    private void updateSelectAllCheckBox() {
+        int tmpCount = this.selectedClusterCount.get();
+        if (tmpCount == this.representativeToSelectionMap.size()) {
+            this.selectAllCheckBox.setSelected(true);
+            this.selectAllCheckBox.setIndeterminate(false);
+        } else if (tmpCount == 0) {
+            this.selectAllCheckBox.setSelected(false);
+            this.selectAllCheckBox.setIndeterminate(false);
+        } else {
+            this.selectAllCheckBox.setSelected(false);
+            this.selectAllCheckBox.setIndeterminate(true);
+        }
+    }
+    //
+    /**
+     * Calls the listener of the selection of the clusters, if one is set.
+     */
+    private void notifyClusterSelectionChanged() {
+        if (this.clusterSelectionChangedListener != null) {
+            this.clusterSelectionChangedListener.run();
+        }
+    }
+    //
     /**
      * Creates a numeric column whose values are taken from the cluster summary of the row, adds it to this table (after
      * the columns added before) and registers it for the global sorting.

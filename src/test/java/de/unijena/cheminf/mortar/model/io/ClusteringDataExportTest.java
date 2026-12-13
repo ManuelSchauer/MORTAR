@@ -147,7 +147,7 @@ public class ClusteringDataExportTest {
         List<List<String>> tmpKeys = Arrays.asList(List.of("A", "B"), List.of("A"), List.of("B"), List.of(), List.of("A", "A"), null);
         FeatureSetup tmpSetup = new FeatureSetup("Fragment fingerprint", List.of(new FragmentFingerprintSource("F", FeatureType.BIT)));
         return new ClusteringDataExport.Data("Clustering - F (2)", "F", aRun.getMolecules(), aRun.getRawMatrix(), aRun.getPreprocessing(),
-                aRun, tmpSetup, "F", tmpKeys);
+                aRun, tmpSetup, "F", tmpKeys, List.of());
     }
     //
     /**
@@ -602,5 +602,70 @@ public class ClusteringDataExportTest {
                 tmpResult, false, () -> false));
         Assertions.assertThrows(CancellationException.class, () -> ClusteringDataExport.writeSdFile(tmpFile, tmpMolecules, tmpResult, false,
                 () -> true));
+    }
+    //
+    /**
+     * An export restricted to cluster 2 (rows 1, 3 and 5) gives only its rows in the cluster summary and the profiles,
+     * whose values are those of the export of all clusters (each cluster compared with all molecules), and only its
+     * molecules in the feature values, the assignments and the SD file; the feature list and the table of the resolutions
+     * stay complete, and the settings name the exported clusters. Clusters cannot be given for data without run or
+     * outside the clusters of the run.
+     *
+     * @param aTempDir temporary folder
+     * @throws Exception if the export fails
+     */
+    @Test
+    public void exportSelectedClustersTest(@TempDir Path aTempDir) throws Exception {
+        ClusteringRun tmpRun = ClusteringDataExportTest.createRun();
+        ClusteringDataExport.Data tmpAllData = ClusteringDataExportTest.createRunData(tmpRun);
+        ClusteringDataExport.Data tmpData = tmpAllData.withExportedClusters(List.of(2));
+        Assertions.assertTrue(tmpData.isRestrictedToClusters());
+        Assertions.assertFalse(tmpAllData.isRestrictedToClusters());
+        Assertions.assertArrayEquals(new int[] {1, 3, 5}, ClusteringDataExport.getExportedRows(tmpRun.getResult(), List.of(2)));
+        Assertions.assertArrayEquals(new int[] {0, 1, 2, 3, 4, 5}, ClusteringDataExport.getExportedRows(tmpRun.getResult(), List.of()));
+        Assertions.assertArrayEquals(new int[] {1}, ClusteringDataExport.getExportedClusterIndices(tmpRun.getResult(), List.of(2)));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpAllData.withExportedClusters(List.of(3)));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ClusteringDataExport.Data.ofDescriptors("Descriptors",
+                tmpRun.getRawMatrix(), tmpRun.getMolecules(), tmpRun.getPreprocessing(), null).withExportedClusters(List.of(1)));
+        ClusteringDataExport.Result tmpAll = ClusteringDataExport.export(aTempDir, "all", EnumSet.allOf(ClusteringExportContent.class),
+                tmpAllData, ';', false, ClusteringDataExportTest.DATE_TIME, () -> false);
+        ClusteringDataExport.Result tmpSelected = ClusteringDataExport.export(aTempDir, "selected", EnumSet.allOf(ClusteringExportContent.class),
+                tmpData, ';', false, ClusteringDataExportTest.DATE_TIME, () -> false);
+        Path tmpFolder = tmpSelected.folder();
+        List<String> tmpRaw = ClusteringDataExportTest.readLines(tmpFolder.resolve("features_raw.csv"));
+        Assertions.assertEquals(4, tmpRaw.size());
+        Assertions.assertTrue(tmpRaw.get(1).startsWith("m1;") && tmpRaw.get(2).startsWith("m3;") && tmpRaw.get(3).startsWith("m5;"));
+        Assertions.assertEquals(4, ClusteringDataExportTest.readLines(tmpFolder.resolve("features_transformed.csv")).size());
+        //the feature list and the resolutions describe all molecules
+        for (String tmpFile : List.of("feature_list.csv", "resolutions.csv")) {
+            Assertions.assertEquals(ClusteringDataExportTest.readLines(tmpAll.folder().resolve(tmpFile)),
+                    ClusteringDataExportTest.readLines(tmpFolder.resolve(tmpFile)));
+        }
+        Assertions.assertEquals(List.of("Name;SMILES;Cluster;Representative", "m1;C;2;yes", "m3;C;2;no", "m5;C;2;no"),
+                ClusteringDataExportTest.readLines(tmpFolder.resolve("cluster_assignment.csv")));
+        List<String> tmpAllResolutions = ClusteringDataExportTest.readLines(tmpFolder.resolve("cluster_assignment_all_resolutions.csv"));
+        Assertions.assertEquals(4, tmpAllResolutions.size());
+        Assertions.assertEquals("m5;C;2;3", tmpAllResolutions.get(3));
+        //the rows of cluster 2 as in the export of all clusters
+        for (String tmpFile : List.of("cluster_summary.csv", "cluster_profiles_descriptors.csv", "cluster_profiles_fragments.csv")) {
+            List<String> tmpAllLines = ClusteringDataExportTest.readLines(tmpAll.folder().resolve(tmpFile));
+            List<String> tmpExpected = new ArrayList<>();
+            tmpExpected.add(tmpAllLines.getFirst());
+            tmpExpected.addAll(tmpAllLines.stream().skip(1).filter(aLine -> aLine.startsWith("2;")).toList());
+            Assertions.assertEquals(tmpExpected, ClusteringDataExportTest.readLines(tmpFolder.resolve(tmpFile)), tmpFile);
+            Assertions.assertTrue(tmpExpected.size() > 1, tmpFile);
+        }
+        Assertions.assertEquals(2, ClusteringDataExportTest.readLines(tmpFolder.resolve("cluster_summary.csv")).size());
+        List<String> tmpSettings = ClusteringDataExportTest.readLines(tmpFolder.resolve("settings.txt"));
+        Assertions.assertTrue(tmpSettings.contains("Exported clusters: 2 (1 of 2 clusters, 3 molecules)"), tmpSettings.toString());
+        Assertions.assertTrue(ClusteringDataExportTest.readLines(tmpAll.folder().resolve("settings.txt")).contains("Exported clusters: all 2 clusters"));
+        List<IAtomContainer> tmpRecords = new ArrayList<>();
+        try (Reader tmpReader = Files.newBufferedReader(tmpFolder.resolve("molecules.sdf"));
+             IteratingSDFReader tmpSdfReader = new IteratingSDFReader(tmpReader, SilentChemObjectBuilder.getInstance())) {
+            while (tmpSdfReader.hasNext()) {
+                tmpRecords.add(tmpSdfReader.next());
+            }
+        }
+        Assertions.assertEquals(List.of("m1", "m3", "m5"), tmpRecords.stream().map(aRecord -> (String) aRecord.getProperty("Name")).toList());
     }
 }

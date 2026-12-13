@@ -378,7 +378,8 @@ public class MainViewController {
                     } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.ITEMIZATION.toString())) {
                         //should not happen, since menu item should be disabled if items tab is active
                         throw new IllegalStateException();
-                    } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.CLUSTERING.toString())) {
+                    } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.CLUSTERING.toString())
+                            || this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.CLUSTER_MOLECULES.toString())) {
                         this.clusteringViewController.openRepresentativesOverviewOfSelectedTab();
                     }
                 }
@@ -413,7 +414,8 @@ public class MainViewController {
                 return;
             }
             this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(newValue.getId().equals(TabNames.MOLECULES.toString())
-                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()) || newValue.getId().equals(TabNames.CLUSTERING.toString()));
+                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()) || newValue.getId().equals(TabNames.CLUSTERING.toString())
+                    || newValue.getId().equals(TabNames.CLUSTER_MOLECULES.toString()));
             this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(newValue.getId().equals(TabNames.ITEMIZATION.toString())
                     || newValue.getId().equals(TabNames.DESCRIPTORS.toString()));
         }));
@@ -1097,7 +1099,8 @@ public class MainViewController {
         this.cancelFragmentationButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.moleculesTab.cancelFragmentationButton.tooltip")));
         this.cancelFragmentationButton.setVisible(false);
         tmpMoleculesTab.addNodeToFirstActionRow(this.cancelFragmentationButton);
-        this.clusteringViewController.addMoleculesTabButtons(tmpMoleculesTab, this.moleculeDataModelList, this.fragmentationButton);
+        this.clusteringViewController.addMoleculesTabButtons(tmpMoleculesTab, this.moleculeDataModelList, this.fragmentationButton,
+                this.cancelFragmentationButton, aMoleculeList -> this.startFragmentation(false, aMoleculeList));
         this.fragmentationButton.setOnAction(event -> this.startFragmentation());
         this.cancelFragmentationButton.setOnAction(event -> this.interruptFragmentation());
         Button tmpOpenOverviewViewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showOverviewViewButton.text"));
@@ -1197,9 +1200,19 @@ public class MainViewController {
      * Starts fragmentation task and opens fragment and itemization tabs.
      */
     private void startFragmentation(boolean isPipelining) {
+        this.startFragmentation(isPipelining, this.moleculeDataModelList);
+    }
+    //
+    /**
+     * Starts fragmentation task for the selected molecules of the given list and opens fragment and itemization tabs.
+     *
+     * @param isPipelining true for the pipeline fragmentation
+     * @param aMoleculeList molecules whose selected ones are fragmented, e.g. all molecules or those of selected clusters
+     */
+    private void startFragmentation(boolean isPipelining, List<MoleculeDataModel> aMoleculeList) {
         long tmpStartTime = System.nanoTime();
         MainViewController.LOGGER.info("Start of method startFragmentation");
-        List<MoleculeDataModel> tmpSelectedMolecules = this.moleculeDataModelList.stream().filter(MoleculeDataModel::isSelected).toList();
+        List<MoleculeDataModel> tmpSelectedMolecules = aMoleculeList.stream().filter(MoleculeDataModel::isSelected).toList();
         int tmpNumberOfCores = this.settingsContainer.getNumberOfTasksForFragmentationSetting();
         boolean tmpIsKeepLastFragmentSetting = this.settingsContainer.isKeepLastFragmentSetting();
         boolean tmpIsStereoChemRegarded = this.settingsContainer.getRegardStereochemistrySetting();

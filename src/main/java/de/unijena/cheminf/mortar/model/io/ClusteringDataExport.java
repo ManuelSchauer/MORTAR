@@ -81,6 +81,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
@@ -97,6 +98,13 @@ import java.util.stream.Stream;
  * {@link #getNonExistingFolder(Path, String)}). All files are written into a hidden temporary folder beside it, which is
  * renamed to the folder only when all files are complete; a cancelled or failed export deletes the temporary folder, so
  * it leaves nothing behind.
+ * <p>
+ * <b>Selected clusters:</b> the data of a run can be restricted to some of its clusters (see
+ * {@link Data#withExportedClusters(Collection)}): the cluster summary and the profiles then have only the rows of these
+ * clusters, and the tables of the molecules (feature values, cluster assignment, assignment at all resolutions, SD file)
+ * only the molecules of these clusters, in the order of the rows; molecules that could not be clustered are left out.
+ * The profiles still compare with all molecules of the clustering, the feature list and the table of the resolutions
+ * still describe all molecules, and the settings file names the exported clusters.
  * <p>
  * <b>Rules of the CSV files:</b> as in the other CSV exports of the clustering (separator of the CSV separator setting,
  * numbers independent of the locale, values with all digits, shares in percent with two decimals, see
@@ -142,10 +150,12 @@ public final class ClusteringDataExport {
      * @param profileFragmentationName fragmentation of the fragment profiles, null if none
      * @param fragmentKeyList fragment keys (unique SMILES) per row of the run of the profile fragmentation, null for a
      *                        molecule that did not undergo it; null if there is no profile fragmentation
+     * @param exportedClusterNumbers numbers (1 to n) of the clusters of the run that are exported, in ascending order;
+     *                               empty for all clusters
      */
     public record Data(String dataName, String sourceName, List<MoleculeDataModel> moleculeList, FeatureMatrix rawMatrix,
                        FeaturePreprocessing preprocessing, ClusteringRun run, FeatureSetup featureSetup, String profileFragmentationName,
-                       List<List<String>> fragmentKeyList) {
+                       List<List<String>> fragmentKeyList, List<Integer> exportedClusterNumbers) {
         /**
          * Constructor, checks the parameters and copies the lists.
          *
@@ -158,8 +168,10 @@ public final class ClusteringDataExport {
          * @param featureSetup description of the features, null if unknown
          * @param profileFragmentationName fragmentation of the fragment profiles, null if none
          * @param fragmentKeyList fragment keys per row of the run, null if there is no profile fragmentation
+         * @param exportedClusterNumbers numbers of the exported clusters; empty for all clusters; sorted and copied
          * @throws NullPointerException if a required parameter is null
-         * @throws IllegalArgumentException if the fragment keys do not have one entry per row of the run
+         * @throws IllegalArgumentException if the fragment keys do not have one entry per row of the run, or clusters are
+         *                                  given without run or outside 1 to the number of clusters of the run
          */
         public Data {
             Objects.requireNonNull(dataName, "Given data name is null.");
@@ -174,6 +186,39 @@ public final class ClusteringDataExport {
                 //null entries are kept, so no List.copyOf()
                 fragmentKeyList = Collections.unmodifiableList(new ArrayList<>(fragmentKeyList));
             }
+            Objects.requireNonNull(exportedClusterNumbers, "Given cluster numbers are null.");
+            TreeSet<Integer> tmpNumbers = new TreeSet<>(exportedClusterNumbers);
+            if (!tmpNumbers.isEmpty()) {
+                if (run == null) {
+                    throw new IllegalArgumentException("Clusters can only be exported from a clustering.");
+                }
+                if (tmpNumbers.first() < 1 || tmpNumbers.last() > run.getResult().getNumberOfClusters()) {
+                    throw new IllegalArgumentException("A cluster number is not a cluster of the run: " + tmpNumbers);
+                }
+            }
+            exportedClusterNumbers = List.copyOf(tmpNumbers);
+        }
+        //
+        /**
+         * Returns a copy of this data restricted to the given clusters of the run, see the class description.
+         *
+         * @param aClusterNumberCollection numbers (1 to n) of the clusters to export; empty for all clusters
+         * @return new data
+         * @throws NullPointerException if the collection or a number is null
+         * @throws IllegalArgumentException if this data has no run or a number is not a cluster of the run
+         */
+        public Data withExportedClusters(Collection<Integer> aClusterNumberCollection) throws NullPointerException, IllegalArgumentException {
+            return new Data(this.dataName, this.sourceName, this.moleculeList, this.rawMatrix, this.preprocessing, this.run, this.featureSetup,
+                    this.profileFragmentationName, this.fragmentKeyList, List.copyOf(aClusterNumberCollection));
+        }
+        //
+        /**
+         * Returns whether only some clusters of the run are exported.
+         *
+         * @return true if the export is restricted to the clusters of {@link #exportedClusterNumbers()}
+         */
+        public boolean isRestrictedToClusters() {
+            return !this.exportedClusterNumbers.isEmpty();
         }
         //
         /**
@@ -194,7 +239,7 @@ public final class ClusteringDataExport {
             Objects.requireNonNull(aRun, "Given run is null.");
             return new Data(aDataName, aSourceName, aRun.getMolecules(), aRun.getRawMatrix(), aRun.getPreprocessing(), aRun, aFeatureSetup,
                     aProfileFragmentationName, aProfileFragmentationName == null ? null
-                    : ClusteringDataExport.collectFragmentKeys(aRun.getMolecules(), aProfileFragmentationName));
+                    : ClusteringDataExport.collectFragmentKeys(aRun.getMolecules(), aProfileFragmentationName), List.of());
         }
         //
         /**
@@ -211,7 +256,7 @@ public final class ClusteringDataExport {
          */
         public static Data ofDescriptors(String aDataName, FeatureMatrix aFeatureMatrix, List<MoleculeDataModel> aMoleculeList,
                                          FeaturePreprocessing aPreprocessing, FeatureSetup aFeatureSetup) throws NullPointerException {
-            return new Data(aDataName, aDataName, aMoleculeList, aFeatureMatrix, aPreprocessing, null, aFeatureSetup, null, null);
+            return new Data(aDataName, aDataName, aMoleculeList, aFeatureMatrix, aPreprocessing, null, aFeatureSetup, null, null, List.of());
         }
     }
     //</editor-fold>
@@ -552,8 +597,25 @@ public final class ClusteringDataExport {
      * @throws NullPointerException if the run is null
      */
     public static Table createClusterAssignmentTable(ClusteringRun aRun) throws NullPointerException {
+        return ClusteringDataExport.createClusterAssignmentTable(aRun, List.of());
+    }
+    //
+    /**
+     * Returns the cluster assignment of the current result of the given run for the molecules of the given clusters, in
+     * the order of the rows, see {@link #createClusterAssignmentTable(ClusteringRun)}.
+     *
+     * @param aRun clustering run
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all molecules
+     * @return table
+     * @throws NullPointerException if a parameter is null
+     */
+    public static Table createClusterAssignmentTable(ClusteringRun aRun, Collection<Integer> aClusterNumberCollection) throws NullPointerException {
         ClusteringCsvTables tmpTables = new ClusteringCsvTables(Objects.requireNonNull(aRun, "Given run is null.").getMolecules(), aRun.getResult());
-        return new Table(tmpTables.getMoleculeHeader(), tmpTables.getMoleculeRows());
+        List<List<Object>> tmpRows = new ArrayList<>();
+        for (int tmpRow : ClusteringDataExport.getExportedRows(aRun.getResult(), aClusterNumberCollection)) {
+            tmpRows.add(tmpTables.getMoleculeRows().get(tmpRow));
+        }
+        return new Table(tmpTables.getMoleculeHeader(), tmpRows);
     }
     //
     /**
@@ -565,8 +627,25 @@ public final class ClusteringDataExport {
      * @throws NullPointerException if the run is null
      */
     public static Table createClusterSummaryTable(ClusteringRun aRun) throws NullPointerException {
+        return ClusteringDataExport.createClusterSummaryTable(aRun, List.of());
+    }
+    //
+    /**
+     * Returns the cluster summary of the given clusters of the current result of the given run, see
+     * {@link #createClusterSummaryTable(ClusteringRun)}.
+     *
+     * @param aRun clustering run
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all clusters
+     * @return table
+     * @throws NullPointerException if a parameter is null
+     */
+    public static Table createClusterSummaryTable(ClusteringRun aRun, Collection<Integer> aClusterNumberCollection) throws NullPointerException {
         ClusteringCsvTables tmpTables = new ClusteringCsvTables(Objects.requireNonNull(aRun, "Given run is null.").getMolecules(), aRun.getResult());
-        return new Table(tmpTables.getClusterHeader(), tmpTables.getClusterRows());
+        List<List<Object>> tmpRows = new ArrayList<>();
+        for (int tmpClusterIndex : ClusteringDataExport.getExportedClusterIndices(aRun.getResult(), aClusterNumberCollection)) {
+            tmpRows.add(tmpTables.getClusterRows().get(tmpClusterIndex));
+        }
+        return new Table(tmpTables.getClusterHeader(), tmpRows);
     }
     //
     /**
@@ -583,6 +662,22 @@ public final class ClusteringDataExport {
      */
     public static Table createDescriptorProfileTable(ClusteringRun aRun, BooleanSupplier anIsCancelledSupplier)
             throws NullPointerException, CancellationException {
+        return ClusteringDataExport.createDescriptorProfileTable(aRun, List.of(), anIsCancelledSupplier);
+    }
+    //
+    /**
+     * Returns the descriptor profiles of the given clusters of the current result of the given run, each compared with
+     * all molecules of the run, see {@link #createDescriptorProfileTable(ClusteringRun, BooleanSupplier)}.
+     *
+     * @param aRun clustering run
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all clusters
+     * @param anIsCancelledSupplier returns true if the export is to be cancelled; queried before every cluster
+     * @return table
+     * @throws NullPointerException if a parameter is null
+     * @throws CancellationException if the export was cancelled
+     */
+    public static Table createDescriptorProfileTable(ClusteringRun aRun, Collection<Integer> aClusterNumberCollection,
+                                                     BooleanSupplier anIsCancelledSupplier) throws NullPointerException, CancellationException {
         Objects.requireNonNull(aRun, "Given run is null.");
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
         FeatureMatrix tmpMatrix = aRun.getRawMatrix();
@@ -595,7 +690,7 @@ public final class ClusteringDataExport {
         }
         ClusteringResult tmpResult = aRun.getResult();
         List<List<Object>> tmpRows = new ArrayList<>();
-        for (int k = 0; k < tmpResult.getNumberOfClusters(); k++) {
+        for (int k : ClusteringDataExport.getExportedClusterIndices(tmpResult, aClusterNumberCollection)) {
             ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
             List<ClusterProfile.DescriptorDifference> tmpDifferences = ClusterProfile.compareDescriptors(tmpColumnValues,
                     tmpResult.getMemberRows(k));
@@ -622,6 +717,25 @@ public final class ClusteringDataExport {
     public static Table createFragmentProfileTable(ClusteringRun aRun, List<? extends Collection<String>> aFragmentKeyList,
                                                    BooleanSupplier anIsCancelledSupplier)
             throws NullPointerException, IllegalArgumentException, CancellationException {
+        return ClusteringDataExport.createFragmentProfileTable(aRun, aFragmentKeyList, List.of(), anIsCancelledSupplier);
+    }
+    //
+    /**
+     * Returns the fragment profiles of the given clusters of the current result of the given run, each compared with all
+     * molecules of the run, see {@link #createFragmentProfileTable(ClusteringRun, List, BooleanSupplier)}.
+     *
+     * @param aRun clustering run
+     * @param aFragmentKeyList fragment keys per row of the run, null for a molecule that did not undergo the fragmentation
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all clusters
+     * @param anIsCancelledSupplier returns true if the export is to be cancelled; queried before every cluster
+     * @return table
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the fragment keys do not have one entry per row of the run
+     * @throws CancellationException if the export was cancelled
+     */
+    public static Table createFragmentProfileTable(ClusteringRun aRun, List<? extends Collection<String>> aFragmentKeyList,
+                                                   Collection<Integer> aClusterNumberCollection, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IllegalArgumentException, CancellationException {
         Objects.requireNonNull(aRun, "Given run is null.");
         Objects.requireNonNull(aFragmentKeyList, "Given fragment key list is null.");
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
@@ -630,7 +744,7 @@ public final class ClusteringDataExport {
         }
         ClusteringResult tmpResult = aRun.getResult();
         List<List<Object>> tmpRows = new ArrayList<>();
-        for (int k = 0; k < tmpResult.getNumberOfClusters(); k++) {
+        for (int k : ClusteringDataExport.getExportedClusterIndices(tmpResult, aClusterNumberCollection)) {
             ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
             ClusterProfile.FragmentComparison tmpComparison = ClusterProfile.compareFragments(aFragmentKeyList, tmpResult.getMemberRows(k));
             for (List<Object> tmpProfileRow : ClusterProfile.getFragmentTableRows(tmpComparison.differences())) {
@@ -666,8 +780,68 @@ public final class ClusteringDataExport {
      * @throws NullPointerException if the run is null
      */
     public static Table createAllResolutionsAssignmentTable(ClusteringRun aRun) throws NullPointerException {
+        return ClusteringDataExport.createAllResolutionsAssignmentTable(aRun, List.of());
+    }
+    //
+    /**
+     * Returns the cluster at all resolutions of the molecules of the given clusters of the current result of the given
+     * run, in the order of the rows, see {@link #createAllResolutionsAssignmentTable(ClusteringRun)}.
+     *
+     * @param aRun clustering run
+     * @param aClusterNumberCollection numbers of the clusters (1 to n) of the current result; empty for all molecules
+     * @return table
+     * @throws NullPointerException if a parameter is null
+     */
+    public static Table createAllResolutionsAssignmentTable(ClusteringRun aRun, Collection<Integer> aClusterNumberCollection)
+            throws NullPointerException {
         Objects.requireNonNull(aRun, "Given run is null.");
-        return ClusteringDataExport.createAllResolutionsAssignmentTable(aRun, aRun.getCalculatedResults());
+        return ClusteringDataExport.createAllResolutionsAssignmentTable(aRun, aRun.getCalculatedResults(),
+                ClusteringDataExport.getExportedRows(aRun.getResult(), aClusterNumberCollection));
+    }
+    //
+    /**
+     * Returns the rows of the given result whose molecules are exported: all rows if no cluster is given, otherwise the
+     * rows of the molecules of the given clusters (molecules that could not be clustered are left out).
+     *
+     * @param aResult clustering result
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all rows
+     * @return row indices in ascending order
+     * @throws NullPointerException if a parameter is null
+     */
+    public static int[] getExportedRows(ClusteringResult aResult, Collection<Integer> aClusterNumberCollection) throws NullPointerException {
+        Objects.requireNonNull(aResult, "Given result is null.");
+        Objects.requireNonNull(aClusterNumberCollection, "Given cluster numbers are null.");
+        Set<Integer> tmpNumbers = new HashSet<>(aClusterNumberCollection);
+        List<Integer> tmpRows = new ArrayList<>(aResult.getRowCount());
+        for (int i = 0; i < aResult.getRowCount(); i++) {
+            int tmpLabel = aResult.getLabel(i);
+            if (tmpNumbers.isEmpty() || tmpLabel >= 0 && tmpNumbers.contains(ClusteringResult.toClusterNumber(tmpLabel))) {
+                tmpRows.add(i);
+            }
+        }
+        return tmpRows.stream().mapToInt(Integer::intValue).toArray();
+    }
+    //
+    /**
+     * Returns the indices of the exported clusters of the given result: all clusters if none is given.
+     *
+     * @param aResult clustering result
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all clusters; other numbers are ignored
+     * @return cluster indices (0 to n-1) in ascending order
+     * @throws NullPointerException if a parameter is null
+     */
+    public static int[] getExportedClusterIndices(ClusteringResult aResult, Collection<Integer> aClusterNumberCollection)
+            throws NullPointerException {
+        Objects.requireNonNull(aResult, "Given result is null.");
+        Objects.requireNonNull(aClusterNumberCollection, "Given cluster numbers are null.");
+        Set<Integer> tmpNumbers = new HashSet<>(aClusterNumberCollection);
+        List<Integer> tmpIndices = new ArrayList<>(aResult.getNumberOfClusters());
+        for (int k = 0; k < aResult.getNumberOfClusters(); k++) {
+            if (tmpNumbers.isEmpty() || tmpNumbers.contains(ClusteringResult.toClusterNumber(k))) {
+                tmpIndices.add(k);
+            }
+        }
+        return tmpIndices.stream().mapToInt(Integer::intValue).toArray();
     }
     //
     /**
@@ -745,6 +919,12 @@ public final class ClusteringDataExport {
             ClusteringDataExport.addLine(tmpLines, "converged", ParameterScan.formatFlag(tmpResult.isConverged()));
             ClusteringDataExport.addLine(tmpLines, "cancelled", ParameterScan.formatFlag(tmpResult.isCancelled()));
             ClusteringDataExport.addLine(tmpLines, "clusterLimitReached", ParameterScan.formatFlag(tmpResult.isClusterLimitReached()));
+            ClusteringDataExport.addLine(tmpLines, "exportedClusters", aData.isRestrictedToClusters()
+                    ? String.format(Message.get("ClusteringDataExport.settings.exportedClusters.selected"),
+                            String.join(", ", aData.exportedClusterNumbers().stream().map(String::valueOf).toList()),
+                            aData.exportedClusterNumbers().size(), tmpResult.getNumberOfClusters(),
+                            ClusteringDataExport.getExportedRows(tmpResult, aData.exportedClusterNumbers()).length)
+                    : String.format(Message.get("ClusteringDataExport.settings.exportedClusters.all"), tmpResult.getNumberOfClusters()));
             if (aData.profileFragmentationName() != null) {
                 ClusteringDataExport.addLine(tmpLines, "profileFragmentation", aData.profileFragmentationName());
             }
@@ -777,6 +957,28 @@ public final class ClusteringDataExport {
     public static int writeSdFile(Path aPath, List<MoleculeDataModel> aMoleculeList, ClusteringResult aResult, boolean anIsAlwaysV3000,
                                   BooleanSupplier anIsCancelledSupplier)
             throws NullPointerException, IllegalArgumentException, IOException, CancellationException {
+        return ClusteringDataExport.writeSdFile(aPath, aMoleculeList, aResult, List.of(), anIsAlwaysV3000, anIsCancelledSupplier);
+    }
+    //
+    /**
+     * Writes the molecules of the given clusters of the given result to the given SD file, in the order of the rows,
+     * see {@link #writeSdFile(Path, List, ClusteringResult, boolean, BooleanSupplier)}.
+     *
+     * @param aPath file to write; created or truncated
+     * @param aMoleculeList molecules in the order of the rows of the result
+     * @param aResult clustering result
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); empty for all molecules
+     * @param anIsAlwaysV3000 true: always the MDL V3000 format
+     * @param anIsCancelledSupplier returns true if the writing is to be cancelled; queried before every molecule
+     * @return number of skipped molecules
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the result has another number of rows than molecules are given
+     * @throws IOException if the file cannot be written
+     * @throws CancellationException if the writing was cancelled; the file is incomplete then
+     */
+    public static int writeSdFile(Path aPath, List<MoleculeDataModel> aMoleculeList, ClusteringResult aResult,
+                                  Collection<Integer> aClusterNumberCollection, boolean anIsAlwaysV3000, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IllegalArgumentException, IOException, CancellationException {
         Objects.requireNonNull(aPath, "Given path is null.");
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         Objects.requireNonNull(aResult, "Given result is null.");
@@ -800,7 +1002,7 @@ public final class ClusteringDataExport {
             } catch (CDKException anException) {
                 ClusteringDataExport.LOGGER.log(Level.WARNING, "Writing aromatic bond types not possible", anException);
             }
-            for (int i = 0; i < aMoleculeList.size(); i++) {
+            for (int i : ClusteringDataExport.getExportedRows(aResult, aClusterNumberCollection)) {
                 ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
                 MoleculeDataModel tmpMolecule = Objects.requireNonNull(aMoleculeList.get(i), "A molecule is null.");
                 int tmpLabel = aResult.getLabel(i);
@@ -867,6 +1069,7 @@ public final class ClusteringDataExport {
         }
         Set<ClusteringExportContent> tmpContents = EnumSet.copyOf(aContentSet);
         ClusteringRun tmpRun = aData.run();
+        List<Integer> tmpClusters = aData.exportedClusterNumbers();
         for (ClusteringExportContent tmpContent : tmpContents) {
             if (tmpContent.isClusteringContent() && tmpRun == null) {
                 throw new IllegalArgumentException("The content " + tmpContent + " needs a clustering.");
@@ -893,26 +1096,34 @@ public final class ClusteringDataExport {
                     || tmpContents.contains(ClusteringExportContent.SETTINGS)) {
                 tmpPreparedFeatures = aData.preprocessing().apply(aData.rawMatrix(), anIsCancelledSupplier);
             }
+            //the molecules of the feature tables: all, or those of the exported clusters
+            List<MoleculeDataModel> tmpFeatureMolecules = aData.moleculeList();
+            if (aData.isRestrictedToClusters()) {
+                tmpFeatureMolecules = new ArrayList<>();
+                for (int tmpRow : ClusteringDataExport.getExportedRows(tmpRun.getResult(), tmpClusters)) {
+                    tmpFeatureMolecules.add(tmpRun.getMolecules().get(tmpRow));
+                }
+            }
             for (ClusteringExportContent tmpContent : tmpContents) {
                 ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
                 Path tmpFile = tmpTemporaryFolder.resolve(tmpContent.getFileNames().getFirst());
                 switch (tmpContent) {
                     case FEATURES_RAW -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFeatureValuesTable(aData.rawMatrix(), aData.moleculeList()), anIsCancelledSupplier);
+                            ClusteringDataExport.createFeatureValuesTable(aData.rawMatrix(), tmpFeatureMolecules), anIsCancelledSupplier);
                     case FEATURES_TRANSFORMED -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFeatureValuesTable(tmpPreparedFeatures.filteredMatrix(), aData.moleculeList()),
+                            ClusteringDataExport.createFeatureValuesTable(tmpPreparedFeatures.filteredMatrix(), tmpFeatureMolecules),
                             anIsCancelledSupplier);
                     case FEATURE_LIST -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
                             ClusteringDataExport.createFeatureListTable(aData.rawMatrix(), aData.preprocessing(), tmpPreparedFeatures),
                             anIsCancelledSupplier);
                     case CLUSTER_ASSIGNMENT -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createClusterAssignmentTable(tmpRun), anIsCancelledSupplier);
+                            ClusteringDataExport.createClusterAssignmentTable(tmpRun, tmpClusters), anIsCancelledSupplier);
                     case CLUSTER_SUMMARY -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createClusterSummaryTable(tmpRun), anIsCancelledSupplier);
+                            ClusteringDataExport.createClusterSummaryTable(tmpRun, tmpClusters), anIsCancelledSupplier);
                     case CLUSTER_PROFILES_DESCRIPTORS -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createDescriptorProfileTable(tmpRun, anIsCancelledSupplier), anIsCancelledSupplier);
+                            ClusteringDataExport.createDescriptorProfileTable(tmpRun, tmpClusters, anIsCancelledSupplier), anIsCancelledSupplier);
                     case CLUSTER_PROFILES_FRAGMENTS -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFragmentProfileTable(tmpRun, aData.fragmentKeyList(), anIsCancelledSupplier),
+                            ClusteringDataExport.createFragmentProfileTable(tmpRun, aData.fragmentKeyList(), tmpClusters, anIsCancelledSupplier),
                             anIsCancelledSupplier);
                     case RESOLUTIONS -> {
                         //one snapshot for both files, since a parameter scan may add results in the meantime
@@ -920,10 +1131,11 @@ public final class ClusteringDataExport {
                         ClusteringDataExport.writeTable(tmpWriter, tmpFile, ClusteringDataExport.createResolutionsTable(tmpRun, tmpResults),
                                 anIsCancelledSupplier);
                         ClusteringDataExport.writeTable(tmpWriter, tmpTemporaryFolder.resolve(tmpContent.getFileNames().get(1)),
-                                ClusteringDataExport.createAllResolutionsAssignmentTable(tmpRun, tmpResults), anIsCancelledSupplier);
+                                ClusteringDataExport.createAllResolutionsAssignmentTable(tmpRun, tmpResults,
+                                        ClusteringDataExport.getExportedRows(tmpRun.getResult(), tmpClusters)), anIsCancelledSupplier);
                     }
                     case MOLECULES_SDF -> tmpSkippedCount = ClusteringDataExport.writeSdFile(tmpFile, tmpRun.getMolecules(), tmpRun.getResult(),
-                            anIsAlwaysV3000, anIsCancelledSupplier);
+                            tmpClusters, anIsAlwaysV3000, anIsCancelledSupplier);
                     case SETTINGS -> ClusteringDataExport.writeLines(tmpFile,
                             ClusteringDataExport.createSettingsLines(aData, tmpPreparedFeatures, aDateTime));
                     default -> throw new IllegalStateException("Unknown content " + tmpContent);
@@ -971,9 +1183,10 @@ public final class ClusteringDataExport {
      *
      * @param aRun clustering run
      * @param aResultList results of the run in ascending order of the resolution
+     * @param aRows rows of the molecules to include, in ascending order
      * @return table
      */
-    private static Table createAllResolutionsAssignmentTable(ClusteringRun aRun, List<ClusteringResult> aResultList) {
+    private static Table createAllResolutionsAssignmentTable(ClusteringRun aRun, List<ClusteringResult> aResultList, int[] aRows) {
         ResolutionScale tmpScale = aRun.getResolutionScale();
         List<ClusteringResult> tmpResults = aResultList;
         List<String> tmpHeader = new ArrayList<>(tmpResults.size() + 2);
@@ -983,8 +1196,8 @@ public final class ClusteringDataExport {
             tmpHeader.add(tmpScale.getParameterDisplayName() + " " + tmpScale.formatValue(tmpResult.getResolution()));
         }
         List<MoleculeDataModel> tmpMolecules = aRun.getMolecules();
-        List<List<Object>> tmpRows = new ArrayList<>(tmpMolecules.size());
-        for (int i = 0; i < tmpMolecules.size(); i++) {
+        List<List<Object>> tmpRows = new ArrayList<>(aRows.length);
+        for (int i : aRows) {
             List<Object> tmpRow = new ArrayList<>(tmpResults.size() + 2);
             tmpRow.add(tmpMolecules.get(i).getName());
             tmpRow.add(tmpMolecules.get(i).getUniqueSmiles());

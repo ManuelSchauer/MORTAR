@@ -155,4 +155,61 @@ public class ClusteringTableUtilTest {
         Assertions.assertEquals("1.235", ClusteringTableUtil.getCopyText(1.23456, FeatureTableUtil.formatCellValue(1.23456)));
         Assertions.assertEquals("12", ClusteringTableUtil.getCopyText(12, FeatureTableUtil.formatCellValue(12)));
     }
+    //
+    /**
+     * The cluster choice of the histogram window lists the selected clusters in ascending order, all clusters if none is
+     * selected, and the shown cluster in addition; after a change of the selection, the shown cluster stays if it is
+     * still selected, otherwise the first selected cluster is shown; a new window starts with the cluster of the
+     * selected row only if it is selected.
+     */
+    @Test
+    public void clusterChoiceTest() {
+        Assertions.assertEquals(List.of(2, 5), ClusteringTableUtil.getClusterChoiceNumbers(6, List.of(5, 2), 2));
+        Assertions.assertEquals(List.of(1, 2, 3, 4), ClusteringTableUtil.getClusterChoiceNumbers(4, List.of(), 3));
+        //a cluster shown on request (e.g. from the overview) is listed in addition
+        Assertions.assertEquals(List.of(2, 4, 5), ClusteringTableUtil.getClusterChoiceNumbers(6, List.of(2, 5), 4));
+        //numbers outside the clusters are ignored
+        Assertions.assertEquals(List.of(1, 2), ClusteringTableUtil.getClusterChoiceNumbers(2, List.of(7), 0));
+        Assertions.assertEquals(List.of(), ClusteringTableUtil.getClusterChoiceNumbers(0, List.of(), 0));
+        Assertions.assertEquals(5, ClusteringTableUtil.getShownClusterAfterSelectionChange(6, List.of(2, 5), 5));
+        Assertions.assertEquals(2, ClusteringTableUtil.getShownClusterAfterSelectionChange(6, List.of(5, 2), 4));
+        Assertions.assertEquals(4, ClusteringTableUtil.getShownClusterAfterSelectionChange(6, List.of(), 4));
+        Assertions.assertEquals(0, ClusteringTableUtil.getShownClusterAfterSelectionChange(0, List.of(), 0));
+        Assertions.assertEquals(3, ClusteringTableUtil.getInitialHistogramCluster(6, List.of(3, 4), null));
+        Assertions.assertEquals(4, ClusteringTableUtil.getInitialHistogramCluster(6, List.of(3, 4), 4));
+        Assertions.assertEquals(3, ClusteringTableUtil.getInitialHistogramCluster(6, List.of(3, 4), 1));
+        Assertions.assertEquals(6, ClusteringTableUtil.getInitialHistogramCluster(6, List.of(), 6));
+        Assertions.assertEquals(1, ClusteringTableUtil.getInitialHistogramCluster(6, List.of(), null));
+        Assertions.assertEquals(1, ClusteringTableUtil.getInitialHistogramCluster(0, List.of(), null));
+    }
+    //
+    /**
+     * The tab of selected clusters holds the given molecule objects (no copies) of these clusters in the order of the
+     * rows, without molecules that could not be clustered; its title names up to three clusters.
+     */
+    @Test
+    public void moleculesOfClustersTest() {
+        List<MoleculeDataModel> tmpMolecules = ClusteringTestUtil.createMolecules(6);
+        ClusteringResult tmpResult = ClusteringTableUtilTest.createResult();
+        List<MoleculeDataModel> tmpCluster2 = ClusteringTableUtil.getMoleculesOfClusters(tmpMolecules, tmpResult, List.of(2));
+        Assertions.assertEquals(2, tmpCluster2.size());
+        Assertions.assertSame(tmpMolecules.get(1), tmpCluster2.get(0));
+        Assertions.assertSame(tmpMolecules.get(4), tmpCluster2.get(1));
+        List<MoleculeDataModel> tmpBoth = ClusteringTableUtil.getMoleculesOfClusters(tmpMolecules, tmpResult, List.of(2, 1));
+        //row 3 was not clustered
+        Assertions.assertEquals(List.of(tmpMolecules.get(0), tmpMolecules.get(1), tmpMolecules.get(2), tmpMolecules.get(4),
+                tmpMolecules.get(5)), tmpBoth);
+        for (MoleculeDataModel tmpMolecule : tmpBoth) {
+            Assertions.assertTrue(tmpMolecules.stream().anyMatch(aMolecule -> aMolecule == tmpMolecule));
+        }
+        Assertions.assertEquals(List.of(), ClusteringTableUtil.getMoleculesOfClusters(tmpMolecules, tmpResult, List.of()));
+        Assertions.assertEquals(List.of(), ClusteringTableUtil.getMoleculesOfClusters(tmpMolecules, tmpResult, List.of(3)));
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ClusteringTableUtil.getMoleculesOfClusters(ClusteringTestUtil.createMolecules(5), tmpResult, List.of(1)));
+        Assertions.assertEquals("Molecules - Cluster 2", ClusteringTableUtil.createClusterMoleculesTabTitle(List.of(2)));
+        Assertions.assertEquals("Molecules - Clusters 2, 5", ClusteringTableUtil.createClusterMoleculesTabTitle(List.of(2, 5)));
+        Assertions.assertEquals("Molecules - Clusters 1, 2, 3", ClusteringTableUtil.createClusterMoleculesTabTitle(List.of(1, 2, 3)));
+        Assertions.assertEquals("Molecules - 7 clusters", ClusteringTableUtil.createClusterMoleculesTabTitle(List.of(1, 2, 3, 4, 5, 6, 7)));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ClusteringTableUtil.createClusterMoleculesTabTitle(List.of()));
+    }
 }

@@ -36,7 +36,9 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.RadioButton;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.ColumnConstraints;
@@ -51,7 +53,8 @@ import java.util.Objects;
 
 /**
  * View of the dialog of the export of clustering data (File &gt; Export &gt; Clustering Data): bold row labels at the
- * left; "Data" with the combo box of the data (the clustering tabs and the descriptors tab); "Content" with one check
+ * left; "Data" with the combo box of the data (the clustering tabs and the descriptors tab); "Clusters" with the radio
+ * buttons "All" and "Selected only" (the clusters selected in the clustering tab); "Content" with one check
  * box per {@link ClusteringExportContent} in the groups "Features" and "Clustering", each with the names of its files
  * in grey beside it, and beside the fragment profiles the combo box of the fragmentation; "Folder" with a text field
  * and "Browse...", below it the line with the name of the new folder; "Cancel" and "Export" at the bottom right. All
@@ -86,6 +89,14 @@ public class ClusteringDataExportView extends BorderPane {
      * Combo box of the data.
      */
     private final ComboBox<String> dataComboBox;
+    /**
+     * Radio button that exports all clusters.
+     */
+    private final RadioButton allClustersRadioButton;
+    /**
+     * Radio button that exports only the selected clusters.
+     */
+    private final RadioButton selectedClustersRadioButton;
     /**
      * Check boxes of the contents.
      */
@@ -143,6 +154,20 @@ public class ClusteringDataExportView extends BorderPane {
         this.dataComboBox.setMaxWidth(Double.MAX_VALUE);
         tmpGrid.add(ClusteringDataExportView.createRowLabel(Message.get("ClusteringDataExportView.data.text")), 0, tmpRow);
         tmpGrid.add(this.dataComboBox, 1, tmpRow, 2, 1);
+        tmpRow++;
+        //clusters: all or the selected ones
+        ToggleGroup tmpClustersToggleGroup = new ToggleGroup();
+        this.allClustersRadioButton = new RadioButton();
+        this.allClustersRadioButton.setToggleGroup(tmpClustersToggleGroup);
+        this.allClustersRadioButton.setTooltip(GuiUtil.createTooltip(Message.get("ClusteringDataExportView.allClusters.tooltip")));
+        this.allClustersRadioButton.setSelected(true);
+        this.selectedClustersRadioButton = new RadioButton();
+        this.selectedClustersRadioButton.setToggleGroup(tmpClustersToggleGroup);
+        this.selectedClustersRadioButton.setTooltip(GuiUtil.createTooltip(Message.get("ClusteringDataExportView.selectedClusters.tooltip")));
+        HBox tmpClustersBox = new HBox(GuiDefinitions.GUI_INSETS_VALUE, this.allClustersRadioButton, this.selectedClustersRadioButton);
+        tmpClustersBox.setAlignment(Pos.CENTER_LEFT);
+        tmpGrid.add(ClusteringDataExportView.createRowLabel(Message.get("ClusteringDataExportView.clusters.text")), 0, tmpRow);
+        tmpGrid.add(tmpClustersBox, 1, tmpRow, 2, 1);
         tmpRow++;
         //contents in two groups
         this.contentCheckBoxMap = new EnumMap<>(ClusteringExportContent.class);
@@ -219,6 +244,24 @@ public class ClusteringDataExportView extends BorderPane {
      */
     public ComboBox<String> getDataComboBox() {
         return this.dataComboBox;
+    }
+    //
+    /**
+     * Returns the radio button that exports all clusters.
+     *
+     * @return radio button
+     */
+    public RadioButton getAllClustersRadioButton() {
+        return this.allClustersRadioButton;
+    }
+    //
+    /**
+     * Returns the radio button that exports only the clusters selected in the clustering tab.
+     *
+     * @return radio button
+     */
+    public RadioButton getSelectedClustersRadioButton() {
+        return this.selectedClustersRadioButton;
     }
     //
     /**

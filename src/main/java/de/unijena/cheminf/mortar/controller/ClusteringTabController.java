@@ -88,7 +88,13 @@ import java.util.logging.Logger;
  * not clustered, features used, algorithm and resolution, see {@link ClusteringResultSummary}); it has a tooltip only if
  * it is cut or molecules could not be clustered.
  * <p>
- * The bar of the tab: "CSV" in the first action row; "Finer", "Coarser", "Scan..." and the "Cancel" button of the
+ * The first column of the table selects clusters (check boxes, see {@link ClusteringDataTableView}); all clusters are
+ * selected whenever the tab shows a new run. The histogram window lists only the selected clusters (see
+ * {@link DescriptorHistogramViewController}), the export of the clustering data can be restricted to them, and
+ * "Molecules" opens their molecules in a tab of their own (see {@link #openClusterMoleculesTab()}). "CSV", the overview
+ * of the representatives and the result line always cover all clusters.
+ * <p>
+ * The bar of the tab: "CSV" and "Molecules" in the first action row; "Finer", "Coarser", "Scan..." and the "Cancel" button of the
  * running job in the second action row; "Overview" and "Hist" in the view buttons. If switched on in the clustering
  * settings, the overview of the cluster representatives opens by itself whenever the tab shows a new run with at least
  * one cluster (see {@link #showRun(ClusteringRun)}); its context menu also opens the profile of a cluster in the
@@ -197,6 +203,10 @@ public class ClusteringTabController {
      * Description of the features of the current run, null if unknown.
      */
     private FeatureSetup featureSetup;
+    /**
+     * Controller of the tab with the molecules of the selected clusters, null if none was opened.
+     */
+    private ClusterMoleculesTabController clusterMoleculesTabController;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -265,8 +275,16 @@ public class ClusteringTabController {
         //the molecules of a cluster: double click on a row or context menu
         this.tableView.getClusterOverviewMenuItem().setOnAction(anEvent -> this.openSelectedClusterOverview());
         this.tableView.setOnMouseClicked(anEvent -> {
-            if (anEvent.getButton() == MouseButton.PRIMARY && anEvent.getClickCount() == 2) {
+            //a double click on a check box only selects or deselects the cluster
+            if (anEvent.getButton() == MouseButton.PRIMARY && anEvent.getClickCount() == 2
+                    && !this.tableView.isInSelectionColumn(anEvent.getTarget())) {
                 this.openSelectedClusterOverview();
+            }
+        });
+        //the histogram window lists the selected clusters
+        this.tableView.setOnClusterSelectionChanged(() -> {
+            if (this.histogramViewController != null && this.histogramViewController.isShowing()) {
+                this.histogramViewController.onClusterSelectionChanged();
             }
         });
     }
@@ -464,9 +482,10 @@ public class ClusteringTabController {
     }
     //
     /**
-     * Opens the histogram window of this tab for the current run, with the cluster of the selected table row (cluster 1
-     * if no row is selected) in the profile, or brings the open one to the front. Without a molecular descriptor in the
-     * features, the window shows only the profile with the fragments.
+     * Opens the histogram window of this tab for the current run, or brings the open one to the front. The profile
+     * shows the cluster of the selected table row if it is selected (check box) or no cluster is selected, otherwise the
+     * first selected cluster (see {@link ClusteringTableUtil#getInitialHistogramCluster(int, java.util.Collection, Integer)}).
+     * Without a molecular descriptor in the features, the window shows only the profile with the fragments.
      *
      * @return true if the window is shown
      */
@@ -479,7 +498,64 @@ public class ClusteringTabController {
             return true;
         }
         ClusterSummary tmpSelectedCluster = this.tableView.getSelectedCluster();
-        return this.openHistogramWindow(tmpSelectedCluster == null ? 1 : tmpSelectedCluster.clusterNumber());
+        return this.openHistogramWindow(ClusteringTableUtil.getInitialHistogramCluster(this.run.getResult().getNumberOfClusters(),
+                this.getSelectedClusterNumbers(), tmpSelectedCluster == null ? null : tmpSelectedCluster.clusterNumber()));
+    }
+    //
+    /**
+     * Returns the numbers of the clusters selected in the first column of the table.
+     *
+     * @return new list of cluster numbers in ascending order, empty if none is selected
+     */
+    public List<Integer> getSelectedClusterNumbers() {
+        return this.tableView.getSelectedClusterNumbers();
+    }
+    //
+    /**
+     * Opens the molecules of the selected clusters in a tab of their own, see {@link ClusterMoleculesTabController}: the
+     * tab is added after this tab, or replaces the tab opened before by this tab at its position, and is selected.
+     * Nothing happens if no cluster is selected.
+     *
+     * @return true if the tab was opened
+     */
+    public boolean openClusterMoleculesTab() {
+        List<Integer> tmpClusterNumbers = this.getSelectedClusterNumbers();
+        if (this.run == null || tmpClusterNumbers.isEmpty()) {
+            return false;
+        }
+        ClusterMoleculesTabController tmpController = new ClusterMoleculesTabController(this.clusteringViewController, this.mainStage,
+                this.run, tmpClusterNumbers, this.tab.getTitle());
+        List<Tab> tmpTabs = this.mainTabPane.getTabs();
+        int tmpIndex = this.clusterMoleculesTabController == null ? -1 : tmpTabs.indexOf(this.clusterMoleculesTabController.getTab());
+        if (tmpIndex >= 0) {
+            tmpTabs.set(tmpIndex, tmpController.getTab());
+        } else {
+            int tmpOwnIndex = tmpTabs.indexOf(this.tab);
+            tmpTabs.add(tmpOwnIndex < 0 ? tmpTabs.size() : tmpOwnIndex + 1, tmpController.getTab());
+        }
+        this.clusterMoleculesTabController = tmpController;
+        this.mainTabPane.getSelectionModel().select(tmpController.getTab());
+        return true;
+    }
+    //
+    /**
+     * Removes the tab with the molecules of the selected clusters from the tab pane, e.g. when new molecules are
+     * imported.
+     */
+    public void removeClusterMoleculesTab() {
+        if (this.clusterMoleculesTabController != null) {
+            this.mainTabPane.getTabs().remove(this.clusterMoleculesTabController.getTab());
+            this.clusterMoleculesTabController = null;
+        }
+    }
+    //
+    /**
+     * Returns the controller of the tab with the molecules of the selected clusters.
+     *
+     * @return controller, null if none was opened or it was removed
+     */
+    public ClusterMoleculesTabController getClusterMoleculesTabController() {
+        return this.clusterMoleculesTabController;
     }
     //
     /**
@@ -671,6 +747,13 @@ public class ClusteringTabController {
         tmpCsvButton.disableProperty().bind(this.csvExportRunner.isRunningProperty());
         tmpCsvButton.setOnAction(anEvent -> this.exportCsv());
         this.tab.addNodeToFirstActionRow(tmpCsvButton);
+        //the molecules of the selected clusters in a tab of their own
+        ObservableBooleanValue tmpBlocked = this.clusteringViewController.createActionsBlockedBinding();
+        Button tmpMoleculesButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.moleculesButton.text"));
+        tmpMoleculesButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.clusteringTab.moleculesButton.tooltip")));
+        tmpMoleculesButton.disableProperty().bind(Bindings.or(tmpBlocked, this.tableView.numberOfSelectedClustersProperty().isEqualTo(0)));
+        tmpMoleculesButton.setOnAction(anEvent -> this.openClusterMoleculesTab());
+        this.tab.addNodeToFirstActionRow(tmpMoleculesButton);
         //second action row: the steps, the parameter scan and the cancel button
         ObservableBooleanValue tmpActionsBlocked = this.clusteringViewController.createActionsBlockedBinding();
         this.finerButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.clusteringTab.finerButton.text"));

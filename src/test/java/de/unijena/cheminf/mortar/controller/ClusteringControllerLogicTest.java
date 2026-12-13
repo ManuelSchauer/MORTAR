@@ -453,4 +453,37 @@ public class ClusteringControllerLogicTest {
         Assertions.assertEquals(List.of(""), DescriptorHistogramViewController.createProfileCsvTables(tmpDescriptors, List.of("d"), null)
                 .stream().map(CsvExportRunner.Table::fileNameSuffix).toList());
     }
+    //
+    /**
+     * Logic of the selection of clusters without GUI: "Selected only" of the export dialog is possible only for a
+     * clustering with some, but not all clusters selected; the tab of selected clusters holds references to the molecules
+     * of the run (the same objects, no copies) of these clusters in the order of the rows.
+     *
+     * @throws Exception if the clustering fails
+     */
+    @Test
+    public void clusterSelectionTest() throws Exception {
+        Assertions.assertTrue(ClusteringDataExportViewController.isSelectedClustersExportPossible(true, 5, 2));
+        Assertions.assertFalse(ClusteringDataExportViewController.isSelectedClustersExportPossible(true, 5, 5));
+        Assertions.assertFalse(ClusteringDataExportViewController.isSelectedClustersExportPossible(true, 5, 0));
+        Assertions.assertFalse(ClusteringDataExportViewController.isSelectedClustersExportPossible(false, 0, 0));
+        FeatureMatrix tmpMatrix = ClusteringTestUtil.createRandomMatrix(9, 3, 5L);
+        FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.1, false,
+                0.95, FeatureFilter.CorrelationMethod.SPEARMAN);
+        StubClusteringAlgorithm tmpAlgorithm = new StubClusteringAlgorithm(new int[] {3, 3, 3, 3, 3, 3, 3, 3, 3}, -1);
+        ClusteringRun tmpRun = new ClusteringRun(tmpMatrix, tmpMatrix, List.of(), List.of(), tmpPreprocessing, tmpAlgorithm, null,
+                tmpAlgorithm.cluster(tmpMatrix, 0.1, () -> false));
+        ClusteringResult tmpResult = tmpRun.getResult();
+        List<MoleculeDataModel> tmpTabMolecules = ClusterMoleculesTabController.createMoleculeList(tmpRun, List.of(1, 3));
+        int tmpExpectedCount = 0;
+        for (int i = 0; i < tmpRun.getMolecules().size(); i++) {
+            int tmpNumber = ClusteringResult.toClusterNumber(tmpResult.getLabel(i));
+            if (tmpNumber == 1 || tmpNumber == 3) {
+                Assertions.assertSame(tmpRun.getMolecules().get(i), tmpTabMolecules.get(tmpExpectedCount));
+                tmpExpectedCount++;
+            }
+        }
+        Assertions.assertEquals(tmpExpectedCount, tmpTabMolecules.size());
+        Assertions.assertTrue(tmpExpectedCount > 0 && tmpExpectedCount < tmpRun.getMolecules().size());
+    }
 }

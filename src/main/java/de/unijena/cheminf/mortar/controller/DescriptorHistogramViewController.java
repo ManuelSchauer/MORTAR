@@ -115,7 +115,10 @@ import java.util.logging.Logger;
  * The window is not modal, so that it can stay open next to the clustering tab; it follows a new result of its
  * clustering tab (see {@link #followRun(ClusteringRun, String)}): since the clusters are numbered by size, a number
  * means another cluster after the change, so the window shows cluster 1 and says in its info line that the clustering
- * changed. It is closed when its tab is removed (see {@link #closeWhenRemoved(Tab)}).
+ * changed. It is closed when its tab is removed (see {@link #closeWhenRemoved(Tab)}). The cluster choice lists only the
+ * clusters selected in the clustering tab (all clusters if none is selected) and follows a changed selection, see
+ * {@link #onClusterSelectionChanged()}; a cluster shown on request (e.g. from the overview of the representatives) is
+ * listed in addition. The comparison is always with all molecules of the clustering.
  * <p>
  * In the context of a clustering tab, the first entry of the choice ("Show:") is the <b>profile</b> of the chosen
  * cluster, which is shown when the window opens: instead of the chart, two tables ({@link ClusterProfileView}) compare
@@ -484,8 +487,29 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
-     * Shows the profile of the given cluster, e.g. chosen in the overview of the cluster representatives. Nothing
-     * happens in the context of the descriptors tab or if the window is not shown.
+     * Follows a changed selection of the clusters in the clustering tab: the cluster choice lists the selected clusters
+     * (all if none is selected); if the shown cluster is no longer selected, the first selected cluster is shown.
+     * Nothing happens in the context of the descriptors tab or if the window is not shown.
+     */
+    public void onClusterSelectionChanged() {
+        if (!this.isClusteringContext || this.view == null || this.run == null) {
+            return;
+        }
+        int tmpClusterNumber = ClusteringTableUtil.getShownClusterAfterSelectionChange(this.run.getResult().getNumberOfClusters(),
+                this.tabController.getSelectedClusterNumbers(), this.appliedClusterNumber);
+        boolean tmpIsChanged = tmpClusterNumber != this.appliedClusterNumber;
+        this.appliedClusterNumber = tmpClusterNumber;
+        this.fillControls();
+        if (tmpIsChanged) {
+            this.clusteringChangedNote = "";
+            this.updateChart();
+        }
+    }
+    //
+    /**
+     * Shows the profile of the given cluster, e.g. chosen in the overview of the cluster representatives; the cluster
+     * choice lists it also if it is not selected in the clustering tab. Nothing happens in the context of the descriptors
+     * tab or if the window is not shown.
      *
      * @param aClusterNumber cluster number (1 to n); another value gives cluster 1
      */
@@ -859,10 +883,9 @@ public class DescriptorHistogramViewController {
         this.view.getBinsTextField().setText(Integer.toString(this.appliedNumberOfBins));
         if (this.run != null) {
             int tmpNumberOfClusters = this.run.getResult().getNumberOfClusters();
-            List<Integer> tmpClusters = new ArrayList<>(tmpNumberOfClusters);
-            for (int i = 1; i <= tmpNumberOfClusters; i++) {
-                tmpClusters.add(i);
-            }
+            //the selected clusters of the tab (all if none is selected) and the shown one
+            List<Integer> tmpClusters = ClusteringTableUtil.getClusterChoiceNumbers(tmpNumberOfClusters,
+                    this.tabController == null ? List.of() : this.tabController.getSelectedClusterNumbers(), this.appliedClusterNumber);
             this.view.getClusterComboBox().setItems(FXCollections.observableArrayList(tmpClusters));
             this.view.getClusterComboBox().setValue(this.appliedClusterNumber == 0 ? null : this.appliedClusterNumber);
             this.view.getClusterComboBox().setDisable(tmpNumberOfClusters == 0);

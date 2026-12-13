@@ -610,12 +610,27 @@ public class ClusteringService {
      * transformations, feature filter).
      */
     public void restoreDefaultFeatureSettings() {
+        this.restoreDefaultFragmentFingerprintSettings();
+        this.restoreDefaultPreprocessingSettings();
+    }
+    //
+    /**
+     * Restores the default values of the fragment fingerprint and the limits of its dictionary.
+     */
+    public void restoreDefaultFragmentFingerprintSettings() {
         this.fragmentFingerprintSetting.set(ClusteringService.FRAGMENT_FINGERPRINT_DEFAULT);
         this.fragmentFingerprintTypeSetting.set(ClusteringService.FRAGMENT_FINGERPRINT_TYPE_OPTION_DEFAULT);
         this.fragmentMaximumMoleculeShareSetting.set(ClusteringService.FRAGMENT_MAXIMUM_MOLECULE_SHARE_DEFAULT);
         this.fragmentMinimumMoleculeShareSetting.set(ClusteringService.FRAGMENT_MINIMUM_MOLECULE_SHARE_DEFAULT);
         this.fragmentMaximumNumberSetting.set(ClusteringService.FRAGMENT_MAXIMUM_NUMBER_DEFAULT);
         this.fragmentMinimumNumberOfHeavyAtomsSetting.set(ClusteringService.FRAGMENT_MINIMUM_NUMBER_OF_HEAVY_ATOMS_DEFAULT);
+    }
+    //
+    /**
+     * Restores the default values of the preprocessing: transformations, maximum fraction of missing values and
+     * correlation filter.
+     */
+    public void restoreDefaultPreprocessingSettings() {
         this.countTransformationSetting.set(ClusteringService.COUNT_TRANSFORMATION_OPTION_DEFAULT);
         this.continuousTransformationSetting.set(ClusteringService.CONTINUOUS_TRANSFORMATION_OPTION_DEFAULT);
         this.correlationFilterSetting.set(ClusteringService.CORRELATION_FILTER_DEFAULT);

@@ -92,6 +92,10 @@ import java.util.logging.Logger;
  * {@link ClusteringDataExportViewController}), which is possible while the descriptors tab or a clustering tab exists
  * (see {@link #hasExportableDataProperty()}). The description of the features of the descriptors tab and of every
  * clustering tab (see {@link FeatureSetup}) is kept for this export.
+ * A clustering tab can open the molecules of its selected clusters in a tab of their own (see
+ * {@link ClusterMoleculesTabController}), whose controls are those of the molecules tab for these molecules: the
+ * fragmentation (via the starter given to {@link #addMoleculesTabButtons(GridTabForTableView, List, Button, Button, Consumer)})
+ * and "Descriptors" (see {@link #addDescriptorControls(GridTabForTableView, List)}).
  * <p>
  * "Cluster" clusters with the base value of the resolution scale of the selected algorithm; the source decides the
  * molecules and features: from the descriptors tab the molecules and the calculated values of that table (its feature
@@ -116,7 +120,7 @@ import java.util.logging.Logger;
  * new molecules are imported, see {@link #reset()}.
  * <p>
  * Extension points of the later steps: further clustering buttons are added in
- * {@link #addMoleculesTabButtons(GridTabForTableView, List, Button)}, {@link #createDescriptorsTab(FeatureMatrix, List)}
+ * {@link #addMoleculesTabButtons(GridTabForTableView, List, Button, Button, Consumer)}, {@link #createDescriptorsTab(FeatureMatrix, List)}
  * and {@link ClusteringTabController} (second action row, before the cancel button) and run via
  * {@link #startJob(Task, MainViewController.ThreadType, String)}; further CSV buttons use a {@link CsvExportRunner}.
  *
@@ -283,6 +287,15 @@ public class ClusteringViewController {
      */
     private Button fragmentationButton;
     /**
+     * Button of the molecules tab that cancels the running fragmentation, null before the molecules tab was created.
+     */
+    private Button cancelFragmentationButton;
+    /**
+     * Starts the fragmentation of the selected molecules of a given list, as the fragmentation button of the molecules
+     * tab does it for all molecules; null before the molecules tab was created.
+     */
+    private Consumer<List<MoleculeDataModel>> fragmentationStarter;
+    /**
      * Tab "Descriptors", null if there is none.
      */
     private GridTabForTableView descriptorsTab;
@@ -360,26 +373,28 @@ public class ClusteringViewController {
      * the running job (only visible while a job runs). The given fragmentation button is disabled while a job of this controller runs, and its disabled state
      * (the fragmentation runs) disables the controls of this controller. The current order of the given list is
      * recorded as canonical order of the jobs (see {@link ClusteringMoleculeSelector}); the molecules tab is created
-     * directly after the import, so the list is in import order.
+     * directly after the import, so the list is in import order. The fragmentation buttons and the given starter of the
+     * fragmentation are kept for the tabs with the molecules of selected clusters (see
+     * {@link ClusterMoleculesTabController}), which start the fragmentation of their own molecules.
      *
      * @param aMoleculesTab molecules tab
      * @param aMoleculeList all molecules in import order; the selected ones are used, like for the fragmentation
      * @param aFragmentationButton button that starts the fragmentation
+     * @param aCancelFragmentationButton button that cancels the running fragmentation
+     * @param aFragmentationStarter starts the fragmentation of the selected molecules of a given list, as the
+     *                              fragmentation button does it for all molecules
      * @throws NullPointerException if a parameter is null
      */
-    public void addMoleculesTabButtons(GridTabForTableView aMoleculesTab, List<MoleculeDataModel> aMoleculeList, Button aFragmentationButton)
+    public void addMoleculesTabButtons(GridTabForTableView aMoleculesTab, List<MoleculeDataModel> aMoleculeList, Button aFragmentationButton,
+                                       Button aCancelFragmentationButton, Consumer<List<MoleculeDataModel>> aFragmentationStarter)
             throws NullPointerException {
         Objects.requireNonNull(aMoleculesTab, "Given molecules tab is null.");
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         this.fragmentationButton = Objects.requireNonNull(aFragmentationButton, "Given fragmentation button is null.");
+        this.cancelFragmentationButton = Objects.requireNonNull(aCancelFragmentationButton, "Given cancel button is null.");
+        this.fragmentationStarter = Objects.requireNonNull(aFragmentationStarter, "Given fragmentation starter is null.");
         this.moleculeSelector = new ClusteringMoleculeSelector(aMoleculeList);
-        aMoleculesTab.addNodeToSecondActionRow(this.featureControls.createFeatureChoiceComboBox(false, this.createActionsBlockedBinding()));
-        BooleanBinding tmpNoFeatureBinding = this.featureControls.createNoFeatureBinding(false);
-        this.descriptorsButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.descriptorsButton.text"));
-        this.descriptorsButton.disableProperty().bind(this.isJobRunning.or(aFragmentationButton.disableProperty()).or(tmpNoFeatureBinding));
-        this.descriptorsButton.setOnAction(anEvent -> this.startDescriptorCalculation(aMoleculeList));
-        aMoleculesTab.addNodeToSecondActionRow(ClusteringFeatureControls.wrapActionButton(this.descriptorsButton,
-                Message.get("MainTabPane.moleculesTab.descriptorsButton.tooltip"), tmpNoFeatureBinding));
+        this.descriptorsButton = this.addDescriptorControls(aMoleculesTab, aMoleculeList);
         this.cancelJobButton = this.createCancelJobButton();
         aMoleculesTab.addNodeToSecondActionRow(this.cancelJobButton);
     }
@@ -554,18 +569,27 @@ public class ClusteringViewController {
     }
     //
     /**
-     * Opens the overview of the cluster representatives of the selected tab, if it is a clustering tab, see
-     * {@link ClusteringTabController#openRepresentativesOverview()}.
+     * Opens the overview of the selected tab (Views &gt; Overview): of the cluster representatives if it is a clustering
+     * tab (see {@link ClusteringTabController#openRepresentativesOverview()}), of its molecules if it is a tab with the
+     * molecules of selected clusters (see {@link ClusterMoleculesTabController#openOverview()}).
      *
-     * @return true if the selected tab is a clustering tab
+     * @return true if the selected tab is one of these tabs
      */
     public boolean openRepresentativesOverviewOfSelectedTab() {
-        ClusteringTabController tmpController = this.getClusteringTabController(this.mainTabPane.getSelectionModel().getSelectedItem());
-        if (tmpController == null) {
-            return false;
+        Tab tmpSelectedTab = this.mainTabPane.getSelectionModel().getSelectedItem();
+        ClusteringTabController tmpController = this.getClusteringTabController(tmpSelectedTab);
+        if (tmpController != null) {
+            tmpController.openRepresentativesOverview();
+            return true;
         }
-        tmpController.openRepresentativesOverview();
-        return true;
+        for (ClusteringTabController tmpTabController : this.clusteringTabControllerMap.values()) {
+            ClusterMoleculesTabController tmpMoleculesTabController = tmpTabController.getClusterMoleculesTabController();
+            if (tmpMoleculesTabController != null && tmpMoleculesTabController.getTab() == tmpSelectedTab) {
+                tmpMoleculesTabController.openOverview();
+                return true;
+            }
+        }
+        return false;
     }
     //
     /**
@@ -710,6 +734,7 @@ public class ClusteringViewController {
         }
         for (ClusteringTabController tmpController : this.clusteringTabControllerMap.values()) {
             tmpController.cancelExport();
+            tmpController.removeClusterMoleculesTab();
             //removing the tab closes its windows (scan and histogram)
             this.mainTabPane.getTabs().remove(tmpController.getTab());
         }
@@ -719,6 +744,8 @@ public class ClusteringViewController {
         this.descriptorsButton = null;
         this.cancelJobButton = null;
         this.fragmentationButton = null;
+        this.cancelFragmentationButton = null;
+        this.fragmentationStarter = null;
         //the cache is locked while a cancelled calculation finishes, so it is cleared in the background
         Thread tmpClearCacheThread = new Thread(this.clusteringService::clearFeatureCache, "Clear_Feature_Cache_Thread");
         tmpClearCacheThread.setDaemon(true);
@@ -965,6 +992,63 @@ public class ClusteringViewController {
     ObservableBooleanValue createActionsBlockedBinding() {
         return this.fragmentationButton == null ? this.isJobRunning
                 : Bindings.or(this.isJobRunning, this.fragmentationButton.disableProperty());
+    }
+    //
+    /**
+     * Adds the combo box of the feature choice of the molecules tab and "Descriptors" (disabled while a job or the
+     * fragmentation runs and while the choice gives no feature) to the second action row of the given tab;
+     * "Descriptors" calculates the features for the selected molecules of the given list, see
+     * {@link #startDescriptorCalculation(List)}.
+     *
+     * @param aTab molecules tab or tab with the molecules of selected clusters
+     * @param aMoleculeList molecules of the tab; the selected ones are used
+     * @return the "Descriptors" button
+     */
+    Button addDescriptorControls(GridTabForTableView aTab, List<MoleculeDataModel> aMoleculeList) {
+        aTab.addNodeToSecondActionRow(this.featureControls.createFeatureChoiceComboBox(false, this.createActionsBlockedBinding()));
+        BooleanBinding tmpNoFeatureBinding = this.featureControls.createNoFeatureBinding(false);
+        Button tmpDescriptorsButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.descriptorsButton.text"));
+        tmpDescriptorsButton.disableProperty().bind(Bindings.or(this.createActionsBlockedBinding(), tmpNoFeatureBinding));
+        tmpDescriptorsButton.setOnAction(anEvent -> this.startDescriptorCalculation(aMoleculeList));
+        aTab.addNodeToSecondActionRow(ClusteringFeatureControls.wrapActionButton(tmpDescriptorsButton,
+                Message.get("MainTabPane.moleculesTab.descriptorsButton.tooltip"), tmpNoFeatureBinding));
+        return tmpDescriptorsButton;
+    }
+    //
+    /**
+     * Returns the button of the molecules tab that starts the fragmentation.
+     *
+     * @return button, null before the molecules tab was created
+     */
+    Button getFragmentationButton() {
+        return this.fragmentationButton;
+    }
+    //
+    /**
+     * Returns the button of the molecules tab that cancels the running fragmentation.
+     *
+     * @return button, null before the molecules tab was created
+     */
+    Button getCancelFragmentationButton() {
+        return this.cancelFragmentationButton;
+    }
+    //
+    /**
+     * Returns the starter of the fragmentation of the selected molecules of a given list.
+     *
+     * @return starter, null before the molecules tab was created
+     */
+    Consumer<List<MoleculeDataModel>> getFragmentationStarter() {
+        return this.fragmentationStarter;
+    }
+    //
+    /**
+     * Returns the manager of the view tools.
+     *
+     * @return view tools manager
+     */
+    ViewToolsManager getViewToolsManager() {
+        return this.viewToolsManager;
     }
     //
     /**

@@ -51,5 +51,9 @@ public enum TabNames {
     /**
      * enum value for clustering tabs.
      */
-    CLUSTERING;
+    CLUSTERING,
+    /**
+     * enum value for the tabs with the molecules of selected clusters.
+     */
+    CLUSTER_MOLECULES;
 }

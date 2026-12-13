@@ -73,7 +73,10 @@ import java.util.logging.Logger;
  * clustering tab selected last, otherwise "Descriptors". A content that cannot be delivered for the chosen data is
  * disabled, and the tooltip of its check box tells why (see
  * {@link ClusteringDataExport#getUnavailabilityReason}). The ticks are remembered for the session (this controller
- * lives as long as the main window); a disabled content keeps its tick for another data. The fragmentation of the
+ * lives as long as the main window); a disabled content keeps its tick for another data. "Clusters" offers "All (n)" and
+ * "Selected only (k)", the clusters selected in the first column of the clustering tab; "Selected only" is disabled
+ * for "Descriptors" and while all or no clusters are selected, and "All" is chosen whenever the dialog opens or the data
+ * changes. With "Selected only", every content is restricted to these clusters, see {@link ClusteringDataExport}. The fragmentation of the
  * fragment profiles is chosen with the rule of the histogram window. "Folder" starts with the recent directory of
  * MORTAR; "Export" is disabled while no available content is ticked, the folder does not exist or an export runs.
  * <p>
@@ -195,6 +198,8 @@ public class ClusteringDataExportViewController {
         this.view.getDataComboBox().getSelectionModel().select(tmpEntries.indexOf(this.getPreselectedDataEntry(tmpEntries)));
         this.view.getDataComboBox().getSelectionModel().selectedIndexProperty().addListener((anObservable, anOldIndex, aNewIndex) ->
                 this.updateForData());
+        //clusters: "All" whenever the dialog opens
+        this.view.getAllClustersRadioButton().setSelected(true);
         //contents
         for (ClusteringExportContent tmpContent : ClusteringExportContent.values()) {
             CheckBox tmpCheckBox = this.view.getContentCheckBox(tmpContent);
@@ -251,6 +256,9 @@ public class ClusteringDataExportViewController {
             ClusteringTabController tmpTabController = tmpEntry.tabController();
             tmpData = ClusteringDataExport.Data.ofRun(tmpEntry.name(), tmpTabController.getSourceDisplayName(), tmpTabController.getRun(),
                     tmpTabController.getFeatureSetup(), tmpFragmentationName);
+            if (this.isSelectedClustersExport()) {
+                tmpData = tmpData.withExportedClusters(tmpTabController.getSelectedClusterNumbers());
+            }
         } else {
             DescriptorsDataTableView tmpTableView = this.clusteringViewController.getDescriptorsTableView();
             tmpData = ClusteringDataExport.Data.ofDescriptors(tmpEntry.name(), tmpTableView.getFeatureMatrix(),
@@ -310,6 +318,20 @@ public class ClusteringDataExportViewController {
      */
     public ClusteringDataExportView getView() {
         return this.view;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Returns whether "Selected only" can be chosen: for a clustering whose tab has some, but not all clusters selected.
+     *
+     * @param aHasRun true if the data is a clustering
+     * @param aNumberOfClusters number of clusters of the clustering
+     * @param aNumberOfSelectedClusters number of selected clusters
+     * @return true if "Selected only" is enabled
+     */
+    static boolean isSelectedClustersExportPossible(boolean aHasRun, int aNumberOfClusters, int aNumberOfSelectedClusters) {
+        return aHasRun && aNumberOfSelectedClusters > 0 && aNumberOfSelectedClusters < aNumberOfClusters;
     }
     //</editor-fold>
     //
@@ -397,10 +419,32 @@ public class ClusteringDataExportViewController {
         this.view.getFragmentationComboBox().setValue(tmpRun == null ? null : ClusteringDataExport.getPreselectedFragmentationName(
                 tmpFragmentationNames, tmpEntry.tabController().getSourceFragmentationName(), tmpRun.getFragmentationName()));
         this.view.getFragmentationComboBox().setDisable(tmpFragmentationNames.isEmpty());
+        //clusters: "Selected only" for a clustering with some, not all clusters selected
+        int tmpNumberOfClusters = tmpRun == null ? 0 : tmpRun.getResult().getNumberOfClusters();
+        int tmpNumberOfSelected = tmpRun == null ? 0 : tmpEntry.tabController().getSelectedClusterNumbers().size();
+        String tmpAllText = Message.get("ClusteringDataExportView.allClusters.text");
+        String tmpSelectedText = Message.get("ClusteringDataExportView.selectedClusters.text");
+        this.view.getAllClustersRadioButton().setText(tmpRun == null ? tmpAllText
+                : String.format(Message.get("ClusteringDataExportView.clusterCount.text"), tmpAllText, tmpNumberOfClusters));
+        this.view.getSelectedClustersRadioButton().setText(tmpRun == null ? tmpSelectedText
+                : String.format(Message.get("ClusteringDataExportView.clusterCount.text"), tmpSelectedText, tmpNumberOfSelected));
+        this.view.getSelectedClustersRadioButton().setDisable(!ClusteringDataExportViewController.isSelectedClustersExportPossible(
+                tmpRun != null, tmpNumberOfClusters, tmpNumberOfSelected));
+        this.view.getAllClustersRadioButton().setDisable(tmpRun == null);
+        this.view.getAllClustersRadioButton().setSelected(true);
         this.view.getNewFolderLabel().setText(String.format(Message.get("ClusteringDataExportView.newFolder.text"),
                 ClusteringDataExport.FOLDER_NAME_PREFIX + ClusteringDataExport.toFolderNamePart(tmpEntry.name()) + "_"
                         + Message.get("ClusteringDataExportView.newFolder.dateTime")));
         this.updateExportButton();
+    }
+    //
+    /**
+     * Returns whether only the selected clusters are exported: "Selected only" is chosen and enabled.
+     *
+     * @return true for the export of the selected clusters
+     */
+    private boolean isSelectedClustersExport() {
+        return this.view.getSelectedClustersRadioButton().isSelected() && !this.view.getSelectedClustersRadioButton().isDisabled();
     }
     //
     /**

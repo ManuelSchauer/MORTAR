@@ -38,15 +38,20 @@ import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiFunction;
 
 /**
  * Helper methods for the display of a clustering result that do not need the JavaFX toolkit: the share of a cluster as
  * text, the representatives of the clusters as rows of the cluster table, the molecules of a cluster, and the labels
- * and bar lengths of the overview of the cluster representatives. Only the copying of the shown text of a table cell to
+ * and bar lengths of the overview of the cluster representatives, the clusters listed by the histogram window for the
+ * selected clusters, and the molecules and the title of the tab of the selected clusters. Only the copying of the shown text of a table cell to
  * the clipboard ({@link #copySelectedCellText(TableView, BiFunction)}) needs the toolkit; it is used by the tables of
  * the clustering (descriptors, clusters, parameter scan), whose cells show formatted values (e.g. "53.34 %" for the
  * share 0.5334), so that a copied cell gives the shown text and not the raw value.
@@ -66,6 +71,10 @@ public final class ClusteringTableUtil {
      * Number of decimal places of a share in percent.
      */
     public static final int SHARE_DECIMAL_PLACES = 2;
+    /**
+     * Largest number of clusters whose numbers the title of the tab with the molecules of the selected clusters lists.
+     */
+    public static final int MAXIMUM_NUMBER_OF_CLUSTERS_IN_TITLE = 3;
     //</editor-fold>
     //
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
@@ -292,6 +301,143 @@ public final class ClusteringTableUtil {
             tmpList.add(tmpFraction);
         }
         return tmpList;
+    }
+    //
+    /**
+     * Returns the cluster numbers that the cluster choice of the histogram window lists: the selected clusters (check
+     * boxes of the clustering tab) in ascending order, or all clusters if none is selected; the shown cluster is listed
+     * in addition if it is not selected (e.g. a cluster whose profile was opened from the overview of the
+     * representatives). Numbers outside 1 to the number of clusters are ignored.
+     *
+     * @param aNumberOfClusters number of clusters of the result
+     * @param aSelectedClusterNumberCollection numbers of the selected clusters; empty for no selection
+     * @param aShownClusterNumber number of the shown cluster; 0 for none
+     * @return new list of cluster numbers in ascending order
+     * @throws NullPointerException if the collection is null
+     */
+    public static List<Integer> getClusterChoiceNumbers(int aNumberOfClusters, Collection<Integer> aSelectedClusterNumberCollection,
+                                                        int aShownClusterNumber) throws NullPointerException {
+        Objects.requireNonNull(aSelectedClusterNumberCollection, "Given cluster numbers are null.");
+        TreeSet<Integer> tmpNumbers = new TreeSet<>();
+        for (Integer tmpNumber : aSelectedClusterNumberCollection) {
+            if (tmpNumber != null && tmpNumber >= 1 && tmpNumber <= aNumberOfClusters) {
+                tmpNumbers.add(tmpNumber);
+            }
+        }
+        if (tmpNumbers.isEmpty()) {
+            for (int i = 1; i <= aNumberOfClusters; i++) {
+                tmpNumbers.add(i);
+            }
+        }
+        if (aShownClusterNumber >= 1 && aShownClusterNumber <= aNumberOfClusters) {
+            tmpNumbers.add(aShownClusterNumber);
+        }
+        return new ArrayList<>(tmpNumbers);
+    }
+    //
+    /**
+     * Returns the cluster that the histogram window shows after the selection of the clusters changed: the shown
+     * cluster if it is still selected or no cluster is selected, otherwise the first selected cluster.
+     *
+     * @param aNumberOfClusters number of clusters of the result
+     * @param aSelectedClusterNumberCollection numbers of the selected clusters; empty for no selection
+     * @param aShownClusterNumber number of the shown cluster; 0 for none
+     * @return cluster number to show; 0 if the result has no cluster
+     * @throws NullPointerException if the collection is null
+     */
+    public static int getShownClusterAfterSelectionChange(int aNumberOfClusters, Collection<Integer> aSelectedClusterNumberCollection,
+                                                          int aShownClusterNumber) throws NullPointerException {
+        List<Integer> tmpSelected = ClusteringTableUtil.getClusterChoiceNumbers(aNumberOfClusters, aSelectedClusterNumberCollection, 0);
+        if (tmpSelected.isEmpty()) {
+            return 0;
+        }
+        return tmpSelected.contains(aShownClusterNumber) ? aShownClusterNumber : tmpSelected.getFirst();
+    }
+    //
+    /**
+     * Returns the cluster that a new histogram window of a clustering tab shows first: the cluster of the selected table
+     * row if it is selected (check box) or no cluster is selected, otherwise the first selected cluster.
+     *
+     * @param aNumberOfClusters number of clusters of the result
+     * @param aSelectedClusterNumberCollection numbers of the selected clusters; empty for no selection
+     * @param aRowClusterNumber cluster of the selected table row; null if no row is selected
+     * @return cluster number; 1 if the result has no cluster
+     * @throws NullPointerException if the collection is null
+     */
+    public static int getInitialHistogramCluster(int aNumberOfClusters, Collection<Integer> aSelectedClusterNumberCollection,
+                                                 Integer aRowClusterNumber) throws NullPointerException {
+        int tmpShown = ClusteringTableUtil.getShownClusterAfterSelectionChange(aNumberOfClusters, aSelectedClusterNumberCollection,
+                aRowClusterNumber == null ? 1 : aRowClusterNumber);
+        return tmpShown == 0 ? 1 : tmpShown;
+    }
+    //
+    /**
+     * Returns the molecules of the given clusters in the order of the rows of the clustering, e.g. the rows of the tab
+     * with the molecules of the selected clusters; molecules that could not be clustered are not included. The list
+     * holds the given molecule objects, no copies.
+     *
+     * @param aMoleculeList molecules of the result, the rows of the clustering
+     * @param aResult clustering result
+     * @param aClusterNumberCollection numbers of the clusters (1 to n); other numbers are ignored
+     * @return new list of the molecules of the clusters
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the result has another number of rows than molecules are given
+     */
+    public static List<MoleculeDataModel> getMoleculesOfClusters(List<MoleculeDataModel> aMoleculeList, ClusteringResult aResult,
+                                                                 Collection<Integer> aClusterNumberCollection)
+            throws NullPointerException, IllegalArgumentException {
+        ClusteringTableUtil.checkRows(aMoleculeList, aResult);
+        Objects.requireNonNull(aClusterNumberCollection, "Given cluster numbers are null.");
+        Set<Integer> tmpNumbers = new HashSet<>(aClusterNumberCollection);
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        for (int i = 0; i < aMoleculeList.size(); i++) {
+            int tmpLabel = aResult.getLabel(i);
+            if (tmpLabel >= 0 && tmpNumbers.contains(ClusteringResult.toClusterNumber(tmpLabel))) {
+                tmpMolecules.add(aMoleculeList.get(i));
+            }
+        }
+        return tmpMolecules;
+    }
+    //
+    /**
+     * Returns the title of the tab with the molecules of the given clusters: "Molecules - Cluster 2" for one cluster,
+     * "Molecules - Clusters 2, 5" for up to {@value #MAXIMUM_NUMBER_OF_CLUSTERS_IN_TITLE} clusters, otherwise
+     * "Molecules - 7 clusters".
+     *
+     * @param aClusterNumberList numbers of the clusters in ascending order, at least one
+     * @return title
+     * @throws NullPointerException if the list is null
+     * @throws IllegalArgumentException if the list is empty
+     */
+    public static String createClusterMoleculesTabTitle(List<Integer> aClusterNumberList) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aClusterNumberList, "Given cluster numbers are null.");
+        if (aClusterNumberList.isEmpty()) {
+            throw new IllegalArgumentException("No cluster given.");
+        }
+        if (aClusterNumberList.size() == 1) {
+            return String.format(Message.get("MainTabPane.clusterMoleculesTab.title.oneCluster"), aClusterNumberList.getFirst());
+        }
+        if (aClusterNumberList.size() <= ClusteringTableUtil.MAXIMUM_NUMBER_OF_CLUSTERS_IN_TITLE) {
+            return String.format(Message.get("MainTabPane.clusterMoleculesTab.title.someClusters"),
+                    ClusteringTableUtil.joinClusterNumbers(aClusterNumberList));
+        }
+        return String.format(Message.get("MainTabPane.clusterMoleculesTab.title.manyClusters"), aClusterNumberList.size());
+    }
+    //
+    /**
+     * Returns the given cluster numbers separated by ", ", e.g. "2, 5, 7".
+     *
+     * @param aClusterNumberCollection cluster numbers in the order to show
+     * @return text
+     * @throws NullPointerException if the collection is null
+     */
+    public static String joinClusterNumbers(Collection<Integer> aClusterNumberCollection) throws NullPointerException {
+        Objects.requireNonNull(aClusterNumberCollection, "Given cluster numbers are null.");
+        List<String> tmpParts = new ArrayList<>(aClusterNumberCollection.size());
+        for (Integer tmpNumber : aClusterNumberCollection) {
+            tmpParts.add(String.valueOf(tmpNumber));
+        }
+        return String.join(", ", tmpParts);
     }
     //</editor-fold>
     //
