@@ -1172,8 +1172,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //
     /**
      * Leaves the shown graph after a cancelled or failed calculation and says so: if the calculation was for the shown
-     * graph itself, e.g. for its network of one scaffold, the state is set back to what the graph area still shows; Build
-     * is enabled again.
+     * graph itself, e.g. for its network of one scaffold, the state is set back to the graph that is still shown (see
+     * {@link ScaffoldGraphState#restoreFocus()}); Build is enabled again.
      *
      * @param aKey graph type, scaffold type and selection of the calculation
      */
@@ -1182,9 +1182,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             return;
         }
         if (aKey != null && aKey.equals(this.state.getShownKey())) {
-            ScaffoldGraphPane tmpGraphPane = this.view.getGraphPane();
-            int tmpFocusedIndex = tmpGraphPane.isScaffoldNetworkShown() ? tmpGraphPane.getFocusedIndex() : -1;
-            this.state.restoreFocus(tmpFocusedIndex < 0 ? null : tmpGraphPane.getNetwork().getNodes().get(tmpFocusedIndex).smiles());
+            //not from the graph area, where the scaffold whose network is shown may not be drawn
+            this.state.restoreFocus();
         }
         this.isCalculationCancelled = true;
         this.updateBuildControls();

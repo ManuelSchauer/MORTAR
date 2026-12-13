@@ -284,6 +284,11 @@ public final class ScaffoldGraphState {
      * Default minimum of the whole shown graph (see {@link #getDefaultMinimum(ScaffoldTree, ScaffoldNetwork)}).
      */
     private int shownDefaultMinimum;
+    /**
+     * Unique SMILES of the scaffold whose network the shown graph is, null if the whole graph or no graph is shown; unlike
+     * {@link #focusedSmiles}, it does not change while the graph of another focus is calculated.
+     */
+    private String shownFocusedSmiles;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -317,6 +322,7 @@ public final class ScaffoldGraphState {
         tmpCopy.shownKey = this.shownKey;
         tmpCopy.shownMinimum = this.shownMinimum;
         tmpCopy.shownDefaultMinimum = this.shownDefaultMinimum;
+        tmpCopy.shownFocusedSmiles = this.shownFocusedSmiles;
         return tmpCopy;
     }
     //
@@ -371,6 +377,7 @@ public final class ScaffoldGraphState {
         this.shownMinimum = this.getMinimum(aKey, aWholeTree, aWholeNetwork);
         this.shownDefaultMinimum = tmpDefaultMinimum;
         this.shownKey = aKey;
+        this.shownFocusedSmiles = aWholeNetwork != null ? this.focusedSmiles : null;
         return this.shownMinimum;
     }
     //
@@ -381,6 +388,7 @@ public final class ScaffoldGraphState {
         this.shownKey = null;
         this.shownMinimum = 0;
         this.shownDefaultMinimum = 0;
+        this.shownFocusedSmiles = null;
         this.focusedSmiles = null;
     }
     //
@@ -404,17 +412,17 @@ public final class ScaffoldGraphState {
     //
     /**
      * Restores the network of one scaffold of the shown graph after a calculation for it was cancelled, so that the state
-     * agrees with what is still shown: the network of the given scaffold with the minimum of the shown graph, or the
-     * whole graph.
-     *
-     * @param aSmiles unique SMILES of the scaffold whose network is still shown, null if the whole graph is shown
+     * agrees with what is still shown: the network of the scaffold with which the graph was last shown (see
+     * {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}) with the minimum of the shown graph, or the whole
+     * graph. It does not matter whether the scaffold itself is drawn, e.g. it is not if it has fewer molecules than the
+     * minimum.
      */
-    public void restoreFocus(String aSmiles) {
-        if (aSmiles == null || this.shownKey == null) {
+    public void restoreFocus() {
+        if (this.shownFocusedSmiles == null || this.shownKey == null) {
             this.focusedSmiles = null;
             return;
         }
-        this.focusedSmiles = aSmiles;
+        this.focusedSmiles = this.shownFocusedSmiles;
         this.focusMinimum = Math.max(1, this.shownMinimum);
     }
     //

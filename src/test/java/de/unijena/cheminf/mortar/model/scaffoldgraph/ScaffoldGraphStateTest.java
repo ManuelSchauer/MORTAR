@@ -381,14 +381,26 @@ class ScaffoldGraphStateTest {
         Assertions.assertEquals(3, tmpState.showGraph(tmpKey, null, tmpNetwork));
         Assertions.assertEquals(1, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 3));
         Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
-        //a cancelled calculation of another scaffold restores the shown one with the shown minimum
+        //a cancelled calculation of another scaffold restores the shown one with the shown minimum, also if the shown
+        // scaffold itself is not drawn because it has fewer molecules than the minimum
         tmpState.requestMinimum(tmpKey, 2, 3);
         tmpState.showGraph(tmpKey, null, tmpNetwork);
+        Assertions.assertTrue(tmpState.selectShownNetwork(tmpNetwork, 2).getNodes().isEmpty());
         tmpState.focus(tmpNetwork.getNodes().get(0).smiles());
-        tmpState.restoreFocus(tmpSmiles);
+        tmpState.restoreFocus();
+        Assertions.assertEquals(tmpSmiles, tmpState.getFocusedSmiles());
+        Assertions.assertEquals(tmpSmiles, tmpState.copy().getFocusedSmiles());
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        //a cancelled way back to the whole network restores the network of the scaffold as well
+        Assertions.assertTrue(tmpState.clearFocus());
+        tmpState.restoreFocus();
         Assertions.assertEquals(tmpSmiles, tmpState.getFocusedSmiles());
         Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
-        tmpState.restoreFocus(null);
+        //a cancelled calculation of the network of a scaffold restores the shown whole network
+        Assertions.assertTrue(tmpState.clearFocus());
+        tmpState.showGraph(tmpKey, null, tmpNetwork);
+        tmpState.focus(tmpSmiles);
+        tmpState.restoreFocus();
         Assertions.assertNull(tmpState.getFocusedSmiles());
         //back to the whole network: its own minimum
         Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
