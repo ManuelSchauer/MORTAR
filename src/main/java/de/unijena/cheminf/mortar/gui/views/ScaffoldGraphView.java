@@ -58,6 +58,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import javafx.scene.text.TextAlignment;
 import javafx.util.StringConverter;
 
 import java.util.List;
@@ -115,6 +116,11 @@ public final class ScaffoldGraphView extends BorderPane {
      * so that the other controls keep their width, e.g. at the smallest window width of 1024 pixels.
      */
     private static final double PROGRESS_BAR_MINIMUM_WIDTH = 50.0;
+    /**
+     * Distance of the message shown instead of a graph to the left and the right edge of the graph area, about one
+     * centimetre.
+     */
+    private static final double MESSAGE_SIDE_MARGIN = 40.0;
     /**
      * Style of the explanation and the messages: dark grey text.
      */
@@ -310,6 +316,8 @@ public final class ScaffoldGraphView extends BorderPane {
         this.messageLabel.setWrapText(true);
         this.messageLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
         this.messageLabel.setMouseTransparent(true);
+        this.messageLabel.setTextAlignment(TextAlignment.CENTER);
+        StackPane.setMargin(this.messageLabel, new Insets(0.0, ScaffoldGraphView.MESSAGE_SIDE_MARGIN, 0.0, ScaffoldGraphView.MESSAGE_SIDE_MARGIN));
         StackPane tmpCentrePane = new StackPane(this.graphPane, this.messageLabel);
         tmpCentrePane.setBorder(new Border(new BorderStroke(Color.LIGHTGREY, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(1.0, 0.0, 1.0, 0.0))));
         this.setCenter(tmpCentrePane);

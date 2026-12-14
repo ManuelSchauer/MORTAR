@@ -97,7 +97,7 @@ import java.util.stream.Collectors;
  * Schuffenhauer scaffold tree (see {@link ScaffoldTreeBuilder}) or the merged scaffold network (see
  * {@link ScaffoldNetworkBuilder}) of the molecules selected by the check boxes of the Molecules tab, the selection that
  * the fragmentation uses, with the molecules that are not part of the graph in sections below it. It needs neither a
- * fragmentation nor any other calculation. The window is opened by "Views > Scaffold Graph..." through the
+ * fragmentation nor any other calculation. The window is opened by "Views > Scaffold Graph" through the
  * {@link ViewToolsManager} (see {@link #openScaffoldGraphView(Stage, ObservableList, String)}); there is at most one
  * window, a second call brings it to the front. Unlike the other view tools, the window is not modal: the check boxes
  * of the Molecules tab choose the molecules of the graph, so that the main window must stay usable while it is open.
