@@ -94,11 +94,11 @@ import java.util.logging.Logger;
  * "Molecules" opens their molecules in a tab of their own (see {@link #openClusterMoleculesTab()}). "CSV", the overview
  * of the representatives and the result line always cover all clusters.
  * <p>
- * The bar of the tab: "CSV" and "Molecules" in the first action row; "Finer", "Coarser", "Scan..." and the "Cancel" button of the
+ * The bar of the tab: "CSV" and "Molecules" in the first action row; "Finer", "Coarser", "Scan" and the "Cancel" button of the
  * running job in the second action row; "Overview" and "Hist" in the view buttons. If switched on in the clustering
  * settings, the overview of the cluster representatives opens by itself whenever the tab shows a new run with at least
  * one cluster (see {@link #showRun(ClusteringRun)}); its context menu also opens the profile of a cluster in the
- * histogram window (see {@link #openClusterProfile(int)}). "Scan..." opens the parameter scan
+ * histogram window (see {@link #openClusterProfile(int)}). "Scan" opens the parameter scan
  * window of the tab ({@link ParameterScanViewController}), which works on {@link #getRun()} and takes a result back via
  * {@link #showRun(ClusteringRun)} with {@link ClusteringRun#withResult(ClusteringResult)}; "Hist" opens the histogram
  * window of the tab ({@link DescriptorHistogramViewController}). Both windows exist at most once per tab, follow a new
