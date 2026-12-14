@@ -25,9 +25,17 @@
 
 package de.unijena.cheminf.mortar.gui.util;
 
+import de.unijena.cheminf.mortar.model.clustering.ClusterSimilarity;
 import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringTestUtil;
+import de.unijena.cheminf.mortar.model.clustering.StubClusteringAlgorithm;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aCosineClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.Art2aEuclidClustering;
+import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
 import org.junit.jupiter.api.Assertions;
@@ -83,8 +91,8 @@ public class ClusteringTableUtilTest {
     }
     //
     /**
-     * The rows of the cluster table are the representatives in the order of the clusters; the molecules of a cluster
-     * start with the representative; the shares refer to the clustered molecules and sum to 100 %.
+     * The rows of the cluster table are the representatives in the order of the clusters; the shares refer to the
+     * clustered molecules and sum to 100 %.
      */
     @Test
     public void representativesAndClusterMoleculesTest() {
@@ -96,10 +104,6 @@ public class ClusteringTableUtilTest {
         List<ClusterSummary> tmpSummaries = tmpResult.getClusterSummaries();
         Assertions.assertEquals(1, tmpSummaries.get(0).clusterNumber());
         Assertions.assertEquals(3, tmpSummaries.get(0).size());
-        Assertions.assertEquals(List.of(tmpMolecules.get(2), tmpMolecules.get(0), tmpMolecules.get(5)),
-                ClusteringTableUtil.getClusterMolecules(tmpMolecules, tmpSummaries.get(0)));
-        Assertions.assertEquals(List.of(tmpMolecules.get(4), tmpMolecules.get(1)),
-                ClusteringTableUtil.getClusterMolecules(tmpMolecules, tmpSummaries.get(1)));
         Assertions.assertEquals("60.00 %", ClusteringTableUtil.formatShare(tmpSummaries.get(0).share()));
         Assertions.assertEquals("40.00 %", ClusteringTableUtil.formatShare(tmpSummaries.get(1).share()));
         double tmpSum = 0.0;
@@ -211,5 +215,43 @@ public class ClusteringTableUtilTest {
         Assertions.assertEquals("Molecules - Clusters 1, 2, 3", ClusteringTableUtil.createClusterMoleculesTabTitle(List.of(1, 2, 3)));
         Assertions.assertEquals("Molecules - 7 clusters", ClusteringTableUtil.createClusterMoleculesTabTitle(List.of(1, 2, 3, 4, 5, 6, 7)));
         Assertions.assertThrows(IllegalArgumentException.class, () -> ClusteringTableUtil.createClusterMoleculesTabTitle(List.of()));
+    }
+    //
+    /**
+     * The molecules of a cluster for its overview: the representative first, then descending similarity to the
+     * representative with the measure of the kernel of the run (see {@link ClusterSimilarity}), ties by row index; the
+     * order of the rows does not matter. With a stub algorithm, the min-max scaled values are compared: in cluster 1
+     * (rows 0, 2, 5, representative 2), row 5 is closer to the representative than row 0, although it comes later.
+     */
+    @Test
+    public void clusterMoleculesOrderTest() {
+        FeatureMatrix tmpMatrix = ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS,
+                new float[] {0.0f, 0.0f},
+                new float[] {1.0f, 1.0f},
+                new float[] {0.5f, 0.5f},
+                new float[] {0.0f, 1.0f},
+                new float[] {1.0f, 0.9f},
+                new float[] {0.6f, 0.5f});
+        ClusteringRun tmpRun = ClusteringTestUtil.createRun(new StubClusteringAlgorithm(new int[] {2}, -1), tmpMatrix,
+                new int[] {1, 0, 1, -1, 0, 1}, 2, new int[] {4, 2});
+        List<MoleculeDataModel> tmpMolecules = tmpRun.getMolecules();
+        List<ClusterSummary> tmpSummaries = tmpRun.getResult().getClusterSummaries();
+        Assertions.assertEquals(List.of(tmpMolecules.get(2), tmpMolecules.get(5), tmpMolecules.get(0)),
+                ClusteringTableUtil.getClusterMolecules(tmpRun, tmpSummaries.get(0)));
+        Assertions.assertEquals(List.of(tmpMolecules.get(4), tmpMolecules.get(1)),
+                ClusteringTableUtil.getClusterMolecules(tmpRun, tmpSummaries.get(1)));
+        //both kernels on a run with known vectors: rows 1, 2 and 5 have the same vector after the contrast enhancement
+        for (IClusteringAlgorithm tmpAlgorithm : new IClusteringAlgorithm[] {new Art2aCosineClustering(), new Art2aEuclidClustering()}) {
+            ClusteringRun tmpKnownRun = ClusteringTestUtil.createRun(tmpAlgorithm, ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS,
+                    new float[] {1.0f, 1.0f, 0.0f},
+                    new float[] {1.0f, 0.0f, 0.0f},
+                    new float[] {1.0f, 0.2f, 0.0f},
+                    new float[] {0.0f, 0.0f, 1.0f},
+                    new float[] {0.0f, 0.0f, 0.0f},
+                    new float[] {1.0f, 0.0f, 0.1f}), new int[] {0, 0, 0, 1, -1, 0}, 2, new int[] {5, 3});
+            List<MoleculeDataModel> tmpKnownMolecules = tmpKnownRun.getMolecules();
+            Assertions.assertEquals(List.of(tmpKnownMolecules.get(5), tmpKnownMolecules.get(1), tmpKnownMolecules.get(2), tmpKnownMolecules.get(0)),
+                    ClusteringTableUtil.getClusterMolecules(tmpKnownRun, tmpKnownRun.getResult().getClusterSummary(0)), tmpAlgorithm.getName());
+        }
     }
 }

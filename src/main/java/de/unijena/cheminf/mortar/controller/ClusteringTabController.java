@@ -895,7 +895,9 @@ public class ClusteringTabController {
     }
     //
     /**
-     * Opens the molecules of the given cluster in a new overview, the representative first (highlighted).
+     * Opens the molecules of the given cluster in a new overview, the representative first (highlighted), then the other
+     * members in descending similarity to the representative (see
+     * {@link ClusteringTableUtil#getClusterMolecules(ClusteringRun, ClusterSummary)}).
      *
      * @param aRun run of the cluster
      * @param aSummary summary of the cluster
@@ -903,7 +905,7 @@ public class ClusteringTabController {
      * @param anOwnerStage owner of the overview window
      */
     private void openClusterOverview(ClusteringRun aRun, ClusterSummary aSummary, String aTitle, Stage anOwnerStage) {
-        List<MoleculeDataModel> tmpMolecules = ClusteringTableUtil.getClusterMolecules(aRun.getMolecules(), aSummary);
+        List<MoleculeDataModel> tmpMolecules = ClusteringTableUtil.getClusterMolecules(aRun, aSummary);
         //a new controller, so that it can be opened from the overview of the representatives
         this.clusteringViewController.createOverviewViewController().initializeAndShowOverviewView(anOwnerStage,
                 OverviewViewController.DataSources.CLUSTER,

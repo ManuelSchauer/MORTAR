@@ -26,8 +26,10 @@
 package de.unijena.cheminf.mortar.gui.util;
 
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.ClusterSimilarity;
 import de.unijena.cheminf.mortar.model.clustering.ClusterSummary;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringRun;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
 import javafx.scene.control.TableColumn;
@@ -199,26 +201,29 @@ public final class ClusteringTableUtil {
     }
     //
     /**
-     * Returns the molecules of the given cluster: the representative first, then the other members in the order of the
-     * rows.
+     * Returns the molecules of the given cluster of the current result of the given run in the order of typicality, the
+     * order of every overview of the molecules of one cluster: the representative first, then the other members in
+     * descending similarity to the representative, ties by ascending row index (see
+     * {@link ClusterSimilarity#sortByTypicality(int[], int)}; the similarity is the one of "typical" in the diverse subset
+     * and of "closest to the cluster centre" in the training/test split: rows of the prepared matrix compared with the
+     * measure of the kernel of the run). The order does not depend on the order of any table. Only the vectors of the
+     * members are calculated, so it is cheap enough to be calculated when the overview is opened.
      *
-     * @param aMoleculeList molecules of the result, the rows of the clustering
-     * @param aSummary summary of the cluster
+     * @param aRun clustering run
+     * @param aSummary summary of a cluster of the current result of the run
      * @return new list of the members of the cluster
      * @throws NullPointerException if a parameter is null
-     * @throws IndexOutOfBoundsException if a member row is not a row of the given list
+     * @throws IndexOutOfBoundsException if a member row is not a row of the run
      */
-    public static List<MoleculeDataModel> getClusterMolecules(List<MoleculeDataModel> aMoleculeList, ClusterSummary aSummary)
+    public static List<MoleculeDataModel> getClusterMolecules(ClusteringRun aRun, ClusterSummary aSummary)
             throws NullPointerException, IndexOutOfBoundsException {
-        Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
+        Objects.requireNonNull(aRun, "Given run is null.");
         Objects.requireNonNull(aSummary, "Given cluster summary is null.");
-        int[] tmpMemberRows = aSummary.memberRows();
-        List<MoleculeDataModel> tmpMolecules = new ArrayList<>(tmpMemberRows.length);
-        tmpMolecules.add(aMoleculeList.get(aSummary.representativeRow()));
-        for (int tmpRow : tmpMemberRows) {
-            if (tmpRow != aSummary.representativeRow()) {
-                tmpMolecules.add(aMoleculeList.get(tmpRow));
-            }
+        List<MoleculeDataModel> tmpMoleculeList = aRun.getMolecules();
+        int[] tmpRows = new ClusterSimilarity(aRun).sortByTypicality(aSummary.memberRows(), aSummary.representativeRow());
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>(tmpRows.length);
+        for (int tmpRow : tmpRows) {
+            tmpMolecules.add(tmpMoleculeList.get(tmpRow));
         }
         return tmpMolecules;
     }

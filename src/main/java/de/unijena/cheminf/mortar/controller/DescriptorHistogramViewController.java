@@ -1173,7 +1173,9 @@ public class DescriptorHistogramViewController {
     //
     /**
      * Opens the molecules of the applied cluster that contain the fragment of the selected row of the profile in the
-     * overview, the representative first if it contains the fragment, owned by this window.
+     * overview, owned by this window, in the order of the overview of the cluster (the representative first if it contains
+     * the fragment, then descending similarity to the representative, see
+     * {@link ClusteringTableUtil#getClusterMolecules(ClusteringRun, ClusterSummary)}).
      *
      * @return true if the overview was opened
      */
@@ -1189,7 +1191,7 @@ public class DescriptorHistogramViewController {
         String tmpFragmentationName = this.profileFragmentationName;
         List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
         ClusterSummary tmpSummary = this.run.getResult().getClusterSummary(this.appliedClusterNumber - 1);
-        for (MoleculeDataModel tmpMolecule : ClusteringTableUtil.getClusterMolecules(this.run.getMolecules(), tmpSummary)) {
+        for (MoleculeDataModel tmpMolecule : ClusteringTableUtil.getClusterMolecules(this.run, tmpSummary)) {
             Collection<String> tmpKeys = DescriptorHistogramViewController.getFragmentKeys(tmpMolecule, tmpFragmentationName);
             if (tmpKeys != null && tmpKeys.contains(tmpDifference.key())) {
                 tmpMolecules.add(tmpMolecule);
