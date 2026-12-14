@@ -342,6 +342,17 @@ public class MainViewController {
                 anEvent -> this.clusteringViewController.openClusteringDataExportView());
         this.mainView.getMainMenuBar().getClusteringDataExportMenuItem().disableProperty().bind(
                 this.clusteringViewController.hasExportableDataProperty().not());
+        //diverse subset and train/test split: enabled while there is a clustering tab
+        this.mainView.getMainMenuBar().getDiverseSubsetExportMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openDiverseSubsetExportView());
+        this.mainView.getMainMenuBar().getDiverseSubsetExportMenuItem().disableProperty().bind(
+                this.clusteringViewController.hasClusteringDataProperty().not());
+        this.mainView.getMainMenuBar().getTrainTestSplitExportMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openTrainTestSplitExportView());
+        this.mainView.getMainMenuBar().getTrainTestSplitExportMenuItem().disableProperty().bind(
+                this.clusteringViewController.hasClusteringDataProperty().not());
         this.clusteringViewController.hasExportableDataProperty().addListener((anObservable, anOldValue, aNewValue) -> {
             if (aNewValue) {
                 this.mainView.getMainMenuBar().getExportMenu().setDisable(false);

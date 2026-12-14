@@ -25,9 +25,13 @@
 
 package de.unijena.cheminf.mortar.model.clustering;
 
+import de.unijena.cheminf.mortar.model.clustering.algorithm.IClusteringAlgorithm;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureColumn;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureFilter;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureKind;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureMatrix;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeaturePreprocessing;
+import de.unijena.cheminf.mortar.model.clustering.feature.FeatureTransformation;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureType;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
@@ -130,5 +134,26 @@ public final class ClusteringTestUtil {
             }
         }
         return ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS, tmpData);
+    }
+    //
+    /**
+     * Creates a run of the given matrix (used as raw and prepared matrix, no preprocessing) with the given algorithm and
+     * a result with the given clusters, as if the algorithm had calculated it; the result is numbered by size by
+     * {@link ClusteringResult#create}.
+     *
+     * @param anAlgorithm algorithm of the run, its name is the algorithm name of the result
+     * @param aMatrix prepared matrix
+     * @param aLabels cluster index of every row, -1 for not clusterable
+     * @param aNumberOfClusters number of clusters
+     * @param aRepresentativeRows representative of every cluster in the numbering of the given labels
+     * @return run
+     */
+    public static ClusteringRun createRun(IClusteringAlgorithm anAlgorithm, FeatureMatrix aMatrix, int[] aLabels, int aNumberOfClusters,
+                                          int[] aRepresentativeRows) {
+        ClusteringResult tmpResult = ClusteringResult.create(aLabels, aNumberOfClusters, aRepresentativeRows, 0.5, anAlgorithm.getName(), 1,
+                true, false, false);
+        FeaturePreprocessing tmpPreprocessing = new FeaturePreprocessing(FeatureTransformation.NONE, FeatureTransformation.NONE, 0.2, false,
+                0.95, FeatureFilter.CorrelationMethod.PEARSON);
+        return new ClusteringRun(aMatrix, aMatrix, List.of(), tmpPreprocessing, anAlgorithm, null, tmpResult);
     }
 }

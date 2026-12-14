@@ -90,7 +90,9 @@ import java.util.logging.Logger;
  * with its CSV export, the tabs "Clustering" (one per source, see {@link ClusteringTabController}), the clustering
  * settings window, and the export of the clustering data (File &gt; Export, see
  * {@link ClusteringDataExportViewController}), which is possible while the descriptors tab or a clustering tab exists
- * (see {@link #hasExportableDataProperty()}). The description of the features of the descriptors tab and of every
+ * (see {@link #hasExportableDataProperty()}), and the exports of a diverse subset and a training/test split (File &gt;
+ * Export, see {@link DiverseSubsetExportViewController} and {@link TrainTestSplitExportViewController}), which are
+ * possible while a clustering tab exists (see {@link #hasClusteringDataProperty()}). The description of the features of the descriptors tab and of every
  * clustering tab (see {@link FeatureSetup}) is kept for this export.
  * A clustering tab can open the molecules of its selected clusters in a tab of their own (see
  * {@link ClusterMoleculesTabController}), whose controls are those of the molecules tab for these molecules: the
@@ -263,6 +265,19 @@ public class ClusteringViewController {
      * Export of the clustering data: its dialog and its background job.
      */
     private final ClusteringDataExportViewController clusteringDataExportViewController;
+    /**
+     * True while a clustering tab with a run is in the tab pane, i.e. while a diverse subset or a training/test split
+     * can be exported.
+     */
+    private final ReadOnlyBooleanWrapper clusteringDataFlag;
+    /**
+     * Export of a diverse subset: its dialog and its background job.
+     */
+    private final DiverseSubsetExportViewController diverseSubsetExportViewController;
+    /**
+     * Export of a training/test split: its dialog and its background job.
+     */
+    private final TrainTestSplitExportViewController trainTestSplitExportViewController;
     //</editor-fold>
     //
     //<editor-fold desc="private variables" defaultstate="collapsed">
@@ -355,6 +370,9 @@ public class ClusteringViewController {
         this.featureControls = new ClusteringFeatureControls(aClusteringService);
         this.exportableDataFlag = new ReadOnlyBooleanWrapper(this, "exportableDataFlag", false);
         this.clusteringDataExportViewController = new ClusteringDataExportViewController(this, aMainStage);
+        this.clusteringDataFlag = new ReadOnlyBooleanWrapper(this, "clusteringDataFlag", false);
+        this.diverseSubsetExportViewController = new DiverseSubsetExportViewController(this, aMainStage);
+        this.trainTestSplitExportViewController = new TrainTestSplitExportViewController(this, aMainStage);
         //the export needs the descriptors tab or a clustering tab; tabs are removed by an import, "Clear" or closing them
         this.mainTabPane.getTabs().addListener((ListChangeListener<Tab>) aChange -> this.updateExportableData());
         this.mainTabPane.getSelectionModel().selectedItemProperty().addListener((anObservable, anOldTab, aNewTab) -> {
@@ -723,6 +741,8 @@ public class ClusteringViewController {
         }
         this.descriptorsCsvExportRunner.cancel();
         this.clusteringDataExportViewController.cancelExport();
+        this.diverseSubsetExportViewController.cancelExport();
+        this.trainTestSplitExportViewController.cancelExport();
         this.mainTabPane.getTabs().remove(this.descriptorsTab);
         this.descriptorsTab = null;
         this.descriptorsTableView = null;
@@ -817,6 +837,42 @@ public class ClusteringViewController {
      */
     public ClusteringDataExportViewController getClusteringDataExportViewController() {
         return this.clusteringDataExportViewController;
+    }
+    //
+    /**
+     * Opens the dialog of the export of a diverse subset (File &gt; Export), see
+     * {@link DiverseSubsetExportViewController}; nothing happens if there is no clustering tab.
+     *
+     * @return true if the dialog was opened
+     */
+    public boolean openDiverseSubsetExportView() {
+        if (!this.clusteringDataFlag.get()) {
+            return false;
+        }
+        return this.diverseSubsetExportViewController.show();
+    }
+    //
+    /**
+     * Opens the dialog of the export of a training/test split (File &gt; Export), see
+     * {@link TrainTestSplitExportViewController}; nothing happens if there is no clustering tab.
+     *
+     * @return true if the dialog was opened
+     */
+    public boolean openTrainTestSplitExportView() {
+        if (!this.clusteringDataFlag.get()) {
+            return false;
+        }
+        return this.trainTestSplitExportViewController.show();
+    }
+    //
+    /**
+     * Returns the property that is true while a clustering tab with a result exists, i.e. while a diverse subset or a
+     * training/test split can be exported; the descriptors tab alone is not enough.
+     *
+     * @return read-only property
+     */
+    public ReadOnlyBooleanProperty hasClusteringDataProperty() {
+        return this.clusteringDataFlag.getReadOnlyProperty();
     }
     //</editor-fold>
     //
@@ -1352,12 +1408,15 @@ public class ClusteringViewController {
     }
     //
     /**
-     * Updates whether there is clustering data to export: the descriptors tab or a clustering tab is in the tab pane.
+     * Updates whether there is clustering data to export: the descriptors tab or a clustering tab is in the tab pane; and
+     * whether there is a clustering tab, for the diverse subset and the training/test split.
      */
     private void updateExportableData() {
+        boolean tmpHasClustering = !this.getShownClusteringTabControllers().isEmpty();
         boolean tmpHasData = this.descriptorsTab != null && this.mainTabPane.getTabs().contains(this.descriptorsTab)
-                || !this.getShownClusteringTabControllers().isEmpty();
+                || tmpHasClustering;
         this.exportableDataFlag.set(tmpHasData);
+        this.clusteringDataFlag.set(tmpHasClustering);
     }
     //
     /**

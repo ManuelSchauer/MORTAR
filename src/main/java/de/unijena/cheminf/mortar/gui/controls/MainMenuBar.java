@@ -101,6 +101,14 @@ public class MainMenuBar extends MenuBar {
      */
     private final MenuItem clusteringDataExportMenuItem;
     /**
+     * MenuItem to open the dialog of the export of a diverse subset.
+     */
+    private final MenuItem diverseSubsetExportMenuItem;
+    /**
+     * MenuItem to open the dialog of the export of a training/test split.
+     */
+    private final MenuItem trainTestSplitExportMenuItem;
+    /**
      * MenuItem to exit app.
      */
     private final MenuItem exitMenuItem;
@@ -193,6 +201,8 @@ public class MainMenuBar extends MenuBar {
         this.itemsExportToPDFMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.PDF.text"));
         //clusteringDataExportMenuItem
         this.clusteringDataExportMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.clusteringDataMenuItem.text"));
+        this.diverseSubsetExportMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.diverseSubsetMenuItem.text"));
+        this.trainTestSplitExportMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.trainTestSplitMenuItem.text"));
         //</editor-fold>
         this.exitMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exitMenuItem.text"));
         //settingsMenu
@@ -296,6 +306,8 @@ public class MainMenuBar extends MenuBar {
         //</editor-fold>
         //clusteringDataExportMenuItem
         this.exportMenu.getItems().add(this.clusteringDataExportMenuItem);
+        this.exportMenu.getItems().add(this.diverseSubsetExportMenuItem);
+        this.exportMenu.getItems().add(this.trainTestSplitExportMenuItem);
     }
     //</editor-fold>
     //</editor-fold>
@@ -469,6 +481,26 @@ public class MainMenuBar extends MenuBar {
      */
     public MenuItem getClusteringDataExportMenuItem() {
         return this.clusteringDataExportMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getDiverseSubsetExportMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the dialog of the export of a diverse subset.
+     *
+     * @return the menu item that should open the dialog of the export of a diverse subset
+     */
+    public MenuItem getDiverseSubsetExportMenuItem() {
+        return this.diverseSubsetExportMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getTrainTestSplitExportMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the dialog of the export of a training/test split.
+     *
+     * @return the menu item that should open the dialog of the export of a training/test split
+     */
+    public MenuItem getTrainTestSplitExportMenuItem() {
+        return this.trainTestSplitExportMenuItem;
     }
     //</editor-fold>
     //<editor-fold desc="getClusteringSettingsMenuItem" defaultstate="collapsed">

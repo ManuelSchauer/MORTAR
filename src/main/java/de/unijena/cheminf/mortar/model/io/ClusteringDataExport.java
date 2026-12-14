@@ -84,6 +84,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntFunction;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
@@ -285,6 +286,37 @@ public final class ClusteringDataExport {
     }
     //</editor-fold>
     //
+    //<editor-fold desc="Record WrittenFolder and interface FolderWriter" defaultstate="collapsed">
+    /**
+     * Folder written by {@link #writeIntoNewFolder(Path, String, String, FolderWriter, BooleanSupplier)}.
+     *
+     * @param folder created export folder
+     * @param value value returned by the writer of the files
+     * @param <T> type of the value
+     */
+    record WrittenFolder<T>(Path folder, T value) {
+    }
+    //
+    /**
+     * Writes the files of an export into a folder, see
+     * {@link #writeIntoNewFolder(Path, String, String, FolderWriter, BooleanSupplier)}.
+     *
+     * @param <T> type of the returned value
+     */
+    @FunctionalInterface
+    interface FolderWriter<T> {
+        /**
+         * Writes the files into the given (temporary) folder.
+         *
+         * @param aFolder folder to write into
+         * @return value of the export, e.g. the names of the written files
+         * @throws IOException if a file cannot be written
+         * @throws CancellationException if the export was cancelled
+         */
+        T write(Path aFolder) throws IOException, CancellationException;
+    }
+    //</editor-fold>
+    //
     //<editor-fold desc="public static final class constants" defaultstate="collapsed">
     /**
      * Start of the name of the export folder.
@@ -325,9 +357,25 @@ public final class ClusteringDataExport {
      * @throws NullPointerException if a parameter is null
      */
     public static String createFolderName(String aDataName, LocalDateTime aDateTime) throws NullPointerException {
+        return ClusteringDataExport.createFolderName(ClusteringDataExport.FOLDER_NAME_PREFIX, aDataName, aDateTime);
+    }
+    //
+    /**
+     * Returns the name of an export folder with the given start, the data name and the date and time, see
+     * {@link #createFolderName(String, LocalDateTime)}; used by the exports of the diverse subset and the training/test
+     * split with their own starts (see {@link ClusteringSubsetExport}).
+     *
+     * @param aPrefix start of the folder name, e.g. {@value #FOLDER_NAME_PREFIX}
+     * @param aDataName name of the data, e.g. "Clustering - Molecules (12)"
+     * @param aDateTime date and time of the export
+     * @return folder name
+     * @throws NullPointerException if a parameter is null
+     */
+    public static String createFolderName(String aPrefix, String aDataName, LocalDateTime aDateTime) throws NullPointerException {
+        Objects.requireNonNull(aPrefix, "Given prefix is null.");
         Objects.requireNonNull(aDataName, "Given data name is null.");
         Objects.requireNonNull(aDateTime, "Given date and time are null.");
-        return ClusteringDataExport.FOLDER_NAME_PREFIX + ClusteringDataExport.toFolderNamePart(aDataName) + "_"
+        return aPrefix + ClusteringDataExport.toFolderNamePart(aDataName) + "_"
                 + aDateTime.format(DateTimeFormatter.ofPattern(BasicDefinitions.FILENAME_TIMESTAMP_FORMAT));
     }
     //
@@ -979,9 +1027,41 @@ public final class ClusteringDataExport {
     public static int writeSdFile(Path aPath, List<MoleculeDataModel> aMoleculeList, ClusteringResult aResult,
                                   Collection<Integer> aClusterNumberCollection, boolean anIsAlwaysV3000, BooleanSupplier anIsCancelledSupplier)
             throws NullPointerException, IllegalArgumentException, IOException, CancellationException {
+        Objects.requireNonNull(aResult, "Given result is null.");
+        return ClusteringDataExport.writeSdFile(aPath, aMoleculeList, aResult, ClusteringDataExport.getExportedRows(aResult, aClusterNumberCollection),
+                null, anIsAlwaysV3000, anIsCancelledSupplier);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Writes the molecules of the given rows of the given result to the given SD file, in the given order, see
+     * {@link #writeSdFile(Path, List, ClusteringResult, boolean, BooleanSupplier)}; every record gets the further
+     * properties of the given function after the properties name, cluster and representative (e.g. the rank of a molecule
+     * in the diverse subset).
+     *
+     * @param aPath file to write; created or truncated
+     * @param aMoleculeList molecules in the order of the rows of the result
+     * @param aResult clustering result
+     * @param aRows rows to write
+     * @param aFurtherPropertiesFunction returns the further properties (key and value in the order of writing) of a row;
+     *                                   null for none
+     * @param anIsAlwaysV3000 true: always the MDL V3000 format
+     * @param anIsCancelledSupplier returns true if the writing is to be cancelled; queried before every molecule
+     * @return number of skipped molecules
+     * @throws NullPointerException if a parameter other than the function is null
+     * @throws IllegalArgumentException if the result has another number of rows than molecules are given
+     * @throws IOException if the file cannot be written
+     * @throws CancellationException if the writing was cancelled; the file is incomplete then
+     */
+    static int writeSdFile(Path aPath, List<MoleculeDataModel> aMoleculeList, ClusteringResult aResult, int[] aRows,
+                           IntFunction<Map<String, String>> aFurtherPropertiesFunction, boolean anIsAlwaysV3000,
+                           BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IllegalArgumentException, IOException, CancellationException {
         Objects.requireNonNull(aPath, "Given path is null.");
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
         Objects.requireNonNull(aResult, "Given result is null.");
+        Objects.requireNonNull(aRows, "Given rows are null.");
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
         if (aMoleculeList.size() != aResult.getRowCount()) {
             throw new IllegalArgumentException("The result has " + aResult.getRowCount() + " rows, but " + aMoleculeList.size()
@@ -1002,7 +1082,7 @@ public final class ClusteringDataExport {
             } catch (CDKException anException) {
                 ClusteringDataExport.LOGGER.log(Level.WARNING, "Writing aromatic bond types not possible", anException);
             }
-            for (int i : ClusteringDataExport.getExportedRows(aResult, aClusterNumberCollection)) {
+            for (int i : aRows) {
                 ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
                 MoleculeDataModel tmpMolecule = Objects.requireNonNull(aMoleculeList.get(i), "A molecule is null.");
                 int tmpLabel = aResult.getLabel(i);
@@ -1017,6 +1097,9 @@ public final class ClusteringDataExport {
                         tmpStructure.setProperty(tmpClusterKey, String.valueOf(ClusteringResult.toClusterNumber(tmpLabel)));
                     }
                     tmpStructure.setProperty(tmpRepresentativeKey, tmpLabel >= 0 && aResult.getRepresentativeRow(tmpLabel) == i ? tmpYes : tmpNo);
+                    if (aFurtherPropertiesFunction != null) {
+                        aFurtherPropertiesFunction.apply(i).forEach(tmpStructure::setProperty);
+                    }
                     try {
                         tmpSdfWriter.write(tmpStructure);
                     } catch (CDKException anException) {
@@ -1036,6 +1119,51 @@ public final class ClusteringDataExport {
         return tmpSkippedCount;
     }
     //
+    /**
+     * Writes the files of an export into a hidden temporary folder beside the export folder, which is renamed to the
+     * export folder only when the given writer has finished (with a counter if a folder of the name exists); a cancelled
+     * or failed export deletes the temporary folder, so it leaves nothing behind, see the class description.
+     *
+     * @param aParentFolder existing folder in which the export folder is created
+     * @param aFolderName name of the export folder
+     * @param aTemporaryFolderPrefix start of the name of the temporary folder
+     * @param aWriter writes the files into the temporary folder and returns its value
+     * @param anIsCancelledSupplier returns true if the export is to be cancelled; queried before and after the writer
+     * @param <T> type of the value of the writer
+     * @return created folder and the value of the writer
+     * @throws NullPointerException if a parameter is null
+     * @throws IOException if the folder does not exist or a file cannot be written; nothing is left behind
+     * @throws CancellationException if the export was cancelled; nothing is left behind
+     */
+    static <T> WrittenFolder<T> writeIntoNewFolder(Path aParentFolder, String aFolderName, String aTemporaryFolderPrefix,
+                                                   FolderWriter<T> aWriter, BooleanSupplier anIsCancelledSupplier)
+            throws NullPointerException, IOException, CancellationException {
+        Objects.requireNonNull(aParentFolder, "Given parent folder is null.");
+        Objects.requireNonNull(aFolderName, "Given folder name is null.");
+        Objects.requireNonNull(aTemporaryFolderPrefix, "Given prefix is null.");
+        Objects.requireNonNull(aWriter, "Given writer is null.");
+        Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
+        if (!Files.isDirectory(aParentFolder)) {
+            throw new NoSuchFileException(aParentFolder.toString(), null, "The folder does not exist.");
+        }
+        ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
+        Path tmpTemporaryFolder = Files.createTempDirectory(aParentFolder, "." + aTemporaryFolderPrefix);
+        boolean tmpIsComplete = false;
+        try {
+            T tmpValue = aWriter.write(tmpTemporaryFolder);
+            ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
+            Path tmpFolder = ClusteringDataExport.moveFolderIntoPlace(tmpTemporaryFolder, aParentFolder, aFolderName);
+            tmpIsComplete = true;
+            return new WrittenFolder<>(tmpFolder, tmpValue);
+        } finally {
+            if (!tmpIsComplete) {
+                ClusteringDataExport.deleteFolder(tmpTemporaryFolder);
+            }
+        }
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public static methods: export" defaultstate="collapsed">
     /**
      * Exports the given contents of the given data into a new folder in the given folder, see the class description.
      *
@@ -1078,83 +1206,72 @@ public final class ClusteringDataExport {
         if (tmpContents.contains(ClusteringExportContent.CLUSTER_PROFILES_FRAGMENTS) && aData.fragmentKeyList() == null) {
             throw new IllegalArgumentException("The fragment profiles need a fragmentation.");
         }
-        if (!Files.isDirectory(aParentFolder)) {
-            throw new NoSuchFileException(aParentFolder.toString(), null, "The folder does not exist.");
-        }
-        ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
-        Path tmpTemporaryFolder = Files.createTempDirectory(aParentFolder, "." + ClusteringDataExport.FOLDER_NAME_PREFIX);
-        boolean tmpIsComplete = false;
-        try {
-            CsvTableWriter tmpWriter = new CsvTableWriter(aSeparatorChar);
-            List<String> tmpFileNames = new ArrayList<>();
-            int tmpSkippedCount = 0;
-            FeaturePreprocessing.Result tmpPreparedFeatures = null;
-            if (tmpRun != null) {
-                tmpPreparedFeatures = new FeaturePreprocessing.Result(tmpRun.getPreparedMatrix(), tmpRun.getRemovedFeatures(),
-                        tmpRun.getUntransformedColumns());
-            } else if (tmpContents.contains(ClusteringExportContent.FEATURES_TRANSFORMED) || tmpContents.contains(ClusteringExportContent.FEATURE_LIST)
-                    || tmpContents.contains(ClusteringExportContent.SETTINGS)) {
-                tmpPreparedFeatures = aData.preprocessing().apply(aData.rawMatrix(), anIsCancelledSupplier);
-            }
-            //the molecules of the feature tables: all, or those of the exported clusters
-            List<MoleculeDataModel> tmpFeatureMolecules = aData.moleculeList();
-            if (aData.isRestrictedToClusters()) {
-                tmpFeatureMolecules = new ArrayList<>();
-                for (int tmpRow : ClusteringDataExport.getExportedRows(tmpRun.getResult(), tmpClusters)) {
-                    tmpFeatureMolecules.add(tmpRun.getMolecules().get(tmpRow));
-                }
-            }
-            for (ClusteringExportContent tmpContent : tmpContents) {
-                ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
-                Path tmpFile = tmpTemporaryFolder.resolve(tmpContent.getFileNames().getFirst());
-                switch (tmpContent) {
-                    case FEATURES_RAW -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFeatureValuesTable(aData.rawMatrix(), tmpFeatureMolecules), anIsCancelledSupplier);
-                    case FEATURES_TRANSFORMED -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFeatureValuesTable(tmpPreparedFeatures.filteredMatrix(), tmpFeatureMolecules),
-                            anIsCancelledSupplier);
-                    case FEATURE_LIST -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFeatureListTable(aData.rawMatrix(), aData.preprocessing(), tmpPreparedFeatures),
-                            anIsCancelledSupplier);
-                    case CLUSTER_ASSIGNMENT -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createClusterAssignmentTable(tmpRun, tmpClusters), anIsCancelledSupplier);
-                    case CLUSTER_SUMMARY -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createClusterSummaryTable(tmpRun, tmpClusters), anIsCancelledSupplier);
-                    case CLUSTER_PROFILES_DESCRIPTORS -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createDescriptorProfileTable(tmpRun, tmpClusters, anIsCancelledSupplier), anIsCancelledSupplier);
-                    case CLUSTER_PROFILES_FRAGMENTS -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
-                            ClusteringDataExport.createFragmentProfileTable(tmpRun, aData.fragmentKeyList(), tmpClusters, anIsCancelledSupplier),
-                            anIsCancelledSupplier);
-                    case RESOLUTIONS -> {
-                        //one snapshot for both files, since a parameter scan may add results in the meantime
-                        List<ClusteringResult> tmpResults = tmpRun.getCalculatedResults();
-                        ClusteringDataExport.writeTable(tmpWriter, tmpFile, ClusteringDataExport.createResolutionsTable(tmpRun, tmpResults),
-                                anIsCancelledSupplier);
-                        ClusteringDataExport.writeTable(tmpWriter, tmpTemporaryFolder.resolve(tmpContent.getFileNames().get(1)),
-                                ClusteringDataExport.createAllResolutionsAssignmentTable(tmpRun, tmpResults,
-                                        ClusteringDataExport.getExportedRows(tmpRun.getResult(), tmpClusters)), anIsCancelledSupplier);
+        WrittenFolder<Result> tmpWritten = ClusteringDataExport.writeIntoNewFolder(aParentFolder, aFolderName,
+                ClusteringDataExport.FOLDER_NAME_PREFIX, aTemporaryFolder -> {
+                    CsvTableWriter tmpWriter = new CsvTableWriter(aSeparatorChar);
+                    List<String> tmpFileNames = new ArrayList<>();
+                    int tmpSkippedCount = 0;
+                    FeaturePreprocessing.Result tmpPreparedFeatures = null;
+                    if (tmpRun != null) {
+                        tmpPreparedFeatures = new FeaturePreprocessing.Result(tmpRun.getPreparedMatrix(), tmpRun.getRemovedFeatures(),
+                                tmpRun.getUntransformedColumns());
+                    } else if (tmpContents.contains(ClusteringExportContent.FEATURES_TRANSFORMED) || tmpContents.contains(ClusteringExportContent.FEATURE_LIST)
+                            || tmpContents.contains(ClusteringExportContent.SETTINGS)) {
+                        tmpPreparedFeatures = aData.preprocessing().apply(aData.rawMatrix(), anIsCancelledSupplier);
                     }
-                    case MOLECULES_SDF -> tmpSkippedCount = ClusteringDataExport.writeSdFile(tmpFile, tmpRun.getMolecules(), tmpRun.getResult(),
-                            tmpClusters, anIsAlwaysV3000, anIsCancelledSupplier);
-                    case SETTINGS -> ClusteringDataExport.writeLines(tmpFile,
-                            ClusteringDataExport.createSettingsLines(aData, tmpPreparedFeatures, aDateTime));
-                    default -> throw new IllegalStateException("Unknown content " + tmpContent);
-                }
-                tmpFileNames.addAll(tmpContent.getFileNames());
-            }
-            ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
-            Path tmpFolder = ClusteringDataExport.moveFolderIntoPlace(tmpTemporaryFolder, aParentFolder, aFolderName);
-            tmpIsComplete = true;
-            return new Result(tmpFolder, tmpFileNames, tmpSkippedCount);
-        } finally {
-            if (!tmpIsComplete) {
-                ClusteringDataExport.deleteFolder(tmpTemporaryFolder);
-            }
-        }
+                    //the molecules of the feature tables: all, or those of the exported clusters
+                    List<MoleculeDataModel> tmpFeatureMolecules = aData.moleculeList();
+                    if (aData.isRestrictedToClusters()) {
+                        tmpFeatureMolecules = new ArrayList<>();
+                        for (int tmpRow : ClusteringDataExport.getExportedRows(tmpRun.getResult(), tmpClusters)) {
+                            tmpFeatureMolecules.add(tmpRun.getMolecules().get(tmpRow));
+                        }
+                    }
+                    for (ClusteringExportContent tmpContent : tmpContents) {
+                        ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
+                        Path tmpFile = aTemporaryFolder.resolve(tmpContent.getFileNames().getFirst());
+                        switch (tmpContent) {
+                            case FEATURES_RAW -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createFeatureValuesTable(aData.rawMatrix(), tmpFeatureMolecules), anIsCancelledSupplier);
+                            case FEATURES_TRANSFORMED -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createFeatureValuesTable(tmpPreparedFeatures.filteredMatrix(), tmpFeatureMolecules),
+                                    anIsCancelledSupplier);
+                            case FEATURE_LIST -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createFeatureListTable(aData.rawMatrix(), aData.preprocessing(), tmpPreparedFeatures),
+                                    anIsCancelledSupplier);
+                            case CLUSTER_ASSIGNMENT -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createClusterAssignmentTable(tmpRun, tmpClusters), anIsCancelledSupplier);
+                            case CLUSTER_SUMMARY -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createClusterSummaryTable(tmpRun, tmpClusters), anIsCancelledSupplier);
+                            case CLUSTER_PROFILES_DESCRIPTORS -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createDescriptorProfileTable(tmpRun, tmpClusters, anIsCancelledSupplier), anIsCancelledSupplier);
+                            case CLUSTER_PROFILES_FRAGMENTS -> ClusteringDataExport.writeTable(tmpWriter, tmpFile,
+                                    ClusteringDataExport.createFragmentProfileTable(tmpRun, aData.fragmentKeyList(), tmpClusters, anIsCancelledSupplier),
+                                    anIsCancelledSupplier);
+                            case RESOLUTIONS -> {
+                                //one snapshot for both files, since a parameter scan may add results in the meantime
+                                List<ClusteringResult> tmpResults = tmpRun.getCalculatedResults();
+                                ClusteringDataExport.writeTable(tmpWriter, tmpFile, ClusteringDataExport.createResolutionsTable(tmpRun, tmpResults),
+                                        anIsCancelledSupplier);
+                                ClusteringDataExport.writeTable(tmpWriter, aTemporaryFolder.resolve(tmpContent.getFileNames().get(1)),
+                                        ClusteringDataExport.createAllResolutionsAssignmentTable(tmpRun, tmpResults,
+                                                ClusteringDataExport.getExportedRows(tmpRun.getResult(), tmpClusters)), anIsCancelledSupplier);
+                            }
+                            case MOLECULES_SDF -> tmpSkippedCount = ClusteringDataExport.writeSdFile(tmpFile, tmpRun.getMolecules(), tmpRun.getResult(),
+                                    tmpClusters, anIsAlwaysV3000, anIsCancelledSupplier);
+                            case SETTINGS -> ClusteringDataExport.writeLines(tmpFile,
+                                    ClusteringDataExport.createSettingsLines(aData, tmpPreparedFeatures, aDateTime));
+                            default -> throw new IllegalStateException("Unknown content " + tmpContent);
+                        }
+                        tmpFileNames.addAll(tmpContent.getFileNames());
+                    }
+                    return new Result(aParentFolder, tmpFileNames, tmpSkippedCount);
+                }, anIsCancelledSupplier);
+        return new Result(tmpWritten.folder(), tmpWritten.value().fileNames(), tmpWritten.value().numberOfSkippedMolecules());
     }
     //</editor-fold>
     //
-    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    //<editor-fold desc="private and package-private static methods" defaultstate="collapsed">
     /**
      * Returns the table of the given results of the given run, see {@link #createResolutionsTable(ClusteringRun)}.
      *
@@ -1345,7 +1462,7 @@ public final class ClusteringDataExport {
      * @throws IOException if the file cannot be written
      * @throws CancellationException if the writing was cancelled
      */
-    private static void writeTable(CsvTableWriter aWriter, Path aPath, Table aTable, BooleanSupplier anIsCancelledSupplier)
+    static void writeTable(CsvTableWriter aWriter, Path aPath, Table aTable, BooleanSupplier anIsCancelledSupplier)
             throws IOException, CancellationException {
         aWriter.write(aPath, aTable.header(), aTable.rows(), anIsCancelledSupplier);
     }
@@ -1357,7 +1474,7 @@ public final class ClusteringDataExport {
      * @param aLineList lines
      * @throws IOException if the file cannot be written
      */
-    private static void writeLines(Path aPath, List<String> aLineList) throws IOException {
+    static void writeLines(Path aPath, List<String> aLineList) throws IOException {
         try (BufferedWriter tmpWriter = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(aPath), StandardCharsets.UTF_8))) {
             for (String tmpLine : aLineList) {
                 tmpWriter.write(tmpLine);
@@ -1425,7 +1542,7 @@ public final class ClusteringDataExport {
      * @param anIsCancelledSupplier cancellation supplier
      * @throws CancellationException if cancelled
      */
-    private static void checkCancellation(BooleanSupplier anIsCancelledSupplier) throws CancellationException {
+    static void checkCancellation(BooleanSupplier anIsCancelledSupplier) throws CancellationException {
         if (anIsCancelledSupplier.getAsBoolean()) {
             throw new CancellationException("Export of the clustering data cancelled.");
         }
