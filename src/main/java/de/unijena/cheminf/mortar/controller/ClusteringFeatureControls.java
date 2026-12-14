@@ -101,8 +101,7 @@ final class ClusteringFeatureControls {
             this.controls = aControls;
             this.isFragmentation = anIsFragmentation;
             this.isUpdating = false;
-            //fixed width, so that the bar ends left of the navigation at the minimum window width; a long own preset
-            // name is cut with an ellipsis, the tooltip names it in full
+            //fixed width; a long own preset name is cut with an ellipsis, the tooltip names it in full
             this.setMinWidth(ClusteringFeatureControls.COMBO_BOX_WIDTH);
             this.setPrefWidth(ClusteringFeatureControls.COMBO_BOX_WIDTH);
             this.setMaxWidth(ClusteringFeatureControls.COMBO_BOX_WIDTH);
@@ -196,11 +195,11 @@ final class ClusteringFeatureControls {
     //
     //<editor-fold desc="package-private static final class constants" defaultstate="collapsed">
     /**
-     * Width of the combo box: two buttons and the spacing between them, so that it ends with the second button of the
-     * row above it, and so that combo box, action button and "Cancel" end left of the centred navigation at the minimum
-     * window width of 1024 pixels.
+     * Width of the combo box: the standard width of the combo boxes of the settings. Combo box and action button end
+     * left of the centred navigation at the minimum window width of 1024 pixels; the "Cancel" button of a running job
+     * reaches 17 pixels into it there and is free of it from a window width of 1058 pixels.
      */
-    static final double COMBO_BOX_WIDTH = GuiDefinitions.GUI_BUTTON_WIDTH_VALUE * 2 + GuiDefinitions.GUI_SPACING_VALUE;
+    static final double COMBO_BOX_WIDTH = GuiDefinitions.GUI_SETTING_COMBO_BOX_PREF_WIDTH_VALUE;
     /**
      * Number of entries the opened combo box shows without scrolling.
      */
