@@ -281,6 +281,35 @@ public class ClusteringControllerLogicTest {
     }
     //
     /**
+     * The presets saved by the user are separated from the built-in presets in the feature choice combo box of the bar,
+     * like the fingerprints from the presets; without an own preset, there is no such separator.
+     *
+     * @param aTempDirectory temporary settings directory, provided by JUnit
+     * @throws IOException if the own presets cannot be persisted
+     */
+    @Test
+    public void featureChoiceOwnPresetSeparatorTest(@TempDir Path aTempDirectory) throws IOException {
+        ClusteringService tmpService = new ClusteringService(aTempDirectory.toString());
+        ClusteringFeatureControls tmpControls = new ClusteringFeatureControls(tmpService);
+        tmpService.getDescriptorSelection().setDescriptorSelected(Descriptor.CHI_PATH, true);
+        String tmpFirstKey = tmpService.getDescriptorSelection().saveCurrentDescriptorSelectionAsPreset("My set");
+        tmpService.getDescriptorSelection().setDescriptorSelected(Descriptor.CHI_PATH, false);
+        tmpService.getDescriptorSelection().setDescriptorSelected(Descriptor.CHI_CHAIN, true);
+        String tmpSecondKey = tmpService.getDescriptorSelection().saveCurrentDescriptorSelectionAsPreset("My other set");
+        Assertions.assertFalse(tmpControls.isUserPreset(FeatureChoice.ofPreset("ALL")));
+        Assertions.assertFalse(tmpControls.isUserPreset(FeatureChoice.MACCS_FINGERPRINT));
+        Assertions.assertTrue(tmpControls.isUserPreset(FeatureChoice.ofPreset(tmpFirstKey)));
+        //one separator before the own presets (which are listed by name), none between them
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+                tmpSecondKey, tmpFirstKey, "SEPARATOR:2", "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:3",
+                "AS_IN_SETTINGS"), tmpControls.createItemKeys(false));
+        tmpService.getDescriptorSelection().deleteUserDescriptorPreset(tmpFirstKey);
+        tmpService.getDescriptorSelection().deleteUserDescriptorPreset(tmpSecondKey);
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+                "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:2", "AS_IN_SETTINGS"), tmpControls.createItemKeys(false));
+    }
+    //
+    /**
      * The existing files of the further tables of an export are found, the first file is ignored (the file chooser
      * confirms it).
      *

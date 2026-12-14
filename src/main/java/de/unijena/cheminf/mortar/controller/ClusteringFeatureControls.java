@@ -30,6 +30,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.clustering.feature.CircularFingerprintRadiusOption;
+import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorPreset;
 import de.unijena.cheminf.mortar.model.clustering.feature.DescriptorSelection;
 import de.unijena.cheminf.mortar.model.clustering.feature.FeatureChoice;
 import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSource;
@@ -58,7 +59,7 @@ import java.util.function.Supplier;
  * the features of a descriptor calculation or a clustering are chosen without opening the clustering settings window
  * (see {@link FeatureChoice}): one descriptor preset (the built-in presets except "None", then the own presets), one
  * fingerprint (in a fragments or items tab the fragment fingerprint first), or "As in settings", the groups separated
- * by a separator. The molecules tab and the fragments and items tabs have one stored choice each (see
+ * by a separator, also the built-in presets from the own presets. The molecules tab and the fragments and items tabs have one stored choice each (see
  * {@link ClusteringService#featureChoiceProperty(boolean)}), so combo boxes of the same kind show the same choice. The
  * combo boxes observe the long-lived settings with weak listeners, so that a removed tab with its combo box can be
  * garbage-collected.
@@ -262,8 +263,8 @@ final class ClusteringFeatureControls {
     }
     //
     /**
-     * Returns the item keys of the combo box: the presets, a separator, the fingerprints, a separator, "As in
-     * settings".
+     * Returns the item keys of the combo box: the built-in presets, a separator, the presets saved by the user (if
+     * there are any), a separator, the fingerprints, a separator, "As in settings".
      *
      * @param anIsFragmentation true for the fragments and items tabs
      * @return new list of keys
@@ -272,17 +273,35 @@ final class ClusteringFeatureControls {
         List<String> tmpKeys = new ArrayList<>();
         int tmpSeparatorCount = 0;
         FeatureChoice.Kind tmpPreviousKind = null;
+        boolean tmpIsPreviousUserPreset = false;
         for (FeatureChoice tmpChoice : this.clusteringService.getAvailableFeatureChoices(anIsFragmentation)) {
+            boolean tmpIsUserPreset = this.isUserPreset(tmpChoice);
             boolean tmpIsGroupChange = tmpPreviousKind != null && (tmpChoice.kind() == FeatureChoice.Kind.AS_IN_SETTINGS
-                    || tmpPreviousKind == FeatureChoice.Kind.PRESET && tmpChoice.kind() != FeatureChoice.Kind.PRESET);
+                    || tmpPreviousKind == FeatureChoice.Kind.PRESET && tmpChoice.kind() != FeatureChoice.Kind.PRESET
+                    || tmpIsUserPreset && !tmpIsPreviousUserPreset);
             if (tmpIsGroupChange) {
                 tmpSeparatorCount++;
                 tmpKeys.add(ClusteringFeatureControls.SEPARATOR_KEY_PREFIX + tmpSeparatorCount);
             }
             tmpKeys.add(tmpChoice.key());
             tmpPreviousKind = tmpChoice.kind();
+            tmpIsPreviousUserPreset = tmpIsUserPreset;
         }
         return tmpKeys;
+    }
+    //
+    /**
+     * Returns whether the given choice is a preset saved by the user.
+     *
+     * @param aChoice feature choice
+     * @return true for a user-defined preset, false for a built-in preset and every other choice
+     */
+    boolean isUserPreset(FeatureChoice aChoice) {
+        if (aChoice.kind() != FeatureChoice.Kind.PRESET) {
+            return false;
+        }
+        DescriptorPreset tmpPreset = this.clusteringService.getDescriptorSelection().getDescriptorPreset(aChoice.presetKey());
+        return tmpPreset != null && tmpPreset.isUserDefined();
     }
     //
     /**
