@@ -64,9 +64,11 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -213,6 +215,96 @@ class ClusteringServiceTest {
         DescriptorSelection tmpSelection = tmpService.getDescriptorSelection();
         Assertions.assertEquals(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name(), tmpSelection.descriptorPresetKeyProperty().get());
         Assertions.assertEquals(DescriptorPresetOption.COMPOSITION_DESCRIPTORS, Set.of(tmpSelection.getSelectedNonFingerprintDescriptors()));
+    }
+    //
+    /**
+     * Tests the reload of settings of an earlier version with the removed preset "ALL" (all descriptors including the
+     * ones that need 3D coordinates, persisted with all check boxes switched on) as descriptor preset and as both feature
+     * choices: the preset and the choices become {@link DescriptorPresetOption#ALL_2D} with all offered descriptors, the
+     * check boxes of the descriptors that need 3D coordinates are ignored, without an exception or an error dialog.
+     *
+     * @throws Exception if the settings files cannot be written
+     */
+    @Test
+    void testPersistedAllPresetOfEarlierVersionBecomesAll2D() throws Exception {
+        List<Property<?>> tmpSelectionFile = new ArrayList<>();
+        tmpSelectionFile.add(new SimpleStringProperty(this, "Descriptor preset setting", "ALL"));
+        for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
+            if (!tmpDescriptor.isFingerprint()) {
+                tmpSelectionFile.add(new SimpleBooleanProperty(this, DescriptorSelection.getDescriptorSettingName(tmpDescriptor), true));
+            }
+        }
+        this.writeSettingsFile(ClusteringService.DESCRIPTOR_SELECTION_FILE_NAME, tmpSelectionFile);
+        this.writeSettingsFile(ClusteringService.FEATURE_CHOICES_FILE_NAME, List.of(
+                new SimpleStringProperty(this, "Molecules feature choice setting", "ALL"),
+                new SimpleStringProperty(this, "Fragmentation feature choice setting", "ALL")));
+        ClusteringService tmpService = this.createService();
+        Assertions.assertDoesNotThrow(tmpService::reloadSettings);
+        DescriptorSelection tmpSelection = tmpService.getDescriptorSelection();
+        Assertions.assertEquals(DescriptorPresetOption.ALL_2D.name(), tmpSelection.descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorSelection.OFFERED_DESCRIPTORS, Set.of(tmpSelection.getSelectedNonFingerprintDescriptors()));
+        Assertions.assertEquals(DescriptorPresetOption.ALL_2D.name(), tmpService.moleculesFeatureChoiceProperty().get());
+        Assertions.assertEquals(DescriptorPresetOption.ALL_2D.name(), tmpService.fragmentationFeatureChoiceProperty().get());
+        Assertions.assertArrayEquals(DescriptorSelection.OFFERED_DESCRIPTORS.toArray(new Descriptor[0]),
+                tmpService.getDescriptors(tmpService.getFeatureChoice(false)));
+    }
+    //
+    /**
+     * Tests the reload of settings of an earlier version with switched-on check boxes of the descriptors that need 3D
+     * coordinates in a custom selection and with user-defined presets that contain such descriptors: the check boxes are
+     * ignored, the presets are loaded without these descriptors (a preset of only such descriptors is kept as empty
+     * preset), and the next persistence writes neither of them again.
+     *
+     * @throws Exception if the settings files cannot be written or read
+     */
+    @Test
+    void testPersistedDescriptorsNeeding3DCoordinatesAreIgnored() throws Exception {
+        List<Descriptor> tmpRemovedDescriptors = Arrays.stream(Descriptor.getAllDescriptors()).filter(Descriptor::requires3DCoordinates).toList();
+        Assertions.assertEquals(List.of(Descriptor.CPSA, Descriptor.GRAVITATIONAL_INDEX, Descriptor.MOMENT_OF_INERTIA, Descriptor.WHIM,
+                Descriptor.LENGTH_OVER_BREADTH, Descriptor.PETITJEAN_SHAPE_INDEX), tmpRemovedDescriptors);
+        List<Property<?>> tmpSelectionFile = new ArrayList<>();
+        tmpSelectionFile.add(new SimpleStringProperty(this, "Descriptor preset setting", DescriptorSelection.CUSTOM_PRESET_KEY));
+        for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
+            if (!tmpDescriptor.isFingerprint()) {
+                tmpSelectionFile.add(new SimpleBooleanProperty(this, DescriptorSelection.getDescriptorSettingName(tmpDescriptor),
+                        tmpDescriptor.requires3DCoordinates() || tmpDescriptor == Descriptor.TPSA || tmpDescriptor == Descriptor.CHI_PATH));
+            }
+        }
+        this.writeSettingsFile(ClusteringService.DESCRIPTOR_SELECTION_FILE_NAME, tmpSelectionFile);
+        Path tmpPresetsFile = this.tempDirectory.resolve(DescriptorSelection.USER_DESCRIPTOR_PRESETS_FILE_NAME);
+        Files.writeString(tmpPresetsFile, "Mixed=TPSA,CPSA,WHIM\nOnly\\ 3D=" + String.join(",", tmpRemovedDescriptors.stream()
+                .map(Descriptor::name).toList()) + "\n", StandardCharsets.UTF_8);
+        ClusteringService tmpService = this.createService();
+        Assertions.assertDoesNotThrow(tmpService::reloadSettings);
+        DescriptorSelection tmpSelection = tmpService.getDescriptorSelection();
+        Assertions.assertEquals(DescriptorSelection.CUSTOM_PRESET_KEY, tmpSelection.descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(Set.of(Descriptor.TPSA, Descriptor.CHI_PATH), Set.of(tmpSelection.getSelectedNonFingerprintDescriptors()));
+        Assertions.assertEquals(Set.of(Descriptor.TPSA), tmpSelection.getDescriptorPreset("USER:Mixed").descriptors());
+        Assertions.assertEquals(Set.of(), tmpSelection.getDescriptorPreset("USER:Only 3D").descriptors());
+        for (Descriptor tmpDescriptor : tmpRemovedDescriptors) {
+            Assertions.assertThrows(IllegalArgumentException.class, () -> tmpSelection.descriptorSelectionProperty(tmpDescriptor));
+        }
+        tmpService.persistSettings();
+        String tmpSelectionText = Files.readString(this.tempDirectory.resolve(ClusteringService.DESCRIPTOR_SELECTION_FILE_NAME
+                + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION), StandardCharsets.UTF_8);
+        String tmpPresetsText = Files.readString(tmpPresetsFile, StandardCharsets.UTF_8);
+        for (Descriptor tmpDescriptor : tmpRemovedDescriptors) {
+            Assertions.assertFalse(tmpSelectionText.contains(DescriptorSelection.getDescriptorSettingName(tmpDescriptor)), tmpDescriptor.name());
+            Assertions.assertFalse(tmpPresetsText.contains(tmpDescriptor.name()), tmpDescriptor.name());
+        }
+    }
+    //
+    /**
+     * Writes the given settings into a preference container file with the given name in the temporary directory, as a
+     * settings file of an earlier version.
+     *
+     * @param aFileName file name without extension
+     * @param aSettings settings to write
+     * @throws Exception if the file cannot be written
+     */
+    private void writeSettingsFile(String aFileName, List<Property<?>> aSettings) throws Exception {
+        PreferenceUtil.translateJavaFxPropertiesToPreferences(aSettings, this.tempDirectory.toString() + java.io.File.separator
+                + aFileName + BasicDefinitions.PREFERENCE_CONTAINER_FILE_EXTENSION).writeRepresentation();
     }
     //
     /**

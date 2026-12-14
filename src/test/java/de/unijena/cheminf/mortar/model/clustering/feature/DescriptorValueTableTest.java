@@ -46,10 +46,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Value table of all 2D molecular descriptors (all descriptors without fingerprints and without those that need 3D
- * coordinates) for a handful of molecules, compared with tolerance, so that a changed value of a new CDK version or a
- * changed descriptor is named: caffeine, ibuprofen, a chlorinated sulfonamide, cyclooctanone (8-membered ring) and
- * cyclononanol (9-membered ring), which the ring count descriptors of CDK 2.14 count differently than those of CDK 2.13.
+ * Value table of all offered molecular descriptors (see {@link DescriptorSelection#OFFERED_DESCRIPTORS}) for a handful
+ * of molecules, compared with tolerance, so that a changed value of a new CDK version or a changed descriptor is named:
+ * caffeine, ibuprofen, a chlorinated sulfonamide, cyclooctanone (8-membered ring) and cyclononanol (9-membered ring),
+ * which the ring count descriptors of CDK 2.14 count differently than those of CDK 2.13.
  * Values agree if they differ by at most {@value #ABSOLUTE_TOLERANCE} plus {@value #RELATIVE_TOLERANCE} times the
  * expected value; NaN agrees with NaN.
  * <p>
@@ -112,8 +112,7 @@ class DescriptorValueTableTest {
         for (String[] tmpMolecule : DescriptorValueTableTest.MOLECULES) {
             tmpMolecules.add(new MoleculeDataModel(tmpMolecule[1], tmpMolecule[0], new HashMap<>()));
         }
-        Descriptor[] tmpDescriptors = Arrays.stream(Descriptor.values()).filter(aDescriptor -> !aDescriptor.isFingerprint()
-                && !aDescriptor.requires3DCoordinates()).toArray(Descriptor[]::new);
+        Descriptor[] tmpDescriptors = DescriptorSelection.OFFERED_DESCRIPTORS.toArray(new Descriptor[0]);
         FeatureMatrix tmpMatrix = DescriptorSource.buildDescriptorMatrix(tmpMolecules, tmpDescriptors, DescriptorSource.createAromaticityModel(
                 IMoleculeFragmenter.ElectronDonationModelOption.DAYLIGHT, IMoleculeFragmenter.CycleFinderOption.CDK_AROMATIC_SET),
                 DescriptorSource.getDescriptorCalculator(1024), false, () -> false, aProgress -> { });

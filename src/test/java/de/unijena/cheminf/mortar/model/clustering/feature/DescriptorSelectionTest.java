@@ -94,9 +94,13 @@ class DescriptorSelectionTest {
             Assertions.assertFalse(tmpSelection.getSettingNameToDisplayNameMap().get(tmpSetting.getName()).isBlank(), tmpSetting.getName());
             Assertions.assertFalse(tmpSelection.getSettingNameToTooltipTextMap().get(tmpSetting.getName()).isBlank(), tmpSetting.getName());
         }
-        //no fingerprint in the descriptor list
-        Assertions.assertEquals(Arrays.stream(Descriptor.getAllDescriptors()).filter(aDescriptor -> !aDescriptor.isFingerprint()).count(),
-                tmpSelection.descriptorSelectionSettingsProperties().size());
+        //the descriptor list contains the offered descriptors: no fingerprint and no descriptor that needs 3D coordinates
+        Assertions.assertEquals(Arrays.stream(Descriptor.getAllDescriptors()).filter(aDescriptor -> !aDescriptor.isFingerprint()
+                && !aDescriptor.requires3DCoordinates()).toList(), List.copyOf(DescriptorSelection.OFFERED_DESCRIPTORS));
+        Assertions.assertEquals(62, DescriptorSelection.OFFERED_DESCRIPTORS.size());
+        Assertions.assertEquals(DescriptorSelection.OFFERED_DESCRIPTORS.size(), tmpSelection.descriptorSelectionSettingsProperties().size());
+        Assertions.assertFalse(tmpSelection.getSettingNameToDisplayNameMap().containsKey(DescriptorSelection.getDescriptorSettingName(Descriptor.CPSA)));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpSelection.setDescriptorSelected(Descriptor.WHIM, true));
         Assertions.assertEquals("Descriptor X LOG P", DescriptorSelection.getDescriptorSettingName(Descriptor.X_LOG_P));
         Assertions.assertEquals("Chi Path (slow)", DescriptorSelection.getDescriptorDisplayName(Descriptor.CHI_PATH));
         Assertions.assertEquals("TPSA", DescriptorSelection.getDescriptorDisplayName(Descriptor.TPSA));
@@ -104,7 +108,8 @@ class DescriptorSelectionTest {
     //
     /**
      * Tests the curated presets: five presets with 4, 7, 10, 13 and 18 descriptors, each a superset of the previous one,
-     * all of them fast, reliable 2D descriptors with one column, and members of the preset of all fast 2D descriptors.
+     * all of them fast, reliable offered descriptors with one column, and members of the preset of all fast descriptors;
+     * and the presets of all fast and of all descriptors with 52 and 62 offered descriptors.
      */
     @Test
     void testCuratedPresets() {
@@ -126,6 +131,13 @@ class DescriptorSelectionTest {
             Assertions.assertTrue(tmpOptions.get(i).getTooltipText().startsWith(tmpPresets.get(i).size() + " descriptors"));
         }
         Assertions.assertEquals(DescriptorPresetOption.COMPOSITION, DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT);
+        Assertions.assertEquals(52, DescriptorPresetOption.FAST.toDescriptorPreset().descriptors().size());
+        Assertions.assertEquals(DescriptorSelection.OFFERED_DESCRIPTORS, DescriptorPresetOption.ALL_2D.toDescriptorPreset().descriptors());
+        Assertions.assertEquals("All fast", DescriptorPresetOption.FAST.getDisplayName());
+        Assertions.assertEquals("All", DescriptorPresetOption.ALL_2D.getDisplayName());
+        Assertions.assertEquals(DescriptorPresetOption.ALL_2D, DescriptorPresetOption.getSuccessorOfRemovedPreset("ALL"));
+        Assertions.assertNull(DescriptorPresetOption.getSuccessorOfRemovedPreset("BASIC"));
+        Assertions.assertNull(DescriptorPresetOption.getSuccessorOfRemovedPreset(null));
     }
     //
     /**
@@ -166,14 +178,19 @@ class DescriptorSelectionTest {
         Assertions.assertFalse(tmpSelection.getDescriptorPresetTooltipText(DescriptorSelection.CUSTOM_PRESET_KEY).isBlank());
         //setting the key applies the preset
         tmpSelection.descriptorPresetKeyProperty().set(DescriptorPresetOption.ALL_2D.name());
-        Assertions.assertEquals(62, tmpSelection.getSelectedDescriptors().length);
-        for (Descriptor tmpDescriptor : tmpSelection.getSelectedDescriptors()) {
-            Assertions.assertFalse(tmpDescriptor.requires3DCoordinates());
-        }
+        Assertions.assertEquals(tmpSelection.descriptorSelectionSettingsProperties().size(), tmpSelection.getSelectedDescriptors().length);
         tmpSelection.selectDescriptorPreset(DescriptorPresetOption.NONE.name());
         Assertions.assertEquals(0, tmpSelection.getSelectedDescriptors().length);
-        tmpSelection.selectDescriptorPreset(DescriptorPresetOption.ALL.name());
-        Assertions.assertEquals(tmpSelection.descriptorSelectionSettingsProperties().size(), tmpSelection.getSelectedDescriptors().length);
+        //the removed preset of all descriptors including the ones that need 3D coordinates is replaced by its successor,
+        // which is applied again after the reload
+        tmpSelection.descriptorPresetKeyProperty().set("ALL");
+        Assertions.assertEquals(DescriptorPresetOption.ALL_2D.name(), tmpSelection.descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorSelection.OFFERED_DESCRIPTORS, Set.of(tmpSelection.getSelectedDescriptors()));
+        tmpSelection.setDescriptorSelected(Descriptor.CHI_PATH, false);
+        Assertions.assertTrue(tmpSelection.reapplyReplacedPreset());
+        Assertions.assertEquals(DescriptorPresetOption.ALL_2D.name(), tmpSelection.descriptorPresetKeyProperty().get());
+        Assertions.assertEquals(DescriptorSelection.OFFERED_DESCRIPTORS, Set.of(tmpSelection.getSelectedDescriptors()));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> tmpSelection.selectDescriptorPreset("ALL"));
         //an unknown own preset switches to custom
         tmpSelection.descriptorPresetKeyProperty().set("USER:does not exist");
         Assertions.assertEquals(DescriptorSelection.CUSTOM_PRESET_KEY, tmpSelection.descriptorPresetKeyProperty().get());
@@ -190,7 +207,7 @@ class DescriptorSelectionTest {
         tmpSelection.restoreDefaultSettings();
         Assertions.assertEquals(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name(), tmpSelection.descriptorPresetKeyProperty().get());
         Assertions.assertEquals(DescriptorPresetOption.COMPOSITION_DESCRIPTORS.size(), tmpSelection.getSelectedDescriptors().length);
-        Assertions.assertEquals(List.of("NONE", "CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL",
+        Assertions.assertEquals(List.of("NONE", "CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D",
                         DescriptorSelection.CUSTOM_PRESET_KEY), tmpSelection.getDescriptorPresetKeyList());
     }
     //
@@ -247,7 +264,7 @@ class DescriptorSelectionTest {
         Assertions.assertTrue(tmpFirstPreset.isUserDefined());
         Assertions.assertEquals(Set.of(Descriptor.TPSA, Descriptor.X_LOG_P), tmpFirstPreset.descriptors());
         Assertions.assertTrue(Files.isRegularFile(this.tempDirectory.resolve(DescriptorSelection.USER_DESCRIPTOR_PRESETS_FILE_NAME)));
-        for (String tmpInvalidName : new String[] {"All fast 2D", "core (4)", "all_2d", "CUSTOM", "  ", "a=b", "a#b"}) {
+        for (String tmpInvalidName : new String[] {"All fast", "all", "core (4)", "all_2d", "CUSTOM", "  ", "a=b", "a#b"}) {
             Assertions.assertThrows(IllegalArgumentException.class, () -> tmpSelection.saveCurrentDescriptorSelectionAsPreset(tmpInvalidName),
                     tmpInvalidName);
         }
@@ -269,7 +286,7 @@ class DescriptorSelectionTest {
         Assertions.assertEquals(Set.of(Descriptor.X_LOG_P), tmpReloaded.getDescriptorPreset(tmpReplacedKey).descriptors());
         Assertions.assertEquals(Set.of(Descriptor.TPSA, Descriptor.X_LOG_P, Descriptor.MOLECULAR_WEIGHT),
                 tmpReloaded.getDescriptorPreset(tmpSecondKey).descriptors());
-        Assertions.assertEquals(List.of("NONE", "CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL",
+        Assertions.assertEquals(List.of("NONE", "CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D",
                 tmpSecondKey, tmpReplacedKey, DescriptorSelection.CUSTOM_PRESET_KEY), tmpReloaded.getDescriptorPresetKeyList());
         tmpReloaded.selectDescriptorPreset(tmpSecondKey);
         Assertions.assertEquals(3, tmpReloaded.getSelectedDescriptors().length);

@@ -73,8 +73,13 @@ import java.util.logging.Logger;
  * the selection equal to a preset switches to this preset (the preset applied last first, then the presets in the
  * order of {@link #getDescriptorPresetKeyList()}), so that custom means a selection that differs from every preset.
  * The display name of the preset applied last is kept to propose a name when the modified selection is saved as a
- * user-defined preset. A persisted key of a built-in preset that no longer exists (e.g. "BASIC" of an earlier version)
- * is replaced by the default preset without a message, see {@link #reapplyReplacedPreset()}.
+ * user-defined preset. A persisted key of a built-in preset that no longer exists is replaced by its successor (e.g.
+ * "ALL" by {@link DescriptorPresetOption#ALL_2D}) or, if it has none (e.g. "BASIC" of an earlier version), by the
+ * default preset, without a message, see {@link #reapplyReplacedPreset()}.
+ * <p>
+ * Only the descriptors of {@link #OFFERED_DESCRIPTORS} can be selected: MORTAR keeps the molecules with 2D coordinates,
+ * so the descriptors that need 3D coordinates are not offered; persisted check box values of them are ignored, and
+ * they are removed from user-defined presets when these are reloaded.
  * <p>
  * The settings are JavaFX properties with display names and tooltips, see {@link #settingsProperties()}; they are
  * persisted by the owner in this order (the preset first, so that a reload applies the preset before the check boxes
@@ -92,6 +97,14 @@ public final class DescriptorSelection {
      * Default descriptor preset.
      */
     public static final DescriptorPresetOption DESCRIPTOR_PRESET_OPTION_DEFAULT = DescriptorPresetOption.COMPOSITION;
+    /**
+     * Descriptors offered for selection, in enum order: all descriptors of the engine except the fingerprints (chosen
+     * via their own settings) and the descriptors that need 3D coordinates (MORTAR keeps the molecules with 2D
+     * coordinates). The descriptor list, the presets, the persistence and the calculation of a selection use only these.
+     */
+    public static final Set<Descriptor> OFFERED_DESCRIPTORS = Collections.unmodifiableSet(EnumSet.copyOf(
+            Arrays.stream(Descriptor.getAllDescriptors())
+                    .filter(aDescriptor -> !aDescriptor.isFingerprint() && !aDescriptor.requires3DCoordinates()).toList()));
     /**
      * Key of the selected preset if the descriptor selection does not correspond to a preset.
      */
@@ -229,10 +242,10 @@ public final class DescriptorSelection {
      */
     private String lastAppliedPresetKey;
     /**
-     * True after a key of a built-in preset that no longer exists was replaced by the default preset, until
-     * {@link #reapplyReplacedPreset()} applies the default preset again.
+     * Key of the preset that replaced a key of a built-in preset that no longer exists (its successor or the default
+     * preset), until {@link #reapplyReplacedPreset()} applies it again; null if no key was replaced.
      */
-    private boolean isRemovedPresetReplaced;
+    private String replacingPresetKey;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -248,7 +261,7 @@ public final class DescriptorSelection {
         this.settingsDirectoryPath = aSettingsDirectoryPath.endsWith(File.separator)
                 ? aSettingsDirectoryPath
                 : aSettingsDirectoryPath + File.separator;
-        int tmpNumberOfDescriptors = Descriptor.getAllDescriptors().length;
+        int tmpNumberOfDescriptors = DescriptorSelection.OFFERED_DESCRIPTORS.size();
         this.settings = new ArrayList<>(tmpNumberOfDescriptors + 8);
         this.fingerprintSettings = new ArrayList<>(4);
         this.advancedFingerprintSettings = new ArrayList<>(2);
@@ -263,7 +276,7 @@ public final class DescriptorSelection {
         this.registerSetting(this.settings, this.descriptorPresetSetting, "descriptorPresetSetting");
         this.lastAppliedPresetDisplayName = DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.getDisplayName();
         this.lastAppliedPresetKey = DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name();
-        this.isRemovedPresetReplaced = false;
+        this.replacingPresetKey = null;
         this.descriptorPresetKeyList = FXCollections.observableArrayList();
         this.updateDescriptorPresetKeyList();
         this.circularFingerprintSetting = new SimpleBooleanProperty(this, "Circular fingerprint setting",
@@ -296,14 +309,11 @@ public final class DescriptorSelection {
             }
         };
         this.registerSetting(this.advancedFingerprintSettings, this.circularFingerprintSizeSetting, "circularFingerprintSizeSetting");
-        //the list only contains real descriptors, the fingerprints are chosen via the settings above; the calculator gives
-        // the CDK names of their components for the tooltips
+        //the list only contains the offered descriptors, the fingerprints are chosen via the settings above; the calculator
+        // gives the CDK names of their components for the tooltips
         DescriptorCalculator tmpCalculator = DescriptorSource.getDescriptorCalculator(this.circularFingerprintSizeSetting.get());
         this.descriptorToSettingMap = new EnumMap<>(Descriptor.class);
-        for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
-            if (tmpDescriptor.isFingerprint()) {
-                continue;
-            }
+        for (Descriptor tmpDescriptor : DescriptorSelection.OFFERED_DESCRIPTORS) {
             SimpleBooleanProperty tmpSetting = new SimpleBooleanProperty(this,
                     DescriptorSelection.getDescriptorSettingName(tmpDescriptor),
                     DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.includes(tmpDescriptor));
@@ -320,7 +330,7 @@ public final class DescriptorSelection {
                     //the Wiener polarity number is used as count, see DescriptorSource
                     tmpDescriptor == Descriptor.WIENER_NUMBER ? tmpDescriptor.getComponentType() + " (WPOL: COUNT)"
                             : tmpDescriptor.getComponentType().name(), tmpDescriptor.isFast(),
-                    tmpDescriptor.isSafe(), tmpDescriptor.requires3DCoordinates()));
+                    tmpDescriptor.isSafe()));
             //a manual change of a descriptor that deviates from the selected preset switches the selection to custom, a
             // change that makes the selection equal to a preset switches to this preset
             tmpSetting.addListener((anObservable, anOldValue, aNewValue) -> {
@@ -353,10 +363,14 @@ public final class DescriptorSelection {
                 //unknown own preset, e.g. a deleted user preset in the persisted settings; the check boxes are kept
                 this.descriptorPresetSetting.set(DescriptorSelection.CUSTOM_PRESET_KEY);
             } else if (aNewValue != null && !DescriptorSelection.CUSTOM_PRESET_KEY.equals(aNewValue)) {
-                //built-in preset that no longer exists, e.g. "BASIC" of an earlier version in the persisted settings
-                DescriptorSelection.LOGGER.log(Level.INFO, "Descriptor preset {0} no longer exists, replaced by the default preset.", aNewValue);
-                this.isRemovedPresetReplaced = true;
-                this.descriptorPresetSetting.set(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name());
+                //built-in preset that no longer exists in the persisted settings, e.g. "ALL" (replaced by its successor) or
+                // "BASIC" of an earlier version (replaced by the default preset)
+                DescriptorPresetOption tmpSuccessor = DescriptorPresetOption.getSuccessorOfRemovedPreset(aNewValue);
+                DescriptorPresetOption tmpReplacement = tmpSuccessor == null ? DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT : tmpSuccessor;
+                DescriptorSelection.LOGGER.log(Level.INFO, "Descriptor preset {0} no longer exists, replaced by the preset {1}.",
+                        new Object[] {aNewValue, tmpReplacement.name()});
+                this.replacingPresetKey = tmpReplacement.name();
+                this.descriptorPresetSetting.set(tmpReplacement.name());
             }
         });
     }
@@ -440,10 +454,10 @@ public final class DescriptorSelection {
     /**
      * Returns whether the given descriptor is checked.
      *
-     * @param aDescriptor descriptor, must not be a fingerprint
+     * @param aDescriptor offered descriptor, see {@link #OFFERED_DESCRIPTORS}
      * @return true if checked
      * @throws NullPointerException if the descriptor is null
-     * @throws IllegalArgumentException if the descriptor is a fingerprint
+     * @throws IllegalArgumentException if the descriptor is not offered, e.g. a fingerprint
      */
     boolean isDescriptorSelected(Descriptor aDescriptor) throws NullPointerException, IllegalArgumentException {
         return this.descriptorSelectionProperty(aDescriptor).get();
@@ -452,10 +466,10 @@ public final class DescriptorSelection {
     /**
      * Checks or unchecks the given descriptor; a deviation from the current preset switches it to custom.
      *
-     * @param aDescriptor descriptor, must not be a fingerprint
+     * @param aDescriptor offered descriptor, see {@link #OFFERED_DESCRIPTORS}
      * @param anIsSelected true to check
      * @throws NullPointerException if the descriptor is null
-     * @throws IllegalArgumentException if the descriptor is a fingerprint
+     * @throws IllegalArgumentException if the descriptor is not offered, e.g. a fingerprint
      */
     public void setDescriptorSelected(Descriptor aDescriptor, boolean anIsSelected) throws NullPointerException, IllegalArgumentException {
         this.descriptorSelectionProperty(aDescriptor).set(anIsSelected);
@@ -464,15 +478,16 @@ public final class DescriptorSelection {
     /**
      * Returns the check box setting of the given descriptor, e.g. to bind a check box of the descriptor list.
      *
-     * @param aDescriptor descriptor, must not be a fingerprint
+     * @param aDescriptor offered descriptor, see {@link #OFFERED_DESCRIPTORS}
      * @return check box setting
      * @throws NullPointerException if the descriptor is null
-     * @throws IllegalArgumentException if the descriptor is a fingerprint
+     * @throws IllegalArgumentException if the descriptor is not offered, e.g. a fingerprint
      */
     public SimpleBooleanProperty descriptorSelectionProperty(Descriptor aDescriptor) throws NullPointerException, IllegalArgumentException {
         Objects.requireNonNull(aDescriptor, "Given descriptor is null.");
-        if (aDescriptor.isFingerprint()) {
-            throw new IllegalArgumentException("Fingerprints are selected via the fingerprint settings, not via the descriptor list.");
+        if (!DescriptorSelection.OFFERED_DESCRIPTORS.contains(aDescriptor)) {
+            throw new IllegalArgumentException("Descriptor " + aDescriptor.name() + " is not offered in the descriptor list; fingerprints "
+                    + "are selected via the fingerprint settings, descriptors that need 3D coordinates are not offered.");
         }
         return this.descriptorToSettingMap.get(aDescriptor);
     }
@@ -623,19 +638,20 @@ public final class DescriptorSelection {
     }
     //
     /**
-     * Applies the default preset again if a persisted key of a built-in preset that no longer exists was replaced by it
-     * (see the class description), because the persisted check boxes of the removed preset were set after the
-     * replacement and switched the selection to custom; to be called after the settings were reloaded. Nothing happens
-     * otherwise.
+     * Applies the replacing preset again if a persisted key of a built-in preset that no longer exists was replaced by
+     * its successor or the default preset (see the class description), because the persisted check boxes of the removed
+     * preset were set after the replacement and may have switched the selection to custom; to be called after the
+     * settings were reloaded. Nothing happens otherwise.
      *
-     * @return true if the default preset was applied again
+     * @return true if the replacing preset was applied again
      */
     public boolean reapplyReplacedPreset() {
-        if (!this.isRemovedPresetReplaced) {
+        if (this.replacingPresetKey == null) {
             return false;
         }
-        this.isRemovedPresetReplaced = false;
-        this.selectDescriptorPreset(DescriptorSelection.DESCRIPTOR_PRESET_OPTION_DEFAULT.name());
+        String tmpKey = this.replacingPresetKey;
+        this.replacingPresetKey = null;
+        this.selectDescriptorPreset(tmpKey);
         return true;
     }
     //
@@ -736,8 +752,10 @@ public final class DescriptorSelection {
     //
     /**
      * Reads the user-defined presets from {@link #USER_DESCRIPTOR_PRESETS_FILE_NAME} in the settings directory if it
-     * exists and replaces the presets in memory with them; invalid preset names and unknown descriptor names are
-     * skipped. If the file cannot be read, the presets in memory are kept and the problem is logged.
+     * exists and replaces the presets in memory with them; invalid preset names, unknown descriptor names, fingerprints
+     * and descriptors that are not offered (see {@link #OFFERED_DESCRIPTORS}) are skipped, and a preset that keeps no
+     * descriptor is kept as empty preset. If the file cannot be read, the presets in memory are kept and the problem is
+     * logged.
      */
     public void reloadUserDescriptorPresets() {
         File tmpFile = this.getUserDescriptorPresetsFile();
@@ -766,8 +784,12 @@ public final class DescriptorSelection {
                 }
                 try {
                     Descriptor tmpDescriptor = Descriptor.valueOf(tmpDescriptorName.trim());
-                    if (!tmpDescriptor.isFingerprint()) {
+                    if (DescriptorSelection.OFFERED_DESCRIPTORS.contains(tmpDescriptor)) {
                         tmpDescriptors.add(tmpDescriptor);
+                    } else if (!tmpDescriptor.isFingerprint()) {
+                        //e.g. a descriptor that needs 3D coordinates, saved by an earlier version
+                        DescriptorSelection.LOGGER.log(Level.INFO, "Descriptor {0} in user preset {1} is no longer offered and skipped.",
+                                new Object[] {tmpDescriptorName.trim(), tmpName});
                     }
                 } catch (IllegalArgumentException anException) {
                     //descriptor no longer available
@@ -882,22 +904,19 @@ public final class DescriptorSelection {
     }
     //
     /**
-     * Returns the display name of a descriptor in the descriptor list, with hints for slow and unsafe descriptors and
-     * descriptors that need 3D coordinates, e.g. "Chi Path (slow)".
+     * Returns the display name of a descriptor in the descriptor list, with hints for slow and unsafe descriptors, e.g.
+     * "Chi Path (slow)".
      *
      * @param aDescriptor descriptor
      * @return display name
      */
     public static String getDescriptorDisplayName(Descriptor aDescriptor) {
-        List<String> tmpHints = new ArrayList<>(3);
+        List<String> tmpHints = new ArrayList<>(2);
         if (!aDescriptor.isFast()) {
             tmpHints.add(Message.get("DescriptorSelection.descriptorSetting.slowHint"));
         }
         if (!aDescriptor.isSafe()) {
             tmpHints.add(Message.get("DescriptorSelection.descriptorSetting.unsafeHint"));
-        }
-        if (aDescriptor.requires3DCoordinates()) {
-            tmpHints.add(Message.get("DescriptorSelection.descriptorSetting.threeDimensionalHint"));
         }
         return tmpHints.isEmpty() ? aDescriptor.getName() : aDescriptor.getName() + " (" + String.join(", ", tmpHints) + ")";
     }

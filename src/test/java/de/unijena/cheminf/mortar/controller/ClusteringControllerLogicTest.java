@@ -256,9 +256,9 @@ public class ClusteringControllerLogicTest {
     public void featureChoiceEntriesTest(@TempDir Path aTempDirectory) {
         ClusteringService tmpService = new ClusteringService(aTempDirectory.toString());
         ClusteringFeatureControls tmpControls = new ClusteringFeatureControls(tmpService);
-        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "SEPARATOR:1",
                 "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:2", "AS_IN_SETTINGS"), tmpControls.createItemKeys(false));
-        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "SEPARATOR:1",
                 "FINGERPRINT:FRAGMENT", "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:2", "AS_IN_SETTINGS"),
                 tmpControls.createItemKeys(true));
         Assertions.assertEquals("+ Composition (10)", tmpControls.getDisplayName(FeatureChoice.ofPreset("COMPOSITION")));
@@ -296,16 +296,16 @@ public class ClusteringControllerLogicTest {
         tmpService.getDescriptorSelection().setDescriptorSelected(Descriptor.CHI_PATH, false);
         tmpService.getDescriptorSelection().setDescriptorSelected(Descriptor.CHI_CHAIN, true);
         String tmpSecondKey = tmpService.getDescriptorSelection().saveCurrentDescriptorSelectionAsPreset("My other set");
-        Assertions.assertFalse(tmpControls.isUserPreset(FeatureChoice.ofPreset("ALL")));
+        Assertions.assertFalse(tmpControls.isUserPreset(FeatureChoice.ofPreset("ALL_2D")));
         Assertions.assertFalse(tmpControls.isUserPreset(FeatureChoice.MACCS_FINGERPRINT));
         Assertions.assertTrue(tmpControls.isUserPreset(FeatureChoice.ofPreset(tmpFirstKey)));
         //one separator before the own presets (which are listed by name), none between them
-        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "SEPARATOR:1",
                 tmpSecondKey, tmpFirstKey, "SEPARATOR:2", "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:3",
                 "AS_IN_SETTINGS"), tmpControls.createItemKeys(false));
         tmpService.getDescriptorSelection().deleteUserDescriptorPreset(tmpFirstKey);
         tmpService.getDescriptorSelection().deleteUserDescriptorPreset(tmpSecondKey);
-        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "ALL", "SEPARATOR:1",
+        Assertions.assertEquals(List.of("CORE", "DRUG_LIKE", "COMPOSITION", "SHAPE", "EXTENDED", "FAST", "ALL_2D", "SEPARATOR:1",
                 "FINGERPRINT:CIRCULAR", "FINGERPRINT:MACCS", "FINGERPRINT:PUBCHEM", "SEPARATOR:2", "AS_IN_SETTINGS"), tmpControls.createItemKeys(false));
     }
     //

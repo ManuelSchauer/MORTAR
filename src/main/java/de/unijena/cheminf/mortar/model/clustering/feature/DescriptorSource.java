@@ -34,7 +34,6 @@ import de.unijena.cheminf.mortar.model.fragmentation.algorithm.IMoleculeFragment
 
 import org.openscience.cdk.aromaticity.Aromaticity;
 import org.openscience.cdk.aromaticity.ElectronDonation;
-import org.openscience.cdk.geometry.GeometryUtil;
 import org.openscience.cdk.graph.CycleFinder;
 import org.openscience.cdk.graph.Cycles;
 import org.openscience.cdk.interfaces.IAtomContainer;
@@ -59,7 +58,9 @@ import java.util.logging.Logger;
  * Every molecule is copied, its atom types are perceived and the aromaticity model is applied to the copy before the
  * descriptors are calculated, so the atom containers of the data models are never changed. A molecule whose
  * preparation fails gets a row of NaN values; failed descriptor calculations also result in NaN values. Descriptors
- * that need 3D coordinates are calculated only for molecules that have them and are NaN for the others.
+ * that need 3D coordinates are not offered (MORTAR keeps the molecules with 2D coordinates, see
+ * {@link DescriptorSelection#OFFERED_DESCRIPTORS}) and are rejected with an {@link IllegalArgumentException}, because
+ * the engine aborts the calculation of all descriptors of a molecule without 3D coordinates.
  * <p>
  * The columns get the CDK component names as names (e.g. "MW", "WPATH" or "ECFP4_1023"), the component types of the
  * engine as types (see {@link FeatureType#of(DescriptorComponentType)}), the descriptor enum constant names as group
@@ -152,7 +153,8 @@ public final class DescriptorSource implements IFeatureSource {
      * @param anIsParallelCalculation true if the molecules are to be calculated in parallel
      * @param aCache cache of calculated values; null if no cache is used
      * @throws NullPointerException if a parameter other than the cache, or a descriptor, is null
-     * @throws IllegalArgumentException if the circular fingerprint size is smaller than 1
+     * @throws IllegalArgumentException if the circular fingerprint size is smaller than 1 or a descriptor needs 3D
+     *                                  coordinates
      */
     public DescriptorSource(Descriptor[] aDescriptorArray,
                             IMoleculeFragmenter.ElectronDonationModelOption anElectronDonationModelOption,
@@ -161,10 +163,7 @@ public final class DescriptorSource implements IFeatureSource {
                             boolean anIsParallelCalculation,
                             DescriptorMatrixCache aCache)
             throws NullPointerException, IllegalArgumentException {
-        Objects.requireNonNull(aDescriptorArray, "Given descriptor array is null.");
-        for (Descriptor tmpDescriptor : aDescriptorArray) {
-            Objects.requireNonNull(tmpDescriptor, "A given descriptor is null.");
-        }
+        DescriptorSource.checkDescriptors(aDescriptorArray);
         if (aCircularFingerprintSize < 1) {
             throw new IllegalArgumentException("The circular fingerprint size must be at least 1.");
         }
@@ -289,7 +288,8 @@ public final class DescriptorSource implements IFeatureSource {
      *                              calculation
      * @param aProgressConsumer receives the fraction of the calculated molecules
      * @return descriptor matrix
-     * @throws NullPointerException if a parameter or a molecule is null
+     * @throws NullPointerException if a parameter, a descriptor or a molecule is null
+     * @throws IllegalArgumentException if a descriptor needs 3D coordinates
      * @throws CancellationException if the calculation was cancelled or the calculating thread was interrupted
      */
     public static FeatureMatrix buildDescriptorMatrix(List<MoleculeDataModel> aMoleculeList,
@@ -299,9 +299,9 @@ public final class DescriptorSource implements IFeatureSource {
                                                       boolean anIsParallelCalculation,
                                                       BooleanSupplier anIsCancelledSupplier,
                                                       DoubleConsumer aProgressConsumer)
-            throws NullPointerException, CancellationException {
+            throws NullPointerException, IllegalArgumentException, CancellationException {
         Objects.requireNonNull(aMoleculeList, "Given molecule list is null.");
-        Objects.requireNonNull(aDescriptorArray, "Given descriptor array is null.");
+        DescriptorSource.checkDescriptors(aDescriptorArray);
         Objects.requireNonNull(anAromaticityModel, "Given aromaticity model is null.");
         Objects.requireNonNull(aDescriptorCalculator, "Given descriptor calculator is null.");
         Objects.requireNonNull(anIsCancelledSupplier, "Given cancellation supplier is null.");
@@ -328,46 +328,15 @@ public final class DescriptorSource implements IFeatureSource {
                 Arrays.fill(tmpData[i], Float.NaN);
             }
         }
-        //first column of every descriptor
-        int[] tmpColumnOffsets = new int[aDescriptorArray.length];
-        int tmpOffset = 0;
-        for (int d = 0; d < aDescriptorArray.length; d++) {
-            tmpColumnOffsets[d] = tmpOffset;
-            tmpOffset += aDescriptorCalculator.getNumberOfComponents(aDescriptorArray[d]);
-        }
-        //the engine aborts a whole calculation if a descriptor needs 3D coordinates that a molecule does not have, so
-        // these descriptors are calculated separately for the molecules with 3D coordinates
-        List<Integer> tmp2DDescriptorIndices = new ArrayList<>(aDescriptorArray.length);
-        List<Integer> tmp3DDescriptorIndices = new ArrayList<>(0);
-        for (int d = 0; d < aDescriptorArray.length; d++) {
-            (aDescriptorArray[d].requires3DCoordinates() ? tmp3DDescriptorIndices : tmp2DDescriptorIndices).add(d);
-        }
-        List<Integer> tmpRowsOf2D = new ArrayList<>(tmpRowCount);
-        List<Integer> tmpRowsOf3D = new ArrayList<>(tmp3DDescriptorIndices.isEmpty() ? 0 : tmpRowCount);
+        //rows of the prepared molecules
+        List<Integer> tmpRows = new ArrayList<>(tmpRowCount);
         for (int i = 0; i < tmpRowCount; i++) {
-            if (tmpPreparedMolecules[i] == null) {
-                continue;
-            }
-            tmpRowsOf2D.add(i);
-            if (!tmp3DDescriptorIndices.isEmpty()) {
-                if (GeometryUtil.has3DCoordinates(tmpPreparedMolecules[i])) {
-                    tmpRowsOf3D.add(i);
-                } else {
-                    for (int tmpDescriptorIndex : tmp3DDescriptorIndices) {
-                        Arrays.fill(tmpData[i], tmpColumnOffsets[tmpDescriptorIndex], tmpColumnOffsets[tmpDescriptorIndex]
-                                + aDescriptorCalculator.getNumberOfComponents(aDescriptorArray[tmpDescriptorIndex]), Float.NaN);
-                    }
-                }
+            if (tmpPreparedMolecules[i] != null) {
+                tmpRows.add(i);
             }
         }
-        int tmpTotalWork = (tmp2DDescriptorIndices.isEmpty() ? 0 : tmpRowsOf2D.size()) + (tmp3DDescriptorIndices.isEmpty() ? 0 : tmpRowsOf3D.size());
-        int[] tmpWorkDone = new int[1];
-        DescriptorSource.calculateDescriptorGroup(tmpPreparedMolecules, tmpRowsOf2D, aDescriptorArray, tmp2DDescriptorIndices,
-                tmpColumnOffsets, tmpData, aDescriptorCalculator, anIsParallelCalculation, anIsCancelledSupplier,
-                aProgressConsumer, tmpWorkDone, tmpTotalWork);
-        DescriptorSource.calculateDescriptorGroup(tmpPreparedMolecules, tmpRowsOf3D, aDescriptorArray, tmp3DDescriptorIndices,
-                tmpColumnOffsets, tmpData, aDescriptorCalculator, anIsParallelCalculation, anIsCancelledSupplier,
-                aProgressConsumer, tmpWorkDone, tmpTotalWork);
+        DescriptorSource.calculateDescriptors(tmpPreparedMolecules, tmpRows, aDescriptorArray, tmpData, aDescriptorCalculator,
+                anIsParallelCalculation, anIsCancelledSupplier, aProgressConsumer);
         DescriptorSource.checkCancellation(anIsCancelledSupplier);
         //the data array is not used afterwards, so it is taken over without a copy
         return FeatureMatrix.wrap(aMoleculeList, tmpColumns, tmpData);
@@ -486,48 +455,33 @@ public final class DescriptorSource implements IFeatureSource {
     //
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
-     * Calculates the given group of descriptors for the given rows in chunks and writes the values into the given data
-     * matrix at the columns of the descriptors. Before and after every chunk, the cancellation is checked, so that the
-     * values of a chunk during which the calculation was cancelled or interrupted are never used; after every chunk, the
-     * progress is reported.
+     * Calculates the given descriptors for the given rows in chunks and writes the values into the given data matrix.
+     * Before and after every chunk, the cancellation is checked, so that the values of a chunk during which the
+     * calculation was cancelled or interrupted are never used; after every chunk, the progress is reported.
      *
      * @param aPreparedMoleculeArray prepared molecules, one per row of the data matrix
      * @param aRowList rows to calculate
-     * @param aDescriptorArray all descriptors of the data matrix
-     * @param aDescriptorIndexList indices of the descriptors of the group in the descriptor array
-     * @param aColumnOffsetArray first column of every descriptor in the data matrix
+     * @param aDescriptorArray descriptors of the data matrix in column order
      * @param aData data matrix (IS CHANGED)
      * @param aDescriptorCalculator calculator
      * @param anIsParallelCalculation true: the molecules of a chunk are processed in parallel
      * @param anIsCancelledSupplier cancellation supplier
      * @param aProgressConsumer progress consumer
-     * @param aWorkDone number of calculated rows of all groups so far, one element (IS CHANGED)
-     * @param aTotalWork number of rows of all groups to calculate
      * @throws CancellationException if the calculation was cancelled or the thread was interrupted
      */
-    private static void calculateDescriptorGroup(IAtomContainer[] aPreparedMoleculeArray,
-                                                 List<Integer> aRowList,
-                                                 Descriptor[] aDescriptorArray,
-                                                 List<Integer> aDescriptorIndexList,
-                                                 int[] aColumnOffsetArray,
-                                                 float[][] aData,
-                                                 DescriptorCalculator aDescriptorCalculator,
-                                                 boolean anIsParallelCalculation,
-                                                 BooleanSupplier anIsCancelledSupplier,
-                                                 DoubleConsumer aProgressConsumer,
-                                                 int[] aWorkDone,
-                                                 int aTotalWork)
+    private static void calculateDescriptors(IAtomContainer[] aPreparedMoleculeArray,
+                                             List<Integer> aRowList,
+                                             Descriptor[] aDescriptorArray,
+                                             float[][] aData,
+                                             DescriptorCalculator aDescriptorCalculator,
+                                             boolean anIsParallelCalculation,
+                                             BooleanSupplier anIsCancelledSupplier,
+                                             DoubleConsumer aProgressConsumer)
             throws CancellationException {
-        if (aDescriptorIndexList.isEmpty() || aRowList.isEmpty()) {
+        if (aRowList.isEmpty()) {
             return;
         }
-        Descriptor[] tmpGroupDescriptors = new Descriptor[aDescriptorIndexList.size()];
-        int[] tmpComponentNumbers = new int[tmpGroupDescriptors.length];
-        for (int k = 0; k < tmpGroupDescriptors.length; k++) {
-            tmpGroupDescriptors[k] = aDescriptorArray[aDescriptorIndexList.get(k)];
-            tmpComponentNumbers[k] = aDescriptorCalculator.getNumberOfComponents(tmpGroupDescriptors[k]);
-        }
-        int tmpGroupColumnCount = aDescriptorCalculator.getNumberOfComponents(tmpGroupDescriptors);
+        int tmpColumnCount = aDescriptorCalculator.getNumberOfComponents(aDescriptorArray);
         int tmpChunkSize = anIsParallelCalculation
                 ? Math.max(DescriptorSource.MINIMUM_PARALLEL_CHUNK_SIZE, 8 * Runtime.getRuntime().availableProcessors())
                 : DescriptorSource.SEQUENTIAL_CHUNK_SIZE;
@@ -538,11 +492,11 @@ public final class DescriptorSource implements IFeatureSource {
             for (int i = tmpStart; i < tmpEnd; i++) {
                 tmpChunkMolecules[i - tmpStart] = aPreparedMoleculeArray[aRowList.get(i)];
             }
-            float[][] tmpChunkData = new float[tmpChunkMolecules.length][tmpGroupColumnCount];
+            float[][] tmpChunkData = new float[tmpChunkMolecules.length][tmpColumnCount];
             //NaN positions are tracked by the engine, the NaN values themselves are kept in the matrix
             List<int[]> tmpNaNPositionList = new ArrayList<>();
             try {
-                aDescriptorCalculator.setDescriptorsForMoleculesByMoleculeParallelization(tmpGroupDescriptors, tmpChunkMolecules,
+                aDescriptorCalculator.setDescriptorsForMoleculesByMoleculeParallelization(aDescriptorArray, tmpChunkMolecules,
                         tmpChunkData, 0, anIsParallelCalculation, tmpNaNPositionList);
             } catch (InterruptedException anException) {
                 Thread.currentThread().interrupt();
@@ -554,16 +508,27 @@ public final class DescriptorSource implements IFeatureSource {
             // so that the values of a chunk are used only if the calculation was not cancelled meanwhile
             DescriptorSource.checkCancellation(anIsCancelledSupplier);
             for (int i = 0; i < tmpChunkData.length; i++) {
-                float[] tmpTargetRow = aData[aRowList.get(tmpStart + i)];
-                int tmpSourceColumn = 0;
-                for (int k = 0; k < tmpGroupDescriptors.length; k++) {
-                    System.arraycopy(tmpChunkData[i], tmpSourceColumn, tmpTargetRow, aColumnOffsetArray[aDescriptorIndexList.get(k)],
-                            tmpComponentNumbers[k]);
-                    tmpSourceColumn += tmpComponentNumbers[k];
-                }
+                System.arraycopy(tmpChunkData[i], 0, aData[aRowList.get(tmpStart + i)], 0, tmpColumnCount);
             }
-            aWorkDone[0] += tmpChunkMolecules.length;
-            aProgressConsumer.accept(aTotalWork == 0 ? 1.0 : (double) aWorkDone[0] / aTotalWork);
+            aProgressConsumer.accept((double) tmpEnd / aRowList.size());
+        }
+    }
+    //
+    /**
+     * Checks the given descriptors: none of them must be null or need 3D coordinates, see the class description.
+     *
+     * @param aDescriptorArray descriptors
+     * @throws NullPointerException if the array or a descriptor is null
+     * @throws IllegalArgumentException if a descriptor needs 3D coordinates
+     */
+    private static void checkDescriptors(Descriptor[] aDescriptorArray) throws NullPointerException, IllegalArgumentException {
+        Objects.requireNonNull(aDescriptorArray, "Given descriptor array is null.");
+        for (Descriptor tmpDescriptor : aDescriptorArray) {
+            Objects.requireNonNull(tmpDescriptor, "A given descriptor is null.");
+            if (tmpDescriptor.requires3DCoordinates()) {
+                throw new IllegalArgumentException("Descriptor " + tmpDescriptor.name()
+                        + " needs 3D coordinates and is not offered, MORTAR keeps the molecules with 2D coordinates.");
+            }
         }
     }
     //

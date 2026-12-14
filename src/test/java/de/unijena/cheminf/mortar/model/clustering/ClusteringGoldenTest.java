@@ -66,7 +66,7 @@ import java.util.stream.Collectors;
  * The {@value #NUMBER_OF_MOLECULES} molecules of the resource {@value #MOLECULES_RESOURCE_NAME} (the first molecules of
  * the tutorial data set as SMILES) are fragmented with the default fragmenter of MORTAR (Ertl) and clustered through
  * {@link ClusteringService#createClusteringTask(List, String, boolean)} with both ART-2A kernels, for five feature sets
- * (see {@link FeatureSet}): three with the former default settings (preset of all fast 2D descriptors, ln(1 + x) for
+ * (see {@link FeatureSet}): three with the former default settings (preset of all fast descriptors, ln(1 + x) for
  * counts, winsorizing for continuous values, no limits of the fragment dictionary), whose expected values were
  * generated before the defaults changed and are kept, and two with the current default settings and the default feature
  * choices of the molecules tab and of the fragments and items tabs (see {@link
@@ -90,16 +90,16 @@ class ClusteringGoldenTest {
      */
     enum FeatureSet {
         /**
-         * Former default settings (see {@link #setFormerDefaults(ClusteringService)}): the preset of all fast 2D
+         * Former default settings (see {@link #setFormerDefaults(ClusteringService)}): the preset of all fast
          * descriptors only, no fragmentation.
          */
         DESCRIPTORS,
         /**
-         * Former default settings: fragment count fingerprint and the preset of all fast 2D descriptors.
+         * Former default settings: fragment count fingerprint and the preset of all fast descriptors.
          */
         FRAGMENT_COUNTS_AND_DESCRIPTORS,
         /**
-         * Former default settings: fragment bit fingerprint and the preset of all fast 2D descriptors, with the
+         * Former default settings: fragment bit fingerprint and the preset of all fast descriptors, with the
          * correlation filter.
          */
         FRAGMENT_BITS_AND_DESCRIPTORS_WITH_CORRELATION_FILTER,
@@ -205,7 +205,7 @@ class ClusteringGoldenTest {
     //
     /**
      * Sets the default settings that applied before the curated descriptor presets, the transformations switched off by
-     * default and the limits of the fragment dictionary were introduced: the preset of all fast 2D descriptors,
+     * default and the limits of the fragment dictionary were introduced: the preset of all fast descriptors,
      * ln(1 + x) for count features, winsorizing for continuous features, and no limits of the fragment dictionary
      * beyond the minimum frequency of two molecules.
      *

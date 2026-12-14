@@ -137,34 +137,42 @@ class DescriptorSourceTest {
     }
     //
     /**
-     * Tests that a molecule that cannot be prepared gets a row of NaN values, that descriptors needing 3D coordinates
-     * are NaN for molecules without them and calculated for molecules with them, and that the other descriptors are
-     * calculated anyway.
+     * Tests that a molecule that cannot be prepared gets a row of NaN values while the descriptors of the other molecules
+     * are calculated, and that descriptors needing 3D coordinates are rejected by the calculation and by the source,
+     * also for a molecule with 3D coordinates.
      *
      * @throws Exception if the test molecule cannot be created
      */
     @Test
-    void testFailedMoleculesAnd3DDescriptors() throws Exception {
+    void testFailedMoleculesAnd3DDescriptorsRejected() throws Exception {
         MoleculeDataModel tmpInvalid = new MoleculeDataModel("C1CC", "invalid", new HashMap<>());
         MoleculeDataModel tmpFlat = new MoleculeDataModel("CCCC", "flat", new HashMap<>());
-        IAtomContainer tmp3DContainer = ChemUtil.parseSmilesToAtomContainer("CCCC", true, true);
-        for (int i = 0; i < tmp3DContainer.getAtomCount(); i++) {
-            tmp3DContainer.getAtom(i).setPoint3d(new Point3d(1.5 * i, 0.3 * (i % 2), 0.1 * i));
-        }
-        MoleculeDataModel tmpWith3D = new MoleculeDataModel(tmp3DContainer, false);
-        Descriptor[] tmpDescriptors = {Descriptor.LENGTH_OVER_BREADTH, Descriptor.ATOM_COUNT_C};
-        FeatureMatrix tmpMatrix = DescriptorSource.buildDescriptorMatrix(List.of(tmpInvalid, tmpFlat, tmpWith3D), tmpDescriptors,
-                DescriptorSourceTest.defaultAromaticity(), DescriptorSource.getDescriptorCalculator(1024), true, () -> false, aProgress -> { });
+        FeatureMatrix tmpMatrix = DescriptorSource.buildDescriptorMatrix(List.of(tmpInvalid, tmpFlat),
+                new Descriptor[] {Descriptor.WIENER_NUMBER, Descriptor.ATOM_COUNT_C}, DescriptorSourceTest.defaultAromaticity(),
+                DescriptorSource.getDescriptorCalculator(1024), true, () -> false, aProgress -> { });
         Assertions.assertEquals(3, tmpMatrix.getColumnCount());
         Assertions.assertEquals("nC", tmpMatrix.getColumn(2).name());
         for (int j = 0; j < 3; j++) {
             Assertions.assertTrue(Float.isNaN(tmpMatrix.getValue(0, j)));
         }
-        Assertions.assertTrue(Float.isNaN(tmpMatrix.getValue(1, 0)));
-        Assertions.assertTrue(Float.isNaN(tmpMatrix.getValue(1, 1)));
         Assertions.assertEquals(4.0f, tmpMatrix.getValue(1, 2));
-        Assertions.assertTrue(Float.isFinite(tmpMatrix.getValue(2, 0)));
-        Assertions.assertEquals(4.0f, tmpMatrix.getValue(2, 2));
+        IAtomContainer tmp3DContainer = ChemUtil.parseSmilesToAtomContainer("CCCC", true, true);
+        for (int i = 0; i < tmp3DContainer.getAtomCount(); i++) {
+            tmp3DContainer.getAtom(i).setPoint3d(new Point3d(1.5 * i, 0.3 * (i % 2), 0.1 * i));
+        }
+        MoleculeDataModel tmpWith3D = new MoleculeDataModel(tmp3DContainer, false);
+        for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
+            if (!tmpDescriptor.requires3DCoordinates()) {
+                continue;
+            }
+            Descriptor[] tmpDescriptors = {Descriptor.ATOM_COUNT_C, tmpDescriptor};
+            Assertions.assertThrows(IllegalArgumentException.class, () -> DescriptorSource.buildDescriptorMatrix(List.of(tmpWith3D),
+                    tmpDescriptors, DescriptorSourceTest.defaultAromaticity(), DescriptorSource.getDescriptorCalculator(1024), false,
+                    () -> false, aProgress -> { }), tmpDescriptor.name());
+            Assertions.assertThrows(IllegalArgumentException.class, () -> new DescriptorSource(tmpDescriptors,
+                    IMoleculeFragmenter.ElectronDonationModelOption.DAYLIGHT, IMoleculeFragmenter.CycleFinderOption.CDK_AROMATIC_SET, 1024,
+                    false, null), tmpDescriptor.name());
+        }
     }
     //
     /**

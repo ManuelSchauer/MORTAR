@@ -1423,8 +1423,9 @@ public class ClusteringService {
      * of a user-defined preset can be resolved and the preset is applied before the check boxes are set. If a file is
      * missing or cannot be read, the respective settings keep their values and the problem is logged; entries of
      * unknown settings are ignored, missing entries and entries with invalid values (e.g. the name of an algorithm that
-     * no longer exists) leave the respective setting unchanged; a persisted descriptor preset that no longer exists is
-     * replaced by the default preset (see {@link DescriptorSelection#reapplyReplacedPreset()}).
+     * no longer exists) leave the respective setting unchanged; a persisted descriptor preset or feature choice of a
+     * built-in preset that no longer exists is replaced by its successor or the default preset (see
+     * {@link DescriptorSelection#reapplyReplacedPreset()}).
      */
     public void reloadSettings() {
         this.descriptorSelection.reloadUserDescriptorPresets();
@@ -1441,7 +1442,8 @@ public class ClusteringService {
                         tmpFile.getName(), anException.toString()), anException);
             }
         }
-        //a persisted preset that no longer exists was replaced by the default preset before its check boxes were set
+        //a persisted preset that no longer exists was replaced by its successor or the default preset before its check boxes
+        // were set
         this.descriptorSelection.reapplyReplacedPreset();
     }
     //</editor-fold>
@@ -1449,14 +1451,21 @@ public class ClusteringService {
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
      * Replaces a feature choice that is not offered (e.g. an own preset that was deleted or a persisted value that is
-     * not valid) by its default.
+     * not valid) by its default; a persisted built-in preset that no longer exists but has a successor (e.g. "ALL", see
+     * {@link DescriptorPresetOption#getSuccessorOfRemovedPreset(String)}) is replaced by the successor instead.
      */
     private void validateFeatureChoices() {
-        if (!this.isAvailableFeatureChoice(FeatureChoice.fromKey(this.moleculesFeatureChoiceSetting.get()), false)) {
-            this.moleculesFeatureChoiceSetting.set(ClusteringService.MOLECULES_FEATURE_CHOICE_DEFAULT.key());
+        String tmpMoleculesKey = this.moleculesFeatureChoiceSetting.get();
+        if (!this.isAvailableFeatureChoice(FeatureChoice.fromKey(tmpMoleculesKey), false)) {
+            DescriptorPresetOption tmpSuccessor = DescriptorPresetOption.getSuccessorOfRemovedPreset(tmpMoleculesKey);
+            this.moleculesFeatureChoiceSetting.set(tmpSuccessor == null ? ClusteringService.MOLECULES_FEATURE_CHOICE_DEFAULT.key()
+                    : tmpSuccessor.name());
         }
-        if (!this.isAvailableFeatureChoice(FeatureChoice.fromKey(this.fragmentationFeatureChoiceSetting.get()), true)) {
-            this.fragmentationFeatureChoiceSetting.set(ClusteringService.FRAGMENTATION_FEATURE_CHOICE_DEFAULT.key());
+        String tmpFragmentationKey = this.fragmentationFeatureChoiceSetting.get();
+        if (!this.isAvailableFeatureChoice(FeatureChoice.fromKey(tmpFragmentationKey), true)) {
+            DescriptorPresetOption tmpSuccessor = DescriptorPresetOption.getSuccessorOfRemovedPreset(tmpFragmentationKey);
+            this.fragmentationFeatureChoiceSetting.set(tmpSuccessor == null ? ClusteringService.FRAGMENTATION_FEATURE_CHOICE_DEFAULT.key()
+                    : tmpSuccessor.name());
         }
     }
     //

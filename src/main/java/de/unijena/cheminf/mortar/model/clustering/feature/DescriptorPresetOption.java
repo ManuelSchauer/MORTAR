@@ -32,15 +32,18 @@ import de.unijena.cheminf.mortar.model.util.IDisplayEnum;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Enum for the built-in descriptor presets: none, five curated presets that grow from four descriptors (each a
- * superset of the previous one, from {@link #CORE} to {@link #EXTENDED}) and three presets with all descriptors of a
- * kind ({@link #FAST}, {@link #ALL_2D}, {@link #ALL}). Choosing a preset sets the check boxes of the descriptor list;
- * changing a check box afterwards switches the selection to custom, which can be saved as a user-defined preset.
- * Fingerprints are not part of the presets, they are chosen separately. A persisted key of a preset that no longer
- * exists (e.g. "BASIC" of an earlier version) is replaced by the default preset, see {@link DescriptorSelection}.
+ * superset of the previous one, from {@link #CORE} to {@link #EXTENDED}) and two presets with all offered descriptors
+ * of a kind ({@link #FAST}, {@link #ALL_2D}); only the descriptors of {@link DescriptorSelection#OFFERED_DESCRIPTORS}
+ * belong to a preset. Choosing a preset sets the check boxes of the descriptor list; changing a check box afterwards
+ * switches the selection to custom, which can be saved as a user-defined preset. Fingerprints are not part of the
+ * presets, they are chosen separately. A persisted key of a preset that no longer exists is replaced by its successor
+ * (see {@link #getSuccessorOfRemovedPreset(String)}) or, if it has none (e.g. "BASIC" of an earlier version), by the
+ * default preset, see {@link DescriptorSelection}.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -80,20 +83,16 @@ public enum DescriptorPresetOption implements IDisplayEnum {
     EXTENDED(Message.get("DescriptorSelection.DescriptorPresetOption.extended.displayName"),
             Message.get("DescriptorSelection.DescriptorPresetOption.extended.tooltip")),
     /**
-     * All fast and safe descriptors that do not need 3D coordinates.
+     * All fast and safe offered descriptors.
      */
     FAST(Message.get("DescriptorSelection.DescriptorPresetOption.fast.displayName"),
             Message.get("DescriptorSelection.DescriptorPresetOption.fast.tooltip")),
     /**
-     * All descriptors that do not need 3D coordinates, including slow and unsafe ones.
+     * All offered descriptors, including slow and unsafe ones. The name of the constant is kept for the persisted
+     * settings.
      */
     ALL_2D(Message.get("DescriptorSelection.DescriptorPresetOption.all2d.displayName"),
-            Message.get("DescriptorSelection.DescriptorPresetOption.all2d.tooltip")),
-    /**
-     * All descriptors including the ones that need 3D coordinates (NaN for molecules without 3D coordinates).
-     */
-    ALL(Message.get("DescriptorSelection.DescriptorPresetOption.all.displayName"),
-            Message.get("DescriptorSelection.DescriptorPresetOption.all.tooltip"));
+            Message.get("DescriptorSelection.DescriptorPresetOption.all2d.tooltip"));
     //
     /**
      * Descriptors of the {@link #CORE} preset, one per main property axis: size (molecular weight), lipophilicity
@@ -130,6 +129,12 @@ public enum DescriptorPresetOption implements IDisplayEnum {
             Descriptor.LARGEST_PI_SYSTEM, Descriptor.H_BOND_ACCEPTOR_COUNT, Descriptor.RULE_OF_FIVE, Descriptor.BOND_COUNT_DOUBLE,
             Descriptor.ATOM_COUNT_H);
     /**
+     * Keys of removed built-in presets mapped to the presets that replace them in persisted settings: "ALL" (all
+     * descriptors including the ones that need 3D coordinates, which are no longer offered) is replaced by
+     * {@link #ALL_2D}.
+     */
+    private static final Map<String, DescriptorPresetOption> REMOVED_PRESET_KEY_TO_SUCCESSOR_MAP = Map.of("ALL", DescriptorPresetOption.ALL_2D);
+    /**
      * Language-specific name for display in GUI.
      */
     private final String displayName;
@@ -150,13 +155,14 @@ public enum DescriptorPresetOption implements IDisplayEnum {
     }
     //
     /**
-     * Returns whether the given descriptor belongs to this preset. Fingerprints never belong to a preset.
+     * Returns whether the given descriptor belongs to this preset. Only offered descriptors belong to a preset (see
+     * {@link DescriptorSelection#OFFERED_DESCRIPTORS}), fingerprints never.
      *
      * @param aDescriptor descriptor
      * @return true if the descriptor belongs to the preset
      */
     public boolean includes(Descriptor aDescriptor) {
-        if (aDescriptor.isFingerprint()) {
+        if (!DescriptorSelection.OFFERED_DESCRIPTORS.contains(aDescriptor)) {
             return false;
         }
         return switch (this) {
@@ -166,9 +172,8 @@ public enum DescriptorPresetOption implements IDisplayEnum {
             case COMPOSITION -> DescriptorPresetOption.COMPOSITION_DESCRIPTORS.contains(aDescriptor);
             case SHAPE -> DescriptorPresetOption.SHAPE_DESCRIPTORS.contains(aDescriptor);
             case EXTENDED -> DescriptorPresetOption.EXTENDED_DESCRIPTORS.contains(aDescriptor);
-            case FAST -> aDescriptor.isFast() && aDescriptor.isSafe() && !aDescriptor.requires3DCoordinates();
-            case ALL_2D -> !aDescriptor.requires3DCoordinates();
-            case ALL -> true;
+            case FAST -> aDescriptor.isFast() && aDescriptor.isSafe();
+            case ALL_2D -> true;
         };
     }
     //
@@ -179,7 +184,7 @@ public enum DescriptorPresetOption implements IDisplayEnum {
      */
     public DescriptorPreset toDescriptorPreset() {
         Set<Descriptor> tmpDescriptors = EnumSet.noneOf(Descriptor.class);
-        for (Descriptor tmpDescriptor : Descriptor.getAllDescriptors()) {
+        for (Descriptor tmpDescriptor : DescriptorSelection.OFFERED_DESCRIPTORS) {
             if (this.includes(tmpDescriptor)) {
                 tmpDescriptors.add(tmpDescriptor);
             }
@@ -195,6 +200,17 @@ public enum DescriptorPresetOption implements IDisplayEnum {
     @Override
     public String getTooltipText() {
         return this.tooltip;
+    }
+    //
+    /**
+     * Returns the built-in preset that replaces the removed built-in preset with the given persisted key, e.g.
+     * {@link #ALL_2D} for "ALL".
+     *
+     * @param aKey persisted preset key, may be null
+     * @return successor or null if the key is not the key of a removed preset with a successor
+     */
+    public static DescriptorPresetOption getSuccessorOfRemovedPreset(String aKey) {
+        return aKey == null ? null : DescriptorPresetOption.REMOVED_PRESET_KEY_TO_SUCCESSOR_MAP.get(aKey);
     }
     //
     /**

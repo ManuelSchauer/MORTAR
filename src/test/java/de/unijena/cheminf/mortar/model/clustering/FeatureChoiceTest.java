@@ -142,9 +142,9 @@ class FeatureChoiceTest {
         List<FeatureChoice> tmpMoleculeChoices = tmpService.getAvailableFeatureChoices(false);
         Assertions.assertFalse(tmpMoleculeChoices.contains(FeatureChoice.FRAGMENT_FINGERPRINT));
         Assertions.assertFalse(tmpMoleculeChoices.contains(FeatureChoice.ofPreset(DescriptorPresetOption.NONE.name())));
-        Assertions.assertEquals(12, tmpMoleculeChoices.size());
+        Assertions.assertEquals(11, tmpMoleculeChoices.size());
         List<FeatureChoice> tmpFragmentationChoices = tmpService.getAvailableFeatureChoices(true);
-        Assertions.assertEquals(FeatureChoice.FRAGMENT_FINGERPRINT, tmpFragmentationChoices.get(8));
+        Assertions.assertEquals(FeatureChoice.FRAGMENT_FINGERPRINT, tmpFragmentationChoices.get(7));
         Assertions.assertEquals(FeatureChoice.AS_IN_SETTINGS, tmpFragmentationChoices.getLast());
     }
     //
