@@ -78,9 +78,11 @@ import java.util.logging.Logger;
  *     <li>Descriptor table: descriptor (the tooltip names the descriptor), mean of the cluster, mean of all molecules,
  *     difference in standard deviations of all molecules (with sign, two decimals) and a bar of the difference.</li>
  *     <li>Fragment table: structure (the tooltip gives the unique SMILES), share of the molecules of the cluster and of
- *     all molecules that contain the fragment, difference in percentage points (with sign, one decimal) and a bar of
+ *     all molecules that contain the fragment, difference in percentage points (with sign, two decimals) and a bar of
  *     the difference.</li>
  * </ul>
+ * The numbers are right-aligned and have a fixed number of decimals: three for the means, two for the shares and
+ * the differences.
  * Every column but the bar sorts by a click on its header; without a sort column, the rows are in the default order of
  * the model. The bar starts at a centre line and goes to the right for a positive and to the left for a negative
  * difference, its length is the absolute difference relative to the largest one of the table; the two colours are the
@@ -236,7 +238,7 @@ public class ClusterProfileView extends GridPane {
                 ClusteringTableUtil::formatShare, null));
         this.fragmentTableView.getColumns().add(ClusterProfileView.createColumn(Message.get("ClusterProfileView.fragmentDifferenceColumn.text"),
                 Message.get("ClusterProfileView.fragmentDifferenceColumn.tooltip"), ClusterProfile.FragmentDifference::difference,
-                aValue -> ClusterProfileView.formatSignedNumber(aValue, 1), null));
+                aValue -> ClusterProfileView.formatSignedNumber(aValue, 2), null));
         this.fragmentTableView.getColumns().add(this.createBarColumn(Message.get("ClusterProfileView.fragmentBarColumn.text"),
                 Message.get("ClusterProfileView.fragmentBarColumn.tooltip"), ClusterProfile.FragmentDifference::difference, false));
         this.fragmentTableView.setPlaceholder(ClusterProfileView.createPlaceholder(""));
@@ -467,7 +469,7 @@ public class ClusterProfileView extends GridPane {
     //
     /**
      * Creates a column whose cells hold the value of the given getter (so that the column sorts by the value,
-     * numerically for numbers) and show it formatted.
+     * numerically for numbers) and show it formatted; numbers are right-aligned, texts centred.
      *
      * @param aHeader header text
      * @param aTooltipText tooltip of the header
@@ -495,7 +497,8 @@ public class ClusterProfileView extends GridPane {
                 this.setText(aFormatter == null ? anItem.toString() : aFormatter.apply(anItem));
                 S tmpRow = this.getTableRow() == null ? null : this.getTableRow().getItem();
                 this.setTooltip(aCellTooltipFunction == null || tmpRow == null ? null : GuiUtil.createTooltip(aCellTooltipFunction.apply(tmpRow)));
-                this.setAlignment(Pos.CENTER);
+                //numbers right-aligned, so that their decimal points are below each other
+                this.setAlignment(anItem instanceof Number ? Pos.CENTER_RIGHT : Pos.CENTER);
             }
         });
         tmpColumn.setReorderable(false);
