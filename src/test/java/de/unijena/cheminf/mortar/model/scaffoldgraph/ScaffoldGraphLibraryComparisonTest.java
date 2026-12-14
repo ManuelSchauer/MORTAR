@@ -58,12 +58,13 @@ import java.util.concurrent.TimeUnit;
  * @version 1.0.0.0
  */
 class ScaffoldGraphLibraryComparisonTest {
-    //<editor-fold desc="private static final class constants" defaultstate="collapsed">
+    //<editor-fold desc="package-private static final class constants" defaultstate="collapsed">
     /**
      * Molecules of the tutorial data set "biofacquim-06-2025.sdf" (rows 74, 111, 148, 185, 222, 259, 296, 333, 370, 407,
-     * 444, 481, 518 and 555 of the import, as unique SMILES), including stereochemistry and one acyclic molecule.
+     * 444, 481, 518 and 555 of the import, as unique SMILES), including stereochemistry and one acyclic molecule; also used by
+     * {@link ScaffoldGraphStateTest}.
      */
-    private static final String[] TUTORIAL_SMILES = {
+    static final String[] TUTORIAL_SMILES = {
             "C1=C(/C=C/C(=O)O[C@@H]2CC(C[C@H](C2O)OC(=O)/C=C/C3=CC=C(C(=C3)O)O)(C(=O)O)O)C=C(C(=C1)O)O",
             "C1=C(C=CC(=C1)O)C2=CC(=O)C3=C(C=C(C=C3O2)O[C@H]4[C@@H]([C@H]([C@@H]([C@@H](CO)O4)O)O)O)O",
             "CC1=CCCC(=C)[C@H]2CC(C)(C)[C@@H]2CC1",

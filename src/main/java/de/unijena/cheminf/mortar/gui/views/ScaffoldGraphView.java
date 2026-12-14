@@ -63,14 +63,15 @@ import javafx.util.StringConverter;
 import java.util.List;
 
 /**
- * View of the window with the scaffold graph of molecules: one row of controls (the graph type "Tree | Network", the
- * scaffold type, i.e. the scaffold mode of the scaffold generator, the minimum number of molecules per scaffold with
- * "auto" for the default, the button "Build" that builds the graph of these choices, the progress and the cancel button
- * of a running calculation, "Save Image..." with the choice of the visible part or the whole graph), a notice when the
- * choices differ from the shown graph, a summary, a line on the shown network of one scaffold, a line on the molecules
- * that are not drawn, a line on the molecules that contribute only their scaffold tree chain to the network, a line if
- * the node limit applies and one sentence on how to read the graph; below, the graph area (see {@link ScaffoldGraphPane})
- * and a message shown instead of the graph. The view only holds and displays the controls;
+ * View of the window with the scaffold graph of molecules: at the top, one row of controls (the graph type "Tree |
+ * Network", the scaffold type, i.e. the scaffold mode of the scaffold generator, the minimum number of molecules per
+ * scaffold with "auto" for the default, the button "Build" that builds the graph of these choices, the progress and the
+ * cancel button of a running calculation), a notice when the choices differ from the shown graph, a summary, a line on
+ * the shown network of one scaffold, a line on the molecules that are not drawn, a line on the molecules that contribute
+ * only their scaffold tree chain to the network, a line if the node limit applies and one sentence on how to read the
+ * graph; in the middle, the graph area (see {@link ScaffoldGraphPane}) and a message shown instead of the graph; at the
+ * bottom, a bar like the one of the overview (see {@link OverviewView}) with "Save Image..." with the choice of the
+ * visible part or the whole graph and the button that closes the window. The view only holds and displays the controls;
  * the window controller connects them.
  *
  * @author Manuel Schauer
@@ -168,6 +169,10 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     private final SplitMenuButton saveImageButton;
     /**
+     * Closes the window.
+     */
+    private final Button closeButton;
+    /**
      * Entry of the menu of the save button for the visible part of the graph.
      */
     private final RadioMenuItem visiblePartMenuItem;
@@ -223,8 +228,8 @@ public final class ScaffoldGraphView extends BorderPane {
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
     /**
-     * Constructor, creates the controls and the empty graph area; the tree is chosen, the minimum is "auto" and the
-     * visible part is saved.
+     * Constructor, creates the controls, the empty graph area and the bottom bar; the tree is chosen, the minimum is
+     * "auto" and the visible part is saved.
      */
     public ScaffoldGraphView() {
         super();
@@ -263,6 +268,8 @@ public final class ScaffoldGraphView extends BorderPane {
         this.wholeGraphMenuItem.setToggleGroup(tmpImageExtentGroup);
         this.visiblePartMenuItem.setSelected(true);
         this.saveImageButton.getItems().addAll(this.visiblePartMenuItem, this.wholeGraphMenuItem);
+        this.closeButton = GuiUtil.getButtonOfStandardSize(Message.get("ScaffoldGraphView.closeButton.text"));
+        this.closeButton.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.closeButton.tooltip")));
         //information lines
         this.noticeLabel = new Label();
         this.noticeLabel.setStyle(ScaffoldGraphView.WARNING_TEXT_STYLE);
@@ -283,6 +290,8 @@ public final class ScaffoldGraphView extends BorderPane {
         this.reducedLabel = new Label();
         this.limitLabel = new Label();
         this.limitLabel.setStyle(ScaffoldGraphView.WARNING_TEXT_STYLE);
+        //two sentences if the minimum field shows the effective minimum
+        this.limitLabel.setWrapText(true);
         this.hintLabel = new Label(Message.get("ScaffoldGraphView.tree.hint.text"));
         this.hintLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
         this.hintLabel.setWrapText(true);
@@ -302,8 +311,9 @@ public final class ScaffoldGraphView extends BorderPane {
         this.messageLabel.setStyle(ScaffoldGraphView.HINT_TEXT_STYLE);
         this.messageLabel.setMouseTransparent(true);
         StackPane tmpCentrePane = new StackPane(this.graphPane, this.messageLabel);
-        tmpCentrePane.setBorder(new Border(new BorderStroke(Color.LIGHTGREY, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(1.0, 0.0, 0.0, 0.0))));
+        tmpCentrePane.setBorder(new Border(new BorderStroke(Color.LIGHTGREY, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(1.0, 0.0, 1.0, 0.0))));
         this.setCenter(tmpCentrePane);
+        this.setBottom(this.createBottomBox());
     }
     //</editor-fold>
     //
@@ -473,6 +483,15 @@ public final class ScaffoldGraphView extends BorderPane {
     }
     //
     /**
+     * Returns the button that closes the window.
+     *
+     * @return close button
+     */
+    public Button getCloseButton() {
+        return this.closeButton;
+    }
+    //
+    /**
      * Returns the entry of the menu of the save button for the visible part of the graph.
      *
      * @return visible part menu item
@@ -511,7 +530,8 @@ public final class ScaffoldGraphView extends BorderPane {
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
-     * Creates the row of controls: graph type, scaffold type, minimum, build button, progress, cancel and save button.
+     * Creates the row of controls at the top: graph type, scaffold type, minimum, build button, progress and cancel
+     * button.
      *
      * @return row of controls
      */
@@ -530,14 +550,29 @@ public final class ScaffoldGraphView extends BorderPane {
         Region tmpSpacer = new Region();
         HBox.setHgrow(tmpSpacer, Priority.ALWAYS);
         HBox tmpControlBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, tmpGraphTypeBox, tmpScaffoldModeLabel, this.scaffoldModeComboBox,
-                tmpMinimumLabel, this.minimumSpinner, tmpMinimumUnitLabel, this.buildButton, tmpSpacer, this.progressBar, this.cancelButton,
-                this.saveImageButton);
+                tmpMinimumLabel, this.minimumSpinner, tmpMinimumUnitLabel, this.buildButton, tmpSpacer, this.progressBar, this.cancelButton);
         tmpControlBox.setAlignment(Pos.CENTER_LEFT);
         HBox.setMargin(tmpScaffoldModeLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         HBox.setMargin(tmpMinimumLabel, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         HBox.setMargin(this.buildButton, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
-        HBox.setMargin(this.saveImageButton, new Insets(0.0, 0.0, 0.0, GuiDefinitions.GUI_INSETS_VALUE));
         return tmpControlBox;
+    }
+    //
+    /**
+     * Creates the bar at the bottom with the save button and the close button at the right, with the height, insets,
+     * spacing and alignment of the bar at the bottom of the overview (see {@link OverviewView}); the save button is as
+     * wide as its text, which does not fit the standard width of the close button.
+     *
+     * @return bottom bar
+     */
+    private HBox createBottomBox() {
+        HBox tmpBottomBox = new HBox(GuiDefinitions.GUI_SPACING_VALUE, this.saveImageButton, this.closeButton);
+        tmpBottomBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
+        tmpBottomBox.setAlignment(Pos.CENTER_RIGHT);
+        tmpBottomBox.setMinHeight(GuiDefinitions.GUI_CONTROL_CONTAINER_HEIGHT);
+        tmpBottomBox.setPrefHeight(GuiDefinitions.GUI_CONTROL_CONTAINER_HEIGHT);
+        tmpBottomBox.setMaxHeight(GuiDefinitions.GUI_CONTROL_CONTAINER_HEIGHT);
+        return tmpBottomBox;
     }
     //</editor-fold>
     //

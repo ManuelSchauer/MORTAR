@@ -101,8 +101,9 @@ import java.util.stream.Collectors;
  * {@link ViewToolsManager} (see {@link #openScaffoldGraphView(Stage, ObservableList, String)}); there is at most one
  * window, a second call brings it to the front. Unlike the other view tools, the window is not modal: the check boxes
  * of the Molecules tab choose the molecules of the graph, so that the main window must stay usable while it is open.
- * The window closes when the molecules are discarded, i.e. on a new import or when the GUI is cleared. The chosen graph
- * type, scaffold type and part of a saved image are settings of the view tool and are kept between sessions.
+ * The window closes by its Close button or its title bar and when the molecules are discarded, i.e. on a new import or
+ * when the GUI is cleared. The chosen graph type, scaffold type and part of a saved image are settings of the view tool
+ * and are kept between sessions.
  * <p>
  * Nothing is calculated until the user presses "Build" (or Enter in the minimum field): the graph type, the scaffold
  * type, the minimum number of molecules per shown scaffold ("auto" for the default, see
@@ -111,24 +112,24 @@ import java.util.stream.Collectors;
  * of the graph, since its scaffolds take very long to determine. Build builds the
  * graph of the current choices and shows it; the shown graph stays until the next Build has finished, and while the
  * choices differ from it, a notice says so and Build is enabled (see {@link ScaffoldGraphState#isBuildEnabled}).
- * Opening the window shows a request to choose and to press Build, unless the graph of the current choices was built
- * before and is still kept, which is then shown again. The network of one scaffold, the node limit of the preferences,
- * zoom, move and the overview of the molecules of a scaffold act on the shown graph at once.
+ * Opening the window shows a request to choose and to press Build. The network of one scaffold, the node limit of the
+ * preferences, zoom, move and the overview of the molecules of a scaffold act on the shown graph at once.
  * <p>
  * The scaffold chains and networks of the molecules are determined by a {@link ScaffoldGraphCalculator}, independent of
  * the settings of the "Scaffold Generator" fragmenter (only the scaffold type, i.e. the scaffold mode of the generator,
  * is chosen in the window) and without stereochemistry, which works on clones of the atom containers, so that the
- * molecules are only read and a running fragmentation is not disturbed; they are kept per scaffold type until the
- * molecules are discarded, so that a reopened window and a changed selection calculate only what is missing. The graph
- * is built in a background task with as many threads as the setting of the number of tasks for the fragmentation
- * allows, all missing molecules in one run; it shows its progress and can be cancelled, which leaves the shown graph
- * and takes effect after the molecules in progress, while the scaffolds determined so far stay cached for the next
- * Build. The built graphs are kept per selection, graph type, scaffold type and maximum number of rings until the
- * molecules are discarded, also while the window is closed, as are the validity of the scaffolds and the drawings of
- * the recently shown ones by their unique SMILES, which do not depend on the scaffold type (when the window closes,
- * only the drawings of the shown graph are kept). The minimum number of molecules per shown scaffold, the network of
- * one scaffold, the shown graph and the largest number of drawn scaffolds, a setting of the preferences (see
- * {@link #applyNodeLimitSetting()}), are handled by a {@link ScaffoldGraphState}. A double click on a scaffold opens the
+ * molecules are only read and a running fragmentation is not disturbed; they are kept per scaffold type while the
+ * window is open, so that a changed selection or scaffold type calculates only what is missing. The graph is built in a
+ * background task with as many threads as the setting of the number of tasks for the fragmentation allows, all missing
+ * molecules in one run; it shows its progress and can be cancelled, which leaves the shown graph and takes effect after
+ * the molecules in progress, while the scaffolds determined so far stay cached for the next Build. The built graphs are
+ * kept per selection, graph type, scaffold type and maximum number of rings while the window is open, as are the
+ * validity of the scaffolds and the drawings of the recently shown ones by their unique SMILES, which do not depend on
+ * the scaffold type. Closing the window discards all of them, the cached scaffolds and the state of the shown graph (see
+ * {@link #closeWindow()}), so that their memory is released and the reopened window calculates from scratch. The minimum
+ * number of molecules per shown scaffold, the network of one scaffold, the shown graph and the largest number of drawn
+ * scaffolds, a setting of the preferences (see {@link #applyNodeLimitSetting()}), are handled by a
+ * {@link ScaffoldGraphState}. A double click on a scaffold opens the
  * selected molecules that contain it in an overview window, unless a modal window of the main window, e.g. its own
  * overview, is open.
  * <p>
@@ -288,11 +289,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private final OverviewViewController overviewViewController;
     /**
-     * Determines and caches the scaffold chains and networks of the molecules until they are discarded.
+     * Determines and caches the scaffold chains and networks of the molecules while the window is open.
      */
     private final ScaffoldGraphCalculator calculator;
     /**
-     * Minimum chosen per selection and graph type, the network of one scaffold and the shown graph.
+     * Minimum chosen per selection and graph type, the network of one scaffold and the shown graph, while the window is
+     * open.
      */
     private final ScaffoldGraphState state;
     /**
@@ -312,12 +314,13 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private final SimpleIDisplayEnumConstantProperty scaffoldModeSetting;
     /**
-     * Listener of the observed molecule list: replacing or clearing it closes the window and discards the cached
+     * Listener of the observed molecule list: replacing or clearing it closes the window, which discards the cached
      * scaffolds and graphs, a changed check box updates the choices of the open window.
      */
     private final ListChangeListener<MoleculeDataModel> moleculeListListener;
     /**
-     * Sections below the graph that are expanded; kept for as long as the application runs, not saved.
+     * Sections below the graph that are expanded; kept for as long as the application runs, also when the window is
+     * closed, not saved.
      */
     private final EnumSet<TileSection> expandedSections;
     //</editor-fold>
@@ -332,9 +335,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private Stage mainStage;
     /**
-     * Molecules of the kept graphs in the order of the molecule list when the window was first opened for it; a new
-     * import or clearing replaces the list, closes the window and discards the graphs, so that the indices stay valid.
-     * Empty before the first window and after the molecules were discarded.
+     * Molecules of the open window in the order of the molecule list when the window was opened; a new import or
+     * clearing replaces the list and closes the window, so that the indices stay valid. Empty without window.
      */
     private List<MoleculeDataModel> moleculeList;
     /**
@@ -350,20 +352,20 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private Stage stage;
     /**
-     * Whole scaffold tree of the recently built selections, null while no molecules are kept.
+     * Whole scaffold tree of the recently built selections, null without window.
      */
     private Map<ScaffoldGraphState.GraphKey, ScaffoldTree> treeMap;
     /**
-     * Whole scaffold network of the recently built selections, null while no molecules are kept.
+     * Whole scaffold network of the recently built selections, null without window.
      */
     private Map<ScaffoldGraphState.GraphKey, ScaffoldNetwork> networkMap;
     /**
-     * Validity of every checked scaffold by its unique SMILES, null while no molecules are kept.
+     * Validity of every checked scaffold by its unique SMILES, null without window.
      */
     private Map<String, Boolean> validityMap;
     /**
      * Drawn scaffold or molecule by its unique SMILES, the most recently used ones (see {@link #numberOfKeptImages}),
-     * null while no molecules are kept.
+     * null without window.
      */
     private Map<String, Image> imageMap;
     /**
@@ -448,7 +450,6 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             }
             if (tmpIsReplaced) {
                 this.closeWindow();
-                this.discardGraphs();
             } else if (this.isWindowShowing()) {
                 //a check box changed or the list was sorted
                 this.scheduleUpdate();
@@ -498,10 +499,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //
     /**
      * Opens the window of the scaffold graph of the selected molecules with the last chosen graph type and scaffold type,
-     * without calculating anything: it shows the graph of these choices if it was built before and is still kept,
-     * otherwise a request to press Build. If the window is open, brings it to the front. Does nothing without molecules.
-     * From the first call on, the given list is followed: replacing or clearing it closes the window and discards the
-     * cached scaffolds and graphs, a changed check box updates the choices of the open window.
+     * without calculating anything: it shows a request to press Build. If the window is open, brings it to the front.
+     * Does nothing without molecules. From the first call on, the given list is followed: replacing or clearing it
+     * closes the window, which discards the cached scaffolds and graphs, a changed check box updates the choices of the
+     * open window.
      *
      * @param aMainStage main window of the application, owner of the window
      * @param aMoleculeList imported molecules with an extractor of their selection property, so that a changed check box
@@ -516,7 +517,6 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         Objects.requireNonNull(aMoleculeList, "aMoleculeList is null");
         if (this.observedMoleculeList != aMoleculeList) {
             this.closeWindow();
-            this.discardGraphs();
             if (this.observedMoleculeList != null) {
                 this.observedMoleculeList.removeListener(this.moleculeListListener);
             }
@@ -539,8 +539,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Closes the window, if open, and cancels its running calculation; the built graphs are kept until the molecules are
-     * discarded.
+     * Closes the window, if open, like its Close button and its title bar: cancels its running calculation and discards
+     * everything it calculated (see {@link #release()}); the settings of the view tool and which sections are expanded
+     * are kept.
      */
     public void closeWindow() {
         if (this.stage != null) {
@@ -597,24 +598,16 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
-     * Creates the window with a new view, owned by the main window, at least as large as the other views, with the kept
-     * graphs of the molecules or, at the first opening for them, empty caches of the graphs; its title names the chosen
-     * graph type and the source of the molecules.
+     * Creates the window with a new view and empty caches of the graphs and drawings, owned by the main window, at least
+     * as large as the other views; its title names the chosen graph type and the source of the molecules.
      */
     private void createWindow() {
-        if (this.treeMap == null || this.moleculeList.size() != this.observedMoleculeList.size()) {
-            this.discardGraphs();
-            this.moleculeList = List.copyOf(this.observedMoleculeList);
-            this.treeMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_GRAPHS);
-            this.networkMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_GRAPHS);
-            this.validityMap = new ConcurrentHashMap<>();
-            this.imageMap = ScaffoldGraphViewController.createBoundedMap(() -> this.numberOfKeptImages);
-        }
+        this.moleculeList = List.copyOf(this.observedMoleculeList);
+        this.treeMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_GRAPHS);
+        this.networkMap = ScaffoldGraphViewController.createBoundedMap(ScaffoldGraphViewController.NUMBER_OF_KEPT_GRAPHS);
+        this.validityMap = new ConcurrentHashMap<>();
+        this.imageMap = ScaffoldGraphViewController.createBoundedMap(() -> this.numberOfKeptImages);
         this.readNodeLimitSetting();
-        this.shownRowIndices = new int[0];
-        this.choiceKey = null;
-        this.isCalculationCancelled = false;
-        this.isUpdateScheduled = false;
         this.view = new ScaffoldGraphView();
         this.stage = new Stage();
         this.stage.initOwner(this.mainStage);
@@ -639,7 +632,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         this.addMinimumFieldHandling();
         Stage tmpStage = this.stage;
         this.stage.setOnHidden(anEvent -> {
-            //a window closed by its own close button
+            //a window closed by its title bar
             if (this.stage == tmpStage) {
                 this.release();
             }
@@ -675,7 +668,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Connects the controls: graph type, scaffold type, minimum and the check boxes of the Molecules tab are choices
      * that only update the minimum field, the build button and the notice (see {@link #updateChoices()}); the build
      * button and Enter in the minimum field build the graph of the choices; the cancel button cancels the running
-     * calculation; the save button saves the visible part or the whole graph; a double click on a scaffold or a molecule
+     * calculation; the save button saves the visible part or the whole graph; the close button closes the window like
+     * its title bar (see {@link #closeWindow()}); a double click on a scaffold or a molecule
      * opens the molecules; the context menus and the link show the network of one scaffold and the whole network again;
      * a click on the caption of a section expands or collapses it.
      */
@@ -715,6 +709,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         this.view.getSaveImageButton().setOnAction(anEvent -> this.saveImage());
         this.view.getVisiblePartMenuItem().setOnAction(anEvent -> this.chooseImageExtentAndSave(ImageExtent.VISIBLE_PART));
         this.view.getWholeGraphMenuItem().setOnAction(anEvent -> this.chooseImageExtentAndSave(ImageExtent.WHOLE_GRAPH));
+        this.view.getCloseButton().setOnAction(anEvent -> this.closeWindow());
         this.view.getShowWholeNetworkHyperlink().setOnAction(anEvent -> {
             this.view.getShowWholeNetworkHyperlink().setVisited(false);
             this.showWholeNetwork();
@@ -755,11 +750,16 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             this.showMinimumInField();
             if (this.view != null && !this.view.getBuildButton().isDisabled()) {
                 this.build();
+            } else {
+                this.showShownMinimumIfUnchanged();
             }
         }));
         tmpSpinner.getEditor().focusedProperty().addListener((anObservable, anOldValue, aNewValue) -> {
             if (!aNewValue) {
-                Platform.runLater(this::showMinimumInField);
+                Platform.runLater(() -> {
+                    this.showMinimumInField();
+                    this.showShownMinimumIfUnchanged();
+                });
             }
         });
     }
@@ -770,6 +770,23 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     private void showMinimumInField() {
         if (this.view != null && this.view.getMinimumSpinner().getValue() != null) {
             this.view.getMinimumSpinner().getEditor().setText(ScaffoldGraphState.formatMinimum(this.view.getMinimumSpinner().getValue()));
+        }
+    }
+    //
+    /**
+     * Shows the effective minimum of the shown graph in the minimum field again (see
+     * {@link ScaffoldGraphState#getShownEffectiveMinimum()}) if a number was committed that does not change the shown
+     * graph, e.g. the requested minimum typed again while the field showed the smallest number of molecules of the drawn
+     * scaffolds; "auto" stays.
+     */
+    private void showShownMinimumIfUnchanged() {
+        if (this.view == null || this.runningTask != null || this.choiceKey == null || !this.choiceKey.equals(this.state.getShownKey())) {
+            return;
+        }
+        int tmpFieldMinimum = this.getFieldMinimum();
+        if (tmpFieldMinimum > ScaffoldGraphState.AUTOMATIC_MINIMUM && !this.state.isPending(this.choiceKey, tmpFieldMinimum)
+                && tmpFieldMinimum != this.state.getShownEffectiveMinimum()) {
+            this.setFieldMinimum(this.state.getShownEffectiveMinimum());
         }
     }
     //
@@ -1040,18 +1057,13 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Shows the graph of the current choices when the window opens, without calculating anything: if its whole graph and
-     * the drawings it needs are kept, e.g. since it was shown before the window was closed, it is shown again;
-     * otherwise the window asks to choose and to press Build, and the minimum field shows the minimum Build would use.
+     * Sets the window up for the current choices when it opens, without calculating anything: the window asks to choose
+     * and to press Build, and the minimum field shows the minimum Build would use.
      */
     private void showOnOpening() {
-        ScaffoldGraphState.GraphKey tmpKey = this.getGraphKey();
-        this.choiceKey = tmpKey;
-        if (tmpKey == null || !this.showIfComplete(tmpKey)) {
-            this.state.clearShown();
-            this.setFieldMinimum(this.state.getFieldMinimum(tmpKey));
-            this.updateBuildControls();
-        }
+        this.choiceKey = this.getGraphKey();
+        this.setFieldMinimum(this.state.getFieldMinimum(this.choiceKey));
+        this.updateBuildControls();
     }
     //
     /**
@@ -1289,9 +1301,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     /**
      * Shows the given graph of the selection with its information lines and the sections of the molecules that are not
      * part of it (none in the network of one scaffold), makes it the shown graph of the state (see
-     * {@link ScaffoldGraphState#showGraph(ScaffoldGraphState.GraphKey, ScaffoldTree, ScaffoldNetwork)}), which gives its
-     * minimum, and updates the controls; if the choices are those of the shown graph, the minimum field shows the minimum
-     * used. In the network, the network of one scaffold is shown if one is chosen. If only the sections differ from the
+     * {@link ScaffoldGraphState#showGraph(ScaffoldGraphState.GraphKey, ScaffoldTree, ScaffoldNetwork)}), which gives the
+     * minimum with which it is reduced and its effective minimum, and updates the controls; if the choices are those of
+     * the shown graph, the minimum field shows the effective minimum, which the summary names as well: the smallest
+     * number of molecules of the drawn scaffolds if the node limit applies, otherwise the minimum used. In the network, the network of one scaffold is shown if one is chosen. If only the sections differ from the
      * shown ones, e.g. since one was expanded meanwhile, only they are replaced, so that zoom and position are kept.
      *
      * @param aKey graph type and selection
@@ -1301,9 +1314,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     private void display(ScaffoldGraphState.GraphKey aKey, ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork) {
         boolean tmpIsSameKey = aKey.equals(this.state.getShownKey());
         int tmpMinimum = this.state.showGraph(aKey, aWholeTree, aWholeNetwork);
+        int tmpEffectiveMinimum = this.state.getShownEffectiveMinimum();
         this.shownRowIndices = aKey.toRowIndexArray();
         if (aKey.equals(this.choiceKey)) {
-            this.setFieldMinimum(tmpMinimum);
+            this.setFieldMinimum(tmpEffectiveMinimum);
         }
         ScaffoldNetwork tmpLineage = this.state.selectLineage(aWholeNetwork);
         ScaffoldTree tmpShownTree = aWholeTree == null ? null : this.state.selectShownTree(aWholeTree, tmpMinimum);
@@ -1314,7 +1328,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         boolean tmpIsWholeGraphEmpty = aWholeTree != null ? aWholeTree.getNodes().isEmpty() : aWholeNetwork.getNodes().isEmpty();
         List<TileSection> tmpSections = tmpIsFocused ? List.of() : ScaffoldGraphViewController.getSections(aWholeTree, aWholeNetwork);
         List<ScaffoldGraphPane.TileArea> tmpTileAreas = this.createTileAreas(tmpSections, aWholeTree, aWholeNetwork, aKey.moleculeRingLimit());
-        String tmpLimit = ScaffoldGraphViewController.getLimitLine(tmpShownTree, tmpShownNetwork);
+        String tmpLimit = ScaffoldGraphViewController.getLimitLine(tmpShownTree, tmpShownNetwork, tmpMinimum, tmpEffectiveMinimum);
         if (tmpIsWholeGraphEmpty && tmpTileAreas.isEmpty()) {
             this.view.showMessage(Message.get("ScaffoldGraphView.noScaffold.text"));
         } else if (tmpShownSmiles.isEmpty() && !tmpIsWholeGraphEmpty && tmpTileAreas.isEmpty()) {
@@ -1340,8 +1354,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             }
             this.shownSections = tmpSections;
         }
-        String tmpSummary = aWholeTree != null ? this.getTreeSummary(aWholeTree, tmpShownTree, tmpMinimum)
-                : this.getNetworkSummary(aWholeNetwork, tmpShownNetwork, tmpMinimum);
+        String tmpSummary = aWholeTree != null ? this.getTreeSummary(aWholeTree, tmpShownTree, tmpEffectiveMinimum)
+                : this.getNetworkSummary(aWholeNetwork, tmpShownNetwork, tmpEffectiveMinimum);
         this.view.setInformation(new ScaffoldGraphView.Information(tmpSummary, this.getFocusLine(aWholeNetwork, tmpLineage, tmpShownNetwork),
                 this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getReducedLine(aWholeNetwork), tmpLimit));
         this.view.getSaveImageButton().setDisable(!this.view.getGraphPane().isShowingContent());
@@ -1506,7 +1520,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      *
      * @param aWholeTree whole tree
      * @param aShownTree shown tree
-     * @param aMinimum minimum number of molecules per shown scaffold
+     * @param aMinimum effective minimum number of molecules per shown scaffold
      * @return summary
      */
     private String getTreeSummary(ScaffoldTree aWholeTree, ScaffoldTree aShownTree, int aMinimum) {
@@ -1525,7 +1539,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      *
      * @param aWholeNetwork whole network
      * @param aShownNetwork shown network
-     * @param aMinimum minimum number of molecules per shown scaffold
+     * @param aMinimum effective minimum number of molecules per shown scaffold
      * @return summary
      */
     private String getNetworkSummary(ScaffoldNetwork aWholeNetwork, ScaffoldNetwork aShownNetwork, int aMinimum) {
@@ -1779,11 +1793,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Releases what the window holds when it is closed: cancels its running calculation and drawing and forgets the
-     * window; which sections are expanded is kept. The
-     * molecules, the built graphs, the state with the shown graph and the drawings of the shown graph are kept, so that
-     * a reopened window can show it again without calculation (see {@link #showOnOpening()}); the other drawings are
-     * discarded. The cached scaffolds of the calculator and the settings are kept as well.
+     * Releases everything the window holds when it is closed, by its Close button, its title bar, a new import or when
+     * the GUI is cleared: cancels its running calculation and drawing, whose results are then dropped, and forgets the
+     * window; discards the molecules, the built graphs, the validity of the scaffolds, all drawings, the state with the
+     * shown graph, its network of one scaffold and the chosen minima, and the cached scaffolds of the calculator of all
+     * scaffold types, so that their memory is released and the reopened window is empty until Build, which calculates
+     * from scratch. The settings of the view tool, which sections are expanded and the followed molecule list are kept.
      */
     private void release() {
         if (this.runningTask != null) {
@@ -1798,38 +1813,11 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         this.runningKey = null;
         this.isUpdateScheduled = false;
         this.isCalculationCancelled = false;
-        this.retainDrawingsOfShownGraph();
         this.stage = null;
         this.view = null;
         this.mainStage = null;
         this.shownRowIndices = new int[0];
         this.choiceKey = null;
-    }
-    //
-    /**
-     * Discards the drawings that the shown graph does not need, all of them if no graph is shown.
-     */
-    private void retainDrawingsOfShownGraph() {
-        if (this.imageMap == null) {
-            return;
-        }
-        ScaffoldGraphState.GraphKey tmpKey = this.state.getShownKey();
-        ScaffoldTree tmpTree = tmpKey == null || tmpKey.type() != ScaffoldGraphState.GraphType.TREE ? null : this.treeMap.get(tmpKey);
-        ScaffoldNetwork tmpNetwork = tmpKey == null || tmpKey.type() != ScaffoldGraphState.GraphType.NETWORK ? null : this.networkMap.get(tmpKey);
-        if (tmpTree == null && tmpNetwork == null) {
-            this.imageMap.clear();
-            return;
-        }
-        List<String> tmpNeededSmiles = ScaffoldGraphViewController.getNeededSmiles(this.state, tmpTree, tmpNetwork, this.state.getShownMinimum(),
-                this.getMolecules(tmpKey), this.expandedSections);
-        this.imageMap.keySet().retainAll(tmpNeededSmiles);
-    }
-    //
-    /**
-     * Discards the molecules, the built graphs, the drawings, the state and the cached scaffolds of the calculator, e.g.
-     * when the molecules are replaced by a new import; the window must be closed before.
-     */
-    private void discardGraphs() {
         this.moleculeList = List.of();
         this.treeMap = null;
         this.networkMap = null;
@@ -1943,19 +1931,24 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Returns the line shown when the node limit applies.
+     * Returns the line shown when the node limit applies, with a sentence on the effective minimum shown in the minimum
+     * field if it is above the minimum with which the graph is reduced.
      *
      * @param aShownTree shown tree, null for a network
      * @param aShownNetwork shown network, null for a tree
+     * @param aMinimum minimum with which the graph is reduced
+     * @param anEffectiveMinimum smallest number of molecules of the drawn scaffolds if the limit applies
      * @return line, null if the limit does not apply
      */
-    private static String getLimitLine(ScaffoldTree aShownTree, ScaffoldNetwork aShownNetwork) {
-        if (aShownTree != null) {
-            return aShownTree.isNodeLimitApplied() ? String.format(Message.get("ScaffoldGraphView.limit.text"), aShownTree.getNodes().size(),
-                    aShownTree.getNumberOfScaffoldsAtMinimum()) : null;
+    private static String getLimitLine(ScaffoldTree aShownTree, ScaffoldNetwork aShownNetwork, int aMinimum, int anEffectiveMinimum) {
+        boolean tmpIsApplied = aShownTree != null ? aShownTree.isNodeLimitApplied() : aShownNetwork.isNodeLimitApplied();
+        if (!tmpIsApplied) {
+            return null;
         }
-        return aShownNetwork.isNodeLimitApplied() ? String.format(Message.get("ScaffoldGraphView.limit.text"), aShownNetwork.getNodes().size(),
-                aShownNetwork.getNumberOfScaffoldsAtMinimum()) : null;
+        String tmpLine = String.format(Message.get("ScaffoldGraphView.limit.text"), aShownTree != null ? aShownTree.getNodes().size()
+                : aShownNetwork.getNodes().size(), aShownTree != null ? aShownTree.getNumberOfScaffoldsAtMinimum() : aShownNetwork.getNumberOfScaffoldsAtMinimum());
+        return anEffectiveMinimum > aMinimum ? tmpLine + " " + String.format(Message.get("ScaffoldGraphView.limit.effectiveMinimum.text"),
+                anEffectiveMinimum, anEffectiveMinimum) : tmpLine;
     }
     //
     /**

@@ -25,6 +25,8 @@
 
 package de.unijena.cheminf.mortar.model.scaffoldgraph;
 
+import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.openscience.cdk.tools.scaffold.ScaffoldGenerator;
@@ -32,8 +34,10 @@ import org.openscience.cdk.tools.scaffold.ScaffoldGenerator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.IntStream;
 
 /**
  * Tests the display state of the scaffold graph window (see {@link ScaffoldGraphState}) without JavaFX: the conversion
@@ -450,6 +454,264 @@ class ScaffoldGraphStateTest {
         Assertions.assertEquals(tmpHigherKey, tmpState.getShownKey());
         Assertions.assertTrue(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
         Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpKey));
+    }
+    //
+    /**
+     * Tests the effective minimum: if the node limit leaves out scaffolds that reach the requested minimum, the field
+     * shows the smallest number of molecules of the drawn scaffolds, which is no change of the choices, while the graph is
+     * reduced with the requested minimum, also again after a change of the node limit; another typed number is a new
+     * request, "auto" works as before, and without limit nothing changes.
+     */
+    @Test
+    void testEffectiveMinimumOfTree() {
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createTreeWithTiesAtLimit();
+        int tmpNumberOfMolecules = tmpTree.getNumberOfMolecules();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGraphStateTest.bits(IntStream.range(0, tmpNumberOfMolecules).toArray()));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT);
+        //minimum 1: the root, the ten scaffolds of 5 and 14 of the twenty scaffolds of 3 molecules are drawn
+        Assertions.assertEquals(1, tmpState.requestMinimum(tmpKey, 1, tmpNumberOfMolecules));
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(1, tmpState.getShownMinimum());
+        Assertions.assertEquals(3, tmpState.getShownEffectiveMinimum());
+        Assertions.assertEquals(3, tmpState.getFieldMinimum(tmpKey));
+        Assertions.assertTrue(tmpState.selectShownTree(tmpTree, 1).isNodeLimitApplied());
+        Assertions.assertEquals(3, ScaffoldGraphState.getEffectiveMinimum(tmpState.selectShownTree(tmpTree, 1), null, 1));
+        //neither the shown effective minimum nor the requested one is a change; any other number is
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 3));
+        Assertions.assertFalse(tmpState.isBuildEnabled(tmpKey, 3, false));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 1));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 2));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 4));
+        //"auto" gives the default 4, which differs from the requested 1
+        Assertions.assertTrue(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        //a higher node limit without Build: reduced with the requested 1 again, all scaffolds are drawn
+        tmpState.setNodeLimit(ScaffoldGraphState.MAXIMUM_NODE_LIMIT);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(1, tmpState.getShownEffectiveMinimum());
+        Assertions.assertEquals(1, tmpState.getFieldMinimum(tmpKey));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 3));
+        //a limit that cuts within the scaffolds of the requested minimum: no higher effective minimum
+        tmpState.setNodeLimit(35);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertTrue(tmpState.selectShownTree(tmpTree, 1).isNodeLimitApplied());
+        Assertions.assertEquals(1, tmpState.getShownEffectiveMinimum());
+        //back to the smallest limit
+        tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(3, tmpState.getFieldMinimum(tmpKey));
+        Assertions.assertEquals(3, tmpState.copy().getShownEffectiveMinimum());
+        //another typed number is a new request
+        Assertions.assertEquals(2, tmpState.requestMinimum(tmpKey, 2, tmpNumberOfMolecules));
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(3, tmpState.getShownEffectiveMinimum());
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 1));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 2));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 3));
+        //"auto": the default 4 draws 11 scaffolds, below the limit
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpNumberOfMolecules));
+        Assertions.assertEquals(4, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(4, tmpState.getShownEffectiveMinimum());
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 4));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 5));
+        tmpState.clear();
+        Assertions.assertEquals(0, tmpState.getShownEffectiveMinimum());
+    }
+    //
+    /**
+     * Tests the effective minimum of the network and of the network of one scaffold: it follows the node limit and the
+     * focus, while the requested minimum of the whole network is kept for the way back.
+     */
+    @Test
+    void testEffectiveMinimumOfNetwork() {
+        ScaffoldNetwork tmpNetwork = ScaffoldGraphStateTest.createNetworkWithTiesAtLimit();
+        int tmpNumberOfMolecules = tmpNetwork.getNumberOfMolecules();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK,
+                ScaffoldGraphStateTest.bits(IntStream.range(0, tmpNumberOfMolecules).toArray()));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT);
+        tmpState.requestMinimum(tmpKey, 1, tmpNumberOfMolecules);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(3, tmpState.getShownEffectiveMinimum());
+        Assertions.assertFalse(tmpState.isBuildEnabled(tmpKey, 3, false));
+        //the network of the root, which contains all scaffolds, starts with 1 and is cut by the limit as well
+        tmpState.focus(tmpNetwork.getNodes().stream().filter(ScaffoldNetwork.Node::isRoot).findFirst().orElseThrow().smiles());
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(3, tmpState.getShownEffectiveMinimum());
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 3));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        //the network of a rare scaffold is below the limit
+        tmpState.focus(tmpNetwork.getNodes().stream().filter(aNode -> aNode.getNumberOfMolecules() == 1).findFirst().orElseThrow().smiles());
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(1, tmpState.getShownEffectiveMinimum());
+        //back to the whole network: reduced with the requested 1 again
+        Assertions.assertTrue(tmpState.clearFocus());
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(3, tmpState.getFieldMinimum(tmpKey));
+        tmpState.setNodeLimit(ScaffoldGraphState.MAXIMUM_NODE_LIMIT);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(1, tmpState.getFieldMinimum(tmpKey));
+    }
+    //
+    /**
+     * Tests what closing the window leaves of the state (see {@link ScaffoldGraphState#clear()}): no shown graph, no
+     * focus and no chosen minimum, so that the reopened window shows "auto" and Build is enabled for every choice; only
+     * the node limit is kept.
+     */
+    @Test
+    void testClearForReopenedWindow() {
+        ScaffoldNetwork tmpNetwork = ScaffoldGraphStateTest.createNetworkWithTiesAtLimit();
+        int tmpNumberOfMolecules = tmpNetwork.getNumberOfMolecules();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK,
+                ScaffoldGraphStateTest.bits(IntStream.range(0, tmpNumberOfMolecules).toArray()));
+        ScaffoldGraphState.GraphKey tmpTreeKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, tmpKey.rowIndices());
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT);
+        tmpState.requestMinimum(tmpTreeKey, 2, tmpNumberOfMolecules);
+        tmpState.requestMinimum(tmpKey, 1, tmpNumberOfMolecules);
+        tmpState.showGraph(tmpKey, null, tmpNetwork);
+        tmpState.focus(tmpNetwork.getNodes().get(0).smiles());
+        tmpState.showGraph(tmpKey, null, tmpNetwork);
+        tmpState.clear();
+        Assertions.assertNull(tmpState.getShownKey());
+        Assertions.assertNull(tmpState.getFocusedSmiles());
+        Assertions.assertEquals(0, tmpState.getShownMinimum());
+        Assertions.assertEquals(0, tmpState.getShownEffectiveMinimum());
+        for (ScaffoldGraphState.GraphKey tmpChoice : List.of(tmpKey, tmpTreeKey)) {
+            Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpChoice));
+            Assertions.assertTrue(tmpState.isBuildEnabled(tmpChoice, ScaffoldGraphState.AUTOMATIC_MINIMUM, false));
+        }
+        Assertions.assertEquals(ScaffoldGraphState.MINIMUM_NODE_LIMIT, tmpState.getNodeLimit());
+        //Build after reopening: the default of the whole network, without the former focus
+        Assertions.assertEquals(ScaffoldGraphState.getDefaultMinimum(null, tmpNetwork), tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertNull(tmpState.selectLineage(tmpNetwork));
+    }
+    //
+    /**
+     * Tests that reducing a graph with its effective minimum draws the same scaffolds with the same edges and numbers of
+     * hidden children as reducing it with the requested minimum, for every requested minimum and node limit: of the
+     * synthetic tree and network with ties at the limit and of the tree and network of the tutorial molecules in every
+     * scaffold mode; for the network also with a required node, the scaffold of a shown network of one scaffold, as long
+     * as the limit keeps the required node itself.
+     */
+    @Test
+    void testEffectiveMinimumDrawsSameScaffolds() {
+        ScaffoldGraphStateTest.assertEffectiveMinimumConsistent(ScaffoldGraphStateTest.createTreeWithTiesAtLimit());
+        ScaffoldGraphStateTest.assertEffectiveMinimumConsistent(ScaffoldGraphStateTest.createNetworkWithTiesAtLimit());
+        List<MoleculeDataModel> tmpMolecules = new ArrayList<>();
+        for (int i = 0; i < ScaffoldGraphLibraryComparisonTest.TUTORIAL_SMILES.length; i++) {
+            tmpMolecules.add(new MoleculeDataModel(ScaffoldGraphLibraryComparisonTest.TUTORIAL_SMILES[i], "m" + i, new HashMap<>()));
+        }
+        ScaffoldGraphCalculator tmpCalculator = new ScaffoldGraphCalculator();
+        for (ScaffoldGenerator.ScaffoldModeOption tmpMode : ScaffoldGenerator.ScaffoldModeOption.values()) {
+            ScaffoldGraphStateTest.assertEffectiveMinimumConsistent(ScaffoldTreeBuilder.build(tmpCalculator.getScaffoldTreeChains(tmpMolecules, tmpMode, false),
+                    ScaffoldValidity::isValid));
+            ScaffoldGraphStateTest.assertEffectiveMinimumConsistent(ScaffoldNetworkBuilder.build(tmpCalculator.getScaffoldNetworks(tmpMolecules,
+                    ScaffoldGraphState.NETWORK_RING_LIMIT, tmpMode, false), ScaffoldValidity::isValid));
+        }
+    }
+    //
+    /**
+     * Asserts for every requested minimum and node limit that the tree reduced with its effective minimum equals the
+     * tree reduced with the requested minimum.
+     *
+     * @param aWholeTree whole tree
+     */
+    private static void assertEffectiveMinimumConsistent(ScaffoldTree aWholeTree) {
+        int tmpLargestCount = aWholeTree.getNodes().stream().mapToInt(ScaffoldTree.Node::getNumberOfMolecules).max().orElse(1);
+        for (int tmpLimit = 1; tmpLimit <= aWholeTree.getNodes().size() + 1; tmpLimit++) {
+            for (int tmpMinimum = 1; tmpMinimum <= tmpLargestCount; tmpMinimum++) {
+                ScaffoldTree tmpReduced = aWholeTree.selectFrequent(tmpMinimum, tmpLimit);
+                int tmpEffective = ScaffoldGraphState.getEffectiveMinimum(tmpReduced, null, tmpMinimum);
+                Assertions.assertTrue(tmpEffective >= tmpMinimum);
+                ScaffoldTree tmpEffectiveReduced = aWholeTree.selectFrequent(tmpEffective, tmpLimit);
+                Assertions.assertEquals(tmpReduced.getNodes(), tmpEffectiveReduced.getNodes(), "minimum " + tmpMinimum + ", limit " + tmpLimit);
+                for (int i = 0; i < tmpReduced.getNodes().size(); i++) {
+                    Assertions.assertEquals(tmpReduced.getNumberOfHiddenChildren(i), tmpEffectiveReduced.getNumberOfHiddenChildren(i));
+                }
+            }
+        }
+    }
+    //
+    /**
+     * Asserts for every requested minimum and node limit, without and with every node as required node, that the network
+     * reduced with its effective minimum equals the network reduced with the requested minimum; with a required node only
+     * if the reduction keeps it (a limit shorter than its path to a root cuts the path and leaves it out).
+     *
+     * @param aWholeNetwork whole network
+     */
+    private static void assertEffectiveMinimumConsistent(ScaffoldNetwork aWholeNetwork) {
+        int tmpLargestCount = aWholeNetwork.getNodes().stream().mapToInt(ScaffoldNetwork.Node::getNumberOfMolecules).max().orElse(1);
+        for (int tmpRequired = -1; tmpRequired < aWholeNetwork.getNodes().size(); tmpRequired++) {
+            String tmpRequiredSmiles = tmpRequired < 0 ? null : aWholeNetwork.getNodes().get(tmpRequired).smiles();
+            for (int tmpLimit = 1; tmpLimit <= aWholeNetwork.getNodes().size() + 1; tmpLimit++) {
+                for (int tmpMinimum = 1; tmpMinimum <= tmpLargestCount; tmpMinimum++) {
+                    ScaffoldNetwork tmpReduced = aWholeNetwork.selectFrequent(tmpMinimum, tmpLimit, tmpRequired);
+                    if (tmpRequiredSmiles != null && aWholeNetwork.getNodes().get(tmpRequired).getNumberOfMolecules() >= tmpMinimum
+                            && tmpReduced.indexOf(tmpRequiredSmiles) < 0) {
+                        continue;
+                    }
+                    int tmpEffective = ScaffoldGraphState.getEffectiveMinimum(null, tmpReduced, tmpMinimum);
+                    Assertions.assertTrue(tmpEffective >= tmpMinimum);
+                    ScaffoldNetwork tmpEffectiveReduced = aWholeNetwork.selectFrequent(tmpEffective, tmpLimit, tmpRequired);
+                    String tmpCase = "minimum " + tmpMinimum + ", limit " + tmpLimit + ", required " + tmpRequired;
+                    Assertions.assertEquals(tmpReduced.getNodes(), tmpEffectiveReduced.getNodes(), tmpCase);
+                    for (int i = 0; i < tmpReduced.getNodes().size(); i++) {
+                        Assertions.assertEquals(tmpReduced.getNumberOfHiddenChildren(i), tmpEffectiveReduced.getNumberOfHiddenChildren(i), tmpCase);
+                    }
+                }
+            }
+        }
+    }
+    //
+    /**
+     * Returns a tree of 120 molecules under one root: ten scaffolds of 5 molecules, twenty of 3 and ten of 1, so that the
+     * smallest node limit, 25, cuts within the scaffolds of 3 molecules.
+     *
+     * @return tree
+     */
+    private static ScaffoldTree createTreeWithTiesAtLimit() {
+        List<String[]> tmpChains = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            for (int k = 0; k < ScaffoldGraphStateTest.getTieCount(i); k++) {
+                tmpChains.add(new String[] {"S" + i, "R"});
+            }
+        }
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains.toArray(new String[0][]), aSmiles -> true);
+        Assertions.assertEquals(41, tmpTree.getNodes().size());
+        Assertions.assertEquals(4, ScaffoldGraphState.getDefaultMinimum(tmpTree, null));
+        return tmpTree;
+    }
+    //
+    /**
+     * Returns a network of 120 molecules with the scaffolds of {@link #createTreeWithTiesAtLimit()}: one ring as root and
+     * forty scaffolds of two rings that contain it.
+     *
+     * @return network
+     */
+    private static ScaffoldNetwork createNetworkWithTiesAtLimit() {
+        List<ScaffoldNetworkBuilder.MoleculeNetwork> tmpNetworks = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            for (int k = 0; k < ScaffoldGraphStateTest.getTieCount(i); k++) {
+                tmpNetworks.add(ScaffoldNetworkBuilder.MoleculeNetwork.ofChain(new String[] {"C1CC1C1CC" + "C".repeat(i) + "1", "C1CC1"},
+                        ScaffoldNetworkBuilder.Reduction.NONE));
+            }
+        }
+        ScaffoldNetwork tmpNetwork = ScaffoldNetworkBuilder.build(tmpNetworks.toArray(new ScaffoldNetworkBuilder.MoleculeNetwork[0]), aSmiles -> true);
+        Assertions.assertEquals(41, tmpNetwork.getNodes().size());
+        return tmpNetwork;
+    }
+    //
+    /**
+     * Returns the number of molecules of the scaffold with the given number in the graphs with ties at the limit.
+     *
+     * @param aScaffoldNumber number of the scaffold, 0 to 39
+     * @return 5 for the first ten, 3 for the next twenty, 1 for the last ten
+     */
+    private static int getTieCount(int aScaffoldNumber) {
+        return aScaffoldNumber < 10 ? 5 : aScaffoldNumber < 30 ? 3 : 1;
     }
     //
     /**

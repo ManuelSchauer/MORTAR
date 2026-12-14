@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.IntStream;
 
 /**
  * State of the display of the scaffold graph window that does not depend on JavaFX, so that it can be tested: the
@@ -54,7 +55,16 @@ import java.util.Objects;
  * {@link #isBuildEnabled(GraphKey, int, boolean)}); and which minimum a Build uses (see
  * {@link #requestMinimum(GraphKey, int, int)} and {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}). The
  * network of one scaffold belongs to the shown graph: the graph of other choices is shown without it (see
- * {@link #copyFor(GraphKey)}). Instances are not thread-safe; they are used on the JavaFX application thread.
+ * {@link #copyFor(GraphKey)}).
+ * <p>
+ * If the node limit leaves out scaffolds that reach the minimum of the shown graph, the drawn scaffolds have more
+ * molecules than this minimum: the state keeps the minimum with which the graph is reduced, the one requested by the
+ * user or the default, and the effective minimum, the smallest number of molecules of the drawn scaffolds (see
+ * {@link #getEffectiveMinimum(ScaffoldTree, ScaffoldNetwork, int)}), which the minimum field shows. Reducing the graph
+ * with the effective minimum would draw the same scaffolds, since a scaffold never has more molecules than a smaller
+ * one it contains; the graph is nevertheless always reduced with the requested minimum, so that a changed node limit or
+ * leaving the network of one scaffold starts from the choice of the user again. Instances are not thread-safe; they are
+ * used on the JavaFX application thread.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -277,9 +287,15 @@ public final class ScaffoldGraphState {
      */
     private GraphKey shownKey;
     /**
-     * Minimum number of molecules per shown scaffold of the shown graph, of the network of one scaffold if it is shown.
+     * Minimum number of molecules per shown scaffold with which the shown graph is reduced, of the network of one
+     * scaffold if it is shown: the one requested by the user or the default.
      */
     private int shownMinimum;
+    /**
+     * Smallest number of molecules of the drawn scaffolds of the shown graph if the node limit leaves out scaffolds that
+     * reach {@link #shownMinimum}, otherwise {@link #shownMinimum}; 0 if no graph is shown.
+     */
+    private int shownEffectiveMinimum;
     /**
      * Default minimum of the whole shown graph (see {@link #getDefaultMinimum(ScaffoldTree, ScaffoldNetwork)}).
      */
@@ -321,6 +337,7 @@ public final class ScaffoldGraphState {
         tmpCopy.nodeLimit = this.nodeLimit;
         tmpCopy.shownKey = this.shownKey;
         tmpCopy.shownMinimum = this.shownMinimum;
+        tmpCopy.shownEffectiveMinimum = this.shownEffectiveMinimum;
         tmpCopy.shownDefaultMinimum = this.shownDefaultMinimum;
         tmpCopy.shownFocusedSmiles = this.shownFocusedSmiles;
         return tmpCopy;
@@ -345,8 +362,7 @@ public final class ScaffoldGraphState {
     }
     //
     /**
-     * Discards the chosen minima, the focus and the shown graph, e.g. when the molecules are discarded; the node limit is
-     * kept.
+     * Discards the chosen minima, the focus and the shown graph, e.g. when the window is closed; the node limit is kept.
      */
     public void clear() {
         this.chosenMinimumMap.clear();
@@ -356,10 +372,11 @@ public final class ScaffoldGraphState {
     }
     //
     /**
-     * Makes the graph of the given key the shown graph and returns the minimum with which it is shown: the network of one
-     * scaffold is left if the graph of another key was shown before or its scaffold is missing; then the minimum of the
-     * network of one scaffold, the one chosen for the key, or the default of the whole graph (see
-     * {@link #getMinimum(GraphKey, ScaffoldTree, ScaffoldNetwork)}).
+     * Makes the graph of the given key the shown graph and returns the minimum with which it is reduced: the network of
+     * one scaffold is left if the graph of another key was shown before or its scaffold is missing; then the minimum of
+     * the network of one scaffold, the one chosen for the key, or the default of the whole graph (see
+     * {@link #getMinimum(GraphKey, ScaffoldTree, ScaffoldNetwork)}). The effective minimum of the drawn scaffolds is
+     * determined as well (see {@link #getShownEffectiveMinimum()}).
      *
      * @param aKey graph type, scaffold mode and selection
      * @param aWholeTree whole tree of the key, null for a network
@@ -378,6 +395,8 @@ public final class ScaffoldGraphState {
         this.shownDefaultMinimum = tmpDefaultMinimum;
         this.shownKey = aKey;
         this.shownFocusedSmiles = aWholeNetwork != null ? this.focusedSmiles : null;
+        this.shownEffectiveMinimum = ScaffoldGraphState.getEffectiveMinimum(aWholeTree == null ? null : this.selectShownTree(aWholeTree, this.shownMinimum),
+                aWholeNetwork == null ? null : this.selectShownNetwork(aWholeNetwork, this.shownMinimum), this.shownMinimum);
         return this.shownMinimum;
     }
     //
@@ -387,6 +406,7 @@ public final class ScaffoldGraphState {
     public void clearShown() {
         this.shownKey = null;
         this.shownMinimum = 0;
+        this.shownEffectiveMinimum = 0;
         this.shownDefaultMinimum = 0;
         this.shownFocusedSmiles = null;
         this.focusedSmiles = null;
@@ -402,12 +422,23 @@ public final class ScaffoldGraphState {
     }
     //
     /**
-     * Returns the minimum with which the shown graph is shown.
+     * Returns the minimum with which the shown graph is reduced, the one requested by the user or the default.
      *
      * @return minimum number of molecules per shown scaffold, 0 if no graph is shown
      */
     public int getShownMinimum() {
         return this.shownMinimum;
+    }
+    //
+    /**
+     * Returns the effective minimum of the shown graph: the smallest number of molecules of the drawn scaffolds if the
+     * node limit leaves out scaffolds that reach the minimum with which it is reduced (see {@link #getShownMinimum()}),
+     * otherwise that minimum.
+     *
+     * @return effective minimum number of molecules per drawn scaffold, 0 if no graph is shown
+     */
+    public int getShownEffectiveMinimum() {
+        return this.shownEffectiveMinimum;
     }
     //
     /**
@@ -427,9 +458,9 @@ public final class ScaffoldGraphState {
     }
     //
     /**
-     * Returns the minimum that the minimum field shows for the given choices, i.e. with which Build would show their
-     * graph: the minimum of the shown graph if the choices are those of the shown graph, otherwise the one chosen for the
-     * key, otherwise {@link #AUTOMATIC_MINIMUM}.
+     * Returns the minimum that the minimum field shows for the given choices: the effective minimum of the shown graph
+     * (see {@link #getShownEffectiveMinimum()}) if the choices are those of the shown graph, otherwise the one chosen
+     * for the key, with which Build would show their graph, otherwise {@link #AUTOMATIC_MINIMUM}.
      *
      * @param aKey graph type, scaffold mode and selection of the choices, null if no molecule is selected
      * @return minimum, {@link #AUTOMATIC_MINIMUM} for the default
@@ -439,7 +470,7 @@ public final class ScaffoldGraphState {
             return ScaffoldGraphState.AUTOMATIC_MINIMUM;
         }
         if (aKey.equals(this.shownKey)) {
-            return this.shownMinimum;
+            return this.shownEffectiveMinimum;
         }
         Integer tmpChosen = this.chosenMinimumMap.get(aKey.toMinimumKey());
         return tmpChosen != null ? tmpChosen : ScaffoldGraphState.AUTOMATIC_MINIMUM;
@@ -448,9 +479,10 @@ public final class ScaffoldGraphState {
     /**
      * Returns whether the given choices differ from the shown graph, so that Build would show another graph: no graph is
      * shown, no molecule is selected, the graph type, scaffold mode, selection or limit of the number of rings of a
-     * molecule differ, or the minimum of the field gives another minimum than the shown one; {@link #AUTOMATIC_MINIMUM}
-     * gives the default of the shown whole graph, or 1 for the network of one scaffold, a number is clamped to 1 to the
-     * number of selected molecules.
+     * molecule differ, or the minimum of the field gives another minimum than the one with which the shown graph is
+     * reduced; {@link #AUTOMATIC_MINIMUM} gives the default of the shown whole graph, or 1 for the network of one
+     * scaffold, a number is clamped to 1 to the number of selected molecules. The effective minimum of the shown graph
+     * (see {@link #getShownEffectiveMinimum()}), which the field shows, is not a change either.
      *
      * @param aKey graph type, scaffold mode and selection of the choices, null if no molecule is selected
      * @param aFieldMinimum minimum of the field, {@link #AUTOMATIC_MINIMUM} or below for the default
@@ -460,13 +492,11 @@ public final class ScaffoldGraphState {
         if (aKey == null || !aKey.equals(this.shownKey)) {
             return true;
         }
-        int tmpMinimum;
         if (aFieldMinimum <= ScaffoldGraphState.AUTOMATIC_MINIMUM) {
-            tmpMinimum = this.focusedSmiles != null ? 1 : this.shownDefaultMinimum;
-        } else {
-            tmpMinimum = ScaffoldGraphState.clampMinimum(aFieldMinimum, aKey.rowIndices().cardinality());
+            return (this.focusedSmiles != null ? 1 : this.shownDefaultMinimum) != this.shownMinimum;
         }
-        return tmpMinimum != this.shownMinimum;
+        int tmpMinimum = ScaffoldGraphState.clampMinimum(aFieldMinimum, aKey.rowIndices().cardinality());
+        return tmpMinimum != this.shownMinimum && tmpMinimum != this.shownEffectiveMinimum;
     }
     //
     /**
@@ -702,6 +732,27 @@ public final class ScaffoldGraphState {
      */
     public static boolean isLegalMoleculeRingLimit(int aMoleculeRingLimit) {
         return aMoleculeRingLimit >= ScaffoldGraphState.MINIMUM_MOLECULE_RING_LIMIT && aMoleculeRingLimit <= ScaffoldGraphState.MAXIMUM_MOLECULE_RING_LIMIT;
+    }
+    //
+    /**
+     * Returns the effective minimum of a reduced graph: the smallest number of molecules of its scaffolds if the node
+     * limit left out scaffolds that reach the minimum with which it was reduced, otherwise that minimum.
+     *
+     * @param aShownTree tree reduced by {@link #selectShownTree(ScaffoldTree, int)}, null for a network
+     * @param aShownNetwork network reduced by {@link #selectShownNetwork(ScaffoldNetwork, int)}, null for a tree
+     * @param aMinimum minimum with which it was reduced
+     * @return effective minimum, at least the given minimum
+     */
+    public static int getEffectiveMinimum(ScaffoldTree aShownTree, ScaffoldNetwork aShownNetwork, int aMinimum) {
+        IntStream tmpCounts;
+        if (aShownTree != null && aShownTree.isNodeLimitApplied()) {
+            tmpCounts = aShownTree.getNodes().stream().mapToInt(ScaffoldTree.Node::getNumberOfMolecules);
+        } else if (aShownTree == null && aShownNetwork != null && aShownNetwork.isNodeLimitApplied()) {
+            tmpCounts = aShownNetwork.getNodes().stream().mapToInt(ScaffoldNetwork.Node::getNumberOfMolecules);
+        } else {
+            return aMinimum;
+        }
+        return Math.max(aMinimum, tmpCounts.min().orElse(aMinimum));
     }
     //
     /**
