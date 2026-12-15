@@ -231,10 +231,11 @@ public class Importer {
          */
         private int failedSmilesCount = 0;
         /**
-         * Number of molecules that were not imported and are to be logged individually, i.e. removed by the molecule
-         * filters or, if a filter is active, without SMILES code.
+         * Number of molecules to be logged individually, i.e. removed by the molecule filters (or, if a filter is
+         * active, without SMILES code) or reduced to their largest component and imported; only the first
+         * {@link Importer#MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} of them are logged.
          */
-        private int removedMoleculesToLogCount = 0;
+        private int moleculesToLogIndividuallyCount = 0;
     }
     //</editor-fold>
     //
@@ -244,12 +245,13 @@ public class Importer {
      */
     public static final String MOLECULE_NAME_PROPERTY_KEY = "MORTAR_IMPORTER_NAME";
     /**
-     * Maximum number of molecules removed at import (by the molecule filters, or without SMILES string if a filter is
-     * active) that are logged individually per import; further removals are only counted in one log line and in the
-     * filter summary, so that large imports do not exceed the space limit of the log files
+     * Maximum number of molecules that are logged individually per import, counted together for the molecules removed
+     * at import (by the molecule filters, or without SMILES string if a filter is active) and the molecules reduced to
+     * their largest component and imported; further ones are only counted in one log line and in the filter summary,
+     * so that large imports do not exceed the space limit of the log files
      * ({@link BasicDefinitions#LIMIT_OF_BYTES_USED_BY_LOG_FILES}).
      */
-    public static final int MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS = 1000;
+    public static final int MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES = 1000;
     /**
      * Unmodifiable Set of valid files extensions for file import.
      */
@@ -350,11 +352,14 @@ public class Importer {
      * compares the structures independently of the atom order and of the aromatic or Kekule notation (see
      * {@link MoleculeFilterUtil#createDuplicateKey(IAtomContainer, boolean, String, boolean)}); the SMILES strings
      * stored in the returned data models are not affected by this. Removed molecules are logged at level INFO with
-     * their name, their position among the read molecules, and the reason (for duplicates also name and position of the
-     * first occurrence), at most {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS} per import; a summary of the
-     * filters is logged after the import and can be retrieved via {@link #getMoleculeFilterSummary()}. With the default
-     * snapshot ({@link MoleculeFilterSettingsSnapshot#createDefault()}), the result is the same as without molecule
-     * filters.
+     * their name, their position among the successfully read molecules, and the reason (for duplicates also name and
+     * position of the first occurrence); imported molecules that were reduced to their largest component are logged with
+     * name and position as well. At most {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} such lines are logged
+     * per import. The position counts only the molecules that the file reader delivered, i.e. entries of an SD file and
+     * lines of a SMILES file that could not be read (and the header line) are not counted, so it can differ from the
+     * index of the entry or line in the file. A summary of the filters is logged after the import and can be retrieved
+     * via {@link #getMoleculeFilterSummary()}. With the default snapshot
+     * ({@link MoleculeFilterSettingsSnapshot#createDefault()}), the result is the same as without molecule filters.
      *
      * @param aFile File to import
      * @param isRegardStereo whether stereochemistry should be encoded in the SMILES strings
@@ -400,14 +405,14 @@ public class Importer {
         // of the file
         Consumer<IAtomContainer> tmpMoleculeProcessor = aMolecule -> {
             tmpStatistics.processedMoleculesCount++;
-            //1-based position of the molecule among the read molecules
+            //1-based position of the molecule among the successfully read molecules, unreadable entries are not counted
             int tmpPosition = tmpStatistics.processedMoleculesCount;
             this.preprocessMolecule(aMolecule, isFillOpenValencesWithImplH, tmpStatistics);
             String tmpName = aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY);
             MoleculeFilterResult tmpFilterResult = tmpFilterRun.applyStructuralFilters(aMolecule);
             if (!tmpFilterResult.isKept()) {
-                this.logRemovedMolecule(++tmpStatistics.removedMoleculesToLogCount, tmpName, tmpPosition,
-                        tmpFilterResult.getRejectionReason(), null);
+                this.logRemovedMolecule(tmpStatistics, tmpName, tmpPosition, tmpFilterResult.getRejectionReason(), null,
+                        tmpFilterResult.isReducedToLargestComponent());
                 return;
             }
             //the original container or, if it was reduced to its largest component, a new one with the same name and properties
@@ -418,8 +423,8 @@ public class Importer {
                 tmpStatistics.failedSmilesCount++;
                 tmpFilterRun.registerSmilesGenerationFailure();
                 if (tmpIsAnyFilterActive) {
-                    this.logRemovedMolecule(++tmpStatistics.removedMoleculesToLogCount, tmpName, tmpPosition,
-                            MoleculeFilterReason.SMILES_GENERATION_FAILED, null);
+                    this.logRemovedMolecule(tmpStatistics, tmpName, tmpPosition, MoleculeFilterReason.SMILES_GENERATION_FAILED,
+                            null, tmpFilterResult.isReducedToLargestComponent());
                 }
                 return;
             }
@@ -430,11 +435,14 @@ public class Importer {
                     : tmpSmiles;
             MoleculeFilterRun.FirstOccurrence tmpFirstOccurrence = tmpFilterRun.checkDuplicate(tmpDuplicateKey, tmpName, tmpPosition);
             if (tmpFirstOccurrence != null) {
-                this.logRemovedMolecule(++tmpStatistics.removedMoleculesToLogCount, tmpName, tmpPosition,
-                        MoleculeFilterReason.DUPLICATE, tmpFirstOccurrence);
+                this.logRemovedMolecule(tmpStatistics, tmpName, tmpPosition, MoleculeFilterReason.DUPLICATE,
+                        tmpFirstOccurrence, tmpFilterResult.isReducedToLargestComponent());
                 return;
             }
             tmpReturnList.add(this.createMoleculeDataModel(tmpMolecule, isRegardStereo, tmpSmiles));
+            if (tmpFilterResult.isReducedToLargestComponent()) {
+                this.logReducedMolecule(tmpStatistics, tmpName, tmpPosition);
+            }
         };
         switch (tmpInputFileType) {
             case Importer.ValidImportFileTypes.MOL_FILE:
@@ -462,11 +470,11 @@ public class Importer {
         this.moleculeFilterSummary = tmpFilterSummary;
         if (tmpStatistics.processedMoleculesCount > 0) {
             this.logPreprocessingSummary(tmpStatistics, isFillOpenValencesWithImplH);
-            if (tmpStatistics.removedMoleculesToLogCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS) {
-                int tmpNotLoggedCount = tmpStatistics.removedMoleculesToLogCount - Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS;
-                Importer.LOGGER.log(Level.INFO, () -> String.format("%d further molecules were not imported but are not " +
+            if (tmpStatistics.moleculesToLogIndividuallyCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) {
+                int tmpNotLoggedCount = tmpStatistics.moleculesToLogIndividuallyCount - Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES;
+                Importer.LOGGER.log(Level.INFO, () -> String.format("%d further removed or reduced molecules are not " +
                         "listed individually (at most %d per import); see the summary of the molecule filters below.",
-                        tmpNotLoggedCount, Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS));
+                        tmpNotLoggedCount, Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES));
             }
             Importer.LOGGER.log(Level.INFO, () -> String.format("Successfully imported %d molecules from file: %s; " +
                     "%d molecules could not be parsed into the internal data model (SMILES code generation failed). " +
@@ -820,30 +828,56 @@ public class Importer {
     //
     /**
      * Logs at level INFO that the given molecule was not imported for the given reason, with its name and its position
-     * among the read molecules (names are not necessarily unique) and, for duplicates, name and position of the first
-     * occurrence, e.g. "Molecule nan (no. 17 of the read molecules) was not imported, reason: DUPLICATE of molecule foo
-     * (no. 3)." Only the first {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS} removals of an import are
-     * logged.
+     * among the successfully read molecules (names are not necessarily unique; unreadable entries of the file are not
+     * counted) and, for duplicates, name and position of the first occurrence, e.g. "Molecule nan (no. 17 of the
+     * successfully read molecules) was not imported, reason: DUPLICATE of molecule foo (no. 3)." If the molecule was
+     * reduced to its largest component before, ", after its reduction to the largest component" is appended. Counts the molecule for the cap of individually logged
+     * molecules; only the first {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} removed or reduced molecules of
+     * an import are logged.
      *
-     * @param aRemovalNumber 1-based number of this removal in the import
+     * @param aStatistics statistics of the import holding the number of molecules to log individually
      * @param aName name of the removed molecule
-     * @param aPosition 1-based position of the removed molecule among the read molecules
+     * @param aPosition 1-based position of the removed molecule among the successfully read molecules
      * @param aReason the reason of the removal
      * @param aFirstOccurrence first occurrence of the structure for a duplicate, null otherwise
+     * @param isReducedToLargestComponent whether the molecule was reduced to its largest component before its removal
      */
-    private void logRemovedMolecule(int aRemovalNumber, String aName, int aPosition, MoleculeFilterReason aReason,
-                                    MoleculeFilterRun.FirstOccurrence aFirstOccurrence) {
-        if (aRemovalNumber > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS) {
+    private void logRemovedMolecule(Importer.ImportStatistics aStatistics, String aName, int aPosition,
+                                    MoleculeFilterReason aReason, MoleculeFilterRun.FirstOccurrence aFirstOccurrence,
+                                    boolean isReducedToLargestComponent) {
+        if (++aStatistics.moleculesToLogIndividuallyCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) {
             return;
         }
         Importer.LOGGER.log(Level.INFO, () -> {
-            String tmpLine = String.format("Molecule %s (no. %d of the read molecules) was not imported, reason: %s",
-                    aName, aPosition, aReason.name());
+            String tmpLine = String.format("Molecule %s (no. %d of the successfully read molecules) was not imported, " +
+                    "reason: %s", aName, aPosition, aReason.name());
             if (aFirstOccurrence != null) {
                 tmpLine += String.format(" of molecule %s (no. %d)", aFirstOccurrence.moleculeName(), aFirstOccurrence.position());
             }
+            if (isReducedToLargestComponent) {
+                tmpLine += ", after its reduction to the largest component";
+            }
             return tmpLine + ".";
         });
+    }
+    //
+    /**
+     * Logs at level INFO that the given molecule was reduced to its largest component and imported in this form, with
+     * its name and its position among the successfully read molecules, e.g. "Molecule nan (no. 17 of the successfully
+     * read molecules) was reduced to its largest component and imported." Counts the molecule for the cap of
+     * individually logged molecules, which removed and reduced molecules share; only the first
+     * {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} removed or reduced molecules of an import are logged.
+     *
+     * @param aStatistics statistics of the import holding the number of molecules to log individually
+     * @param aName name of the reduced molecule
+     * @param aPosition 1-based position of the reduced molecule among the successfully read molecules
+     */
+    private void logReducedMolecule(Importer.ImportStatistics aStatistics, String aName, int aPosition) {
+        if (++aStatistics.moleculesToLogIndividuallyCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) {
+            return;
+        }
+        Importer.LOGGER.log(Level.INFO, () -> String.format("Molecule %s (no. %d of the successfully read molecules) " +
+                "was reduced to its largest component and imported.", aName, aPosition));
     }
     //
     /**

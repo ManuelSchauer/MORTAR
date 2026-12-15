@@ -66,7 +66,8 @@ import java.util.logging.Logger;
  * {@link #checkDuplicate(String, String, int)} or {@link #isDuplicate(String)} with a key, not the first molecule in
  * the file. No GUI code is called.
  * <br>Removed molecules are not logged individually by this class, so that every removal is logged in one place only:
- * the importer logs one line per removed molecule with its name and the reason (see
+ * the importer logs one line per removed molecule with its name and the reason and one per imported molecule that was
+ * reduced to its largest component, up to a maximum number per import (see
  * {@link Importer#importMoleculeFile(java.io.File, boolean, boolean, boolean, MoleculeFilterSettingsSnapshot)}); the
  * summary can be logged via {@link MoleculeFilterSummary#toString()}. Only failed filter checks are logged here, with
  * the exception (see above).

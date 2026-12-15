@@ -570,9 +570,12 @@ public class MainViewController {
                 }
                 MoleculeFilterSummary tmpFilterSummary = tmpImporter.getMoleculeFilterSummary();
                 if (tmpImportedMoleculeDataModels == null || tmpImportedMoleculeDataModels.isEmpty()) {
-                    this.updateStatusBar(this.importerThread, Message.get("Status.importFailed"));
+                    boolean tmpIsAllRemovedByFilters = tmpFilterSummary != null && tmpFilterSummary.getRemovedByFiltersCount() > 0;
+                    //a data set emptied by the filters is no failure of the import
+                    this.updateStatusBar(this.importerThread, Message.get(tmpIsAllRemovedByFilters
+                            ? "MainViewController.ImportFilterSummary.AllRemoved.Status" : "Status.importFailed"));
                     this.isImportRunningProperty.setValue(false);
-                    if (tmpFilterSummary != null && tmpFilterSummary.getRemovedByFiltersCount() > 0) {
+                    if (tmpIsAllRemovedByFilters) {
                         MainViewController.LOGGER.log(Level.WARNING, "Import resulted in an empty data set because the " +
                                 "import filters removed all molecules that would otherwise have been imported.");
                         Platform.runLater(() -> this.showImportFilterSummary(tmpFilterSummary, true));
@@ -640,7 +643,8 @@ public class MainViewController {
     //
     /**
      * Shows the summary of the molecule filters of an import in a dialog: the numbers of read, imported, and reduced
-     * molecules and the removed molecules per reason, plus a hint where to find the removed molecules in the log file.
+     * molecules and the removed molecules per reason, plus a hint where to find the removed and the reduced molecules in
+     * the log file (at most {@link Importer#MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} per import).
      * Must be called in the JavaFX GUI thread.
      *
      * @param aFilterSummary summary of the molecule filters of the import
@@ -653,7 +657,8 @@ public class MainViewController {
         if (isAllRemoved) {
             tmpContent += Message.get("MainViewController.ImportFilterSummary.AllRemoved.Hint") + "\n\n";
         }
-        tmpContent += Message.get("MainViewController.ImportFilterSummary.LogFileHint") + "\n" + LogUtil.getLogFileDirectoryPath();
+        tmpContent += String.format(Message.get("MainViewController.ImportFilterSummary.LogFileHint"),
+                Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) + "\n" + LogUtil.getLogFileDirectoryPath();
         GuiUtil.guiMessageAlert(isAllRemoved ? Alert.AlertType.WARNING : Alert.AlertType.INFORMATION,
                 Message.get("MainViewController.ImportFilterSummary.Title"),
                 Message.get(isAllRemoved ? "MainViewController.ImportFilterSummary.AllRemoved.Header"

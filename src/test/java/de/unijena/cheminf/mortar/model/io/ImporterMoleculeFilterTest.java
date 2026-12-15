@@ -596,7 +596,7 @@ public class ImporterMoleculeFilterTest {
     /**
      * Tests an import in which the filters remove every molecule: an empty list (not null) is returned, and the
      * summary reports all molecules (except the empty SD record) as removed by the filters, so that the GUI can tell
-     * the user. Also checks that the message texts of the GUI dialog exist.
+     * the user. Also checks that the message texts of the GUI dialog and the status bar exist.
      *
      * @throws Exception if anything goes wrong
      */
@@ -627,11 +627,16 @@ public class ImporterMoleculeFilterTest {
         //the texts of the summary dialog of the main view controller exist (the dialog itself needs the GUI)
         for (String tmpKey : new String[] {"MainViewController.ImportFilterSummary.Title",
                 "MainViewController.ImportFilterSummary.Header", "MainViewController.ImportFilterSummary.AllRemoved.Header",
-                "MainViewController.ImportFilterSummary.AllRemoved.Hint", "MainViewController.ImportFilterSummary.LogFileHint"}) {
+                "MainViewController.ImportFilterSummary.AllRemoved.Hint", "MainViewController.ImportFilterSummary.LogFileHint",
+                "MainViewController.ImportFilterSummary.AllRemoved.Status"}) {
             String tmpText = Message.get(tmpKey);
             Assertions.assertFalse(tmpText.isBlank(), tmpKey);
             Assertions.assertFalse(tmpText.contains("not found"), tmpText);
         }
+        //the log file hint names the cap of individually logged molecules, as formatted by the main view controller
+        Assertions.assertTrue(String.format(Message.get("MainViewController.ImportFilterSummary.LogFileHint"),
+                Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES).contains("at most "
+                + Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES + " per import"));
     }
 
     /**
@@ -662,7 +667,7 @@ public class ImporterMoleculeFilterTest {
     /**
      * Tests the log lines of removed molecules: molecules with the same name are distinguished by their position, a
      * duplicate refers to name and position of the first occurrence, and at most
-     * {@link Importer#MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS} removals are logged individually per import,
+     * {@link Importer#MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} removals are logged individually per import,
      * followed by one line with the number of further removals; with exactly this number of removals, no such line is
      * written.
      *
@@ -679,11 +684,11 @@ public class ImporterMoleculeFilterTest {
         List<String> tmpLogLines = new ArrayList<>();
         this.importAndCaptureLog(this.createImporter(false), tmpSameNamesFile, true, false, tmpSnapshot, tmpLogLines);
         Assertions.assertEquals(List.of(
-                "Molecule nan (no. 3 of the read molecules) was not imported, reason: DUPLICATE of molecule nan (no. 1).",
-                "Molecule nan (no. 4 of the read molecules) was not imported, reason: DUPLICATE of molecule nan (no. 2)."),
+                "Molecule nan (no. 3 of the successfully read molecules) was not imported, reason: DUPLICATE of molecule nan (no. 1).",
+                "Molecule nan (no. 4 of the successfully read molecules) was not imported, reason: DUPLICATE of molecule nan (no. 2)."),
                 this.getRemovalLines(tmpLogLines));
         //the cap
-        int tmpMaximum = Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_REMOVALS;
+        int tmpMaximum = Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES;
         for (int tmpRemovedCount : new int[] {tmpMaximum, tmpMaximum + 2}) {
             StringBuilder tmpContent = new StringBuilder();
             for (int i = 1; i <= tmpRemovedCount + 1; i++) {
@@ -701,18 +706,65 @@ public class ImporterMoleculeFilterTest {
             Assertions.assertEquals(this.createDuplicateLine("mol2", 2, "mol1", 1), tmpRemovalLines.getFirst());
             Assertions.assertEquals(this.createDuplicateLine("mol" + (tmpMaximum + 1), tmpMaximum + 1, "mol1", 1),
                     tmpRemovalLines.getLast());
-            List<String> tmpFurtherLines = new ArrayList<>();
-            for (String tmpLine : tmpLogLines) {
-                if (tmpLine.contains("further molecules were not imported")) {
-                    tmpFurtherLines.add(tmpLine);
-                }
-            }
             if (tmpRemovedCount > tmpMaximum) {
-                Assertions.assertEquals(List.of("2 further molecules were not imported but are not listed individually "
-                        + "(at most " + tmpMaximum + " per import); see the summary of the molecule filters below."), tmpFurtherLines);
+                Assertions.assertEquals(List.of(this.createFurtherLine(2)), this.getFurtherLines(tmpLogLines));
             } else {
-                Assertions.assertEquals(List.of(), tmpFurtherLines);
+                Assertions.assertEquals(List.of(), this.getFurtherLines(tmpLogLines));
             }
+        }
+    }
+
+    /**
+     * Tests the log lines of molecules reduced to their largest component: an imported reduced molecule gets an own
+     * line, a reduced molecule that is removed afterwards gets the removal line with a note on the reduction, and a
+     * molecule that is not reduced gets no line. Removed and reduced molecules share the cap of
+     * {@link Importer#MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} individually logged molecules per import.
+     *
+     * @param aTempDir temporary directory provided by JUnit
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void testReductionLogLines(@TempDir Path aTempDir) throws Exception {
+        MoleculeFilterSettingsSnapshot tmpSnapshot = this.createSnapshot(
+                MoleculeFilterSettings.DisconnectedStructuresOption.KEEP_LARGEST_COMPONENT, false, true, 2, 3, true);
+        File tmpFile = aTempDir.resolve("Reductions.smi").toFile();
+        Files.writeString(tmpFile.toPath(), "CCO.O\tethanol_hydrate\nCC(=O)[O-].[Na+]\tsodium_acetate\n"
+                + "OCC.O\tethanol_hydrate_2\nCCN\tethylamine\n", StandardCharsets.US_ASCII);
+        Importer tmpImporter = this.createImporter(false);
+        List<String> tmpLogLines = new ArrayList<>();
+        List<MoleculeDataModel> tmpResult = this.importAndCaptureLog(tmpImporter, tmpFile, true, false, tmpSnapshot, tmpLogLines);
+        Assertions.assertEquals(List.of("ethanol_hydrate", "ethylamine"), this.getNames(tmpResult));
+        this.assertSummary(tmpImporter.getMoleculeFilterSummary(), 4, 2, 3, Map.of(
+                MoleculeFilterReason.HEAVY_ATOM_COUNT_OUT_OF_RANGE, 1,
+                MoleculeFilterReason.DUPLICATE, 1));
+        Assertions.assertEquals(List.of(
+                "Molecule ethanol_hydrate (no. 1 of the successfully read molecules) was reduced to its largest component and imported.",
+                "Molecule sodium_acetate (no. 2 of the successfully read molecules) was not imported, reason: "
+                        + "HEAVY_ATOM_COUNT_OUT_OF_RANGE, after its reduction to the largest component.",
+                "Molecule ethanol_hydrate_2 (no. 3 of the successfully read molecules) was not imported, reason: DUPLICATE "
+                        + "of molecule ethanol_hydrate (no. 1), after its reduction to the largest component."),
+                this.getMoleculeLines(tmpLogLines));
+        //the shared cap, with only reduced molecules and with one reduced and many removed molecules
+        int tmpMaximum = Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES;
+        StringBuilder tmpContent = new StringBuilder();
+        for (int i = 1; i <= tmpMaximum + 2; i++) {
+            tmpContent.append("CCO.O\tmol").append(i).append("\n");
+        }
+        File tmpHydratesFile = aTempDir.resolve("Hydrates.smi").toFile();
+        Files.writeString(tmpHydratesFile.toPath(), tmpContent.toString(), StandardCharsets.US_ASCII);
+        for (boolean tmpIsDuplicateFilterActive : new boolean[] {false, true}) {
+            tmpImporter = this.createImporter(false);
+            tmpLogLines = new ArrayList<>();
+            tmpResult = this.importAndCaptureLog(tmpImporter, tmpHydratesFile, true, false, this.createSnapshot(
+                    MoleculeFilterSettings.DisconnectedStructuresOption.KEEP_LARGEST_COMPONENT, false, false, 0, 0,
+                    tmpIsDuplicateFilterActive), tmpLogLines);
+            Assertions.assertEquals(tmpIsDuplicateFilterActive ? 1 : tmpMaximum + 2, tmpResult.size());
+            List<String> tmpMoleculeLines = this.getMoleculeLines(tmpLogLines);
+            Assertions.assertEquals(tmpMaximum, tmpMoleculeLines.size());
+            Assertions.assertEquals("Molecule mol1 (no. 1 of the successfully read molecules) was reduced to its largest "
+                    + "component and imported.", tmpMoleculeLines.getFirst());
+            Assertions.assertEquals(tmpIsDuplicateFilterActive ? tmpMaximum - 1 : 0, this.getRemovalLines(tmpLogLines).size());
+            Assertions.assertEquals(List.of(this.createFurtherLine(2)), this.getFurtherLines(tmpLogLines));
         }
     }
 
@@ -905,12 +957,12 @@ public class ImporterMoleculeFilterTest {
      * Creates the log line the importer writes for a molecule removed for a reason other than being a duplicate.
      *
      * @param aName molecule name
-     * @param aPosition 1-based position of the molecule among the read molecules
+     * @param aPosition 1-based position of the molecule among the successfully read molecules
      * @param aReason removal reason
      * @return expected log line
      */
     private String createRemovalLine(String aName, int aPosition, MoleculeFilterReason aReason) {
-        return "Molecule " + aName + " (no. " + aPosition + " of the read molecules) was not imported, reason: "
+        return "Molecule " + aName + " (no. " + aPosition + " of the successfully read molecules) was not imported, reason: "
                 + aReason.name() + ".";
     }
 
@@ -918,14 +970,59 @@ public class ImporterMoleculeFilterTest {
      * Creates the log line the importer writes for a molecule removed as duplicate.
      *
      * @param aName molecule name
-     * @param aPosition 1-based position of the molecule among the read molecules
+     * @param aPosition 1-based position of the molecule among the successfully read molecules
      * @param aFirstOccurrenceName name of the first occurrence
      * @param aFirstOccurrencePosition position of the first occurrence
      * @return expected log line
      */
     private String createDuplicateLine(String aName, int aPosition, String aFirstOccurrenceName, int aFirstOccurrencePosition) {
-        return "Molecule " + aName + " (no. " + aPosition + " of the read molecules) was not imported, reason: DUPLICATE "
+        return "Molecule " + aName + " (no. " + aPosition + " of the successfully read molecules) was not imported, reason: DUPLICATE "
                 + "of molecule " + aFirstOccurrenceName + " (no. " + aFirstOccurrencePosition + ").";
+    }
+
+    /**
+     * Creates the log line the importer writes for the removed or reduced molecules beyond the cap of individually
+     * logged molecules.
+     *
+     * @param aNotLoggedCount number of molecules that were not logged individually
+     * @return expected log line
+     */
+    private String createFurtherLine(int aNotLoggedCount) {
+        return aNotLoggedCount + " further removed or reduced molecules are not listed individually (at most "
+                + Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES + " per import); see the summary of the "
+                + "molecule filters below.";
+    }
+
+    /**
+     * Returns the log lines about removed or reduced molecules beyond the cap of individually logged molecules.
+     *
+     * @param aLogLinesList all captured log lines
+     * @return matching lines
+     */
+    private List<String> getFurtherLines(List<String> aLogLinesList) {
+        List<String> tmpLines = new ArrayList<>();
+        for (String tmpLine : aLogLinesList) {
+            if (tmpLine.contains("further removed or reduced molecules are not listed individually")) {
+                tmpLines.add(tmpLine);
+            }
+        }
+        return tmpLines;
+    }
+
+    /**
+     * Returns the log lines about individual removed or reduced molecules.
+     *
+     * @param aLogLinesList all captured log lines
+     * @return lines about removed or reduced molecules, in logging order
+     */
+    private List<String> getMoleculeLines(List<String> aLogLinesList) {
+        List<String> tmpLines = new ArrayList<>();
+        for (String tmpLine : aLogLinesList) {
+            if (tmpLine.startsWith("Molecule ") && tmpLine.contains(" of the successfully read molecules) ")) {
+                tmpLines.add(tmpLine);
+            }
+        }
+        return tmpLines;
     }
 
     /**
@@ -937,7 +1034,7 @@ public class ImporterMoleculeFilterTest {
     private List<String> getRemovalLines(List<String> aLogLinesList) {
         List<String> tmpLines = new ArrayList<>();
         for (String tmpLine : aLogLinesList) {
-            if (tmpLine.contains(" of the read molecules) was not imported, reason: ")) {
+            if (tmpLine.contains(" of the successfully read molecules) was not imported, reason: ")) {
                 tmpLines.add(tmpLine);
             }
         }
