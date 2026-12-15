@@ -700,6 +700,90 @@ class ScaffoldGraphStateTest {
     }
     //
     /**
+     * Tests the node limit with which the shown graph is drawn: remembered when a graph is shown, outdated when the limit
+     * changes afterwards and no longer when it is set back, kept by a copy, forgotten with the shown graph; and whether
+     * the shown graph is drawn again after a cancelled or failed calculation: only with an outdated limit, and not after
+     * a calculation of the key of the shown graph with the current limit, so that cancelling it does not start it again.
+     */
+    @Test
+    void testShownNodeLimit() {
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createTreeWithDefaultMinimum2();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGraphStateTest.bits(IntStream.range(0, tmpTree.getNumberOfMolecules()).toArray()));
+        ScaffoldGraphState.GraphKey tmpOtherKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, tmpKey.rowIndices());
+        int tmpOtherLimit = ScaffoldGraphState.MINIMUM_NODE_LIMIT;
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        //nothing shown: nothing to draw again
+        tmpState.setNodeLimit(tmpOtherLimit);
+        Assertions.assertFalse(tmpState.isShownNodeLimitOutdated());
+        Assertions.assertFalse(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, ScaffoldGraphState.NODE_LIMIT));
+        tmpState.setNodeLimit(ScaffoldGraphState.NODE_LIMIT);
+        tmpState.showGraph(tmpKey, tmpTree, null);
+        Assertions.assertFalse(tmpState.isShownNodeLimitOutdated());
+        Assertions.assertFalse(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, ScaffoldGraphState.NODE_LIMIT));
+        //changed while the graph of other choices is calculated
+        tmpState.setNodeLimit(tmpOtherLimit);
+        Assertions.assertTrue(tmpState.isShownNodeLimitOutdated());
+        Assertions.assertTrue(tmpState.copy().isShownNodeLimitOutdated());
+        Assertions.assertTrue(tmpState.copyFor(tmpOtherKey).isShownNodeLimitOutdated());
+        Assertions.assertTrue(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, ScaffoldGraphState.NODE_LIMIT));
+        Assertions.assertTrue(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, tmpOtherLimit));
+        Assertions.assertTrue(tmpState.isRedrawAfterCancellationNeeded(null, tmpOtherLimit));
+        //a calculation of the shown graph started with the former limit, e.g. of its network of one scaffold
+        Assertions.assertTrue(tmpState.isRedrawAfterCancellationNeeded(tmpKey, ScaffoldGraphState.NODE_LIMIT));
+        //a calculation of the shown graph with the current limit, e.g. the one that draws it again with this limit
+        Assertions.assertFalse(tmpState.isRedrawAfterCancellationNeeded(tmpKey, tmpOtherLimit));
+        //a key with another limit of the number of rings is another key
+        Assertions.assertTrue(tmpState.isRedrawAfterCancellationNeeded(new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, tmpKey.rowIndices(), 5), tmpOtherLimit));
+        //set back before anything was drawn again
+        tmpState.setNodeLimit(ScaffoldGraphState.NODE_LIMIT);
+        Assertions.assertFalse(tmpState.isShownNodeLimitOutdated());
+        Assertions.assertFalse(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, tmpOtherLimit));
+        //drawn again with the changed limit
+        tmpState.setNodeLimit(tmpOtherLimit);
+        tmpState.showGraph(tmpKey, tmpTree, null);
+        Assertions.assertFalse(tmpState.isShownNodeLimitOutdated());
+        Assertions.assertFalse(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, ScaffoldGraphState.NODE_LIMIT));
+        //forgotten with the shown graph
+        tmpState.setNodeLimit(ScaffoldGraphState.NODE_LIMIT);
+        Assertions.assertTrue(tmpState.isShownNodeLimitOutdated());
+        tmpState.clearShown();
+        Assertions.assertFalse(tmpState.isShownNodeLimitOutdated());
+        Assertions.assertFalse(tmpState.copy().isShownNodeLimitOutdated());
+        Assertions.assertFalse(tmpState.isRedrawAfterCancellationNeeded(tmpOtherKey, tmpOtherLimit));
+        tmpState.showGraph(tmpKey, tmpTree, null);
+        tmpState.setNodeLimit(tmpOtherLimit);
+        tmpState.clear();
+        Assertions.assertFalse(tmpState.isShownNodeLimitOutdated());
+    }
+    //
+    /**
+     * Tests the proposed name of an image file of the graph: the extension of the source name is left out, only the
+     * last one and not a dot at the start of the name; whitespace is removed, within the scaffold type it becomes "-";
+     * an empty scaffold type or source is left out with its "_".
+     */
+    @Test
+    void testImageFileName() {
+        Assertions.assertEquals("ScaffoldTree_biofacquim-06-2025", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, "biofacquim-06-2025.sdf"));
+        Assertions.assertEquals("ScaffoldNetwork_Murcko-framework_molecules", ScaffoldGraphState.getImageFileName("ScaffoldNetwork", " Murcko  framework ",
+                "molecules.smi"));
+        Assertions.assertEquals("ScaffoldTree_molecules", ScaffoldGraphState.getImageFileName("ScaffoldTree", "", "molecules"));
+        Assertions.assertEquals("ScaffoldTree_a.b", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, "a.b.sdf"));
+        Assertions.assertEquals("ScaffoldTree_name", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, "name."));
+        Assertions.assertEquals("ScaffoldTree_.molecules", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, ".molecules"));
+        Assertions.assertEquals("ScaffoldTree_.molecules", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, ".molecules.sdf"));
+        Assertions.assertEquals("ScaffoldTree_..molecules", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, "..molecules"));
+        Assertions.assertEquals("ScaffoldTree_mymolecules", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, "my molecules.mol"));
+        //no source: no trailing "_"
+        Assertions.assertEquals("ScaffoldTree", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, ""));
+        Assertions.assertEquals("ScaffoldTree", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, null));
+        Assertions.assertEquals("ScaffoldTree", ScaffoldGraphState.getImageFileName("ScaffoldTree", null, "  "));
+        Assertions.assertEquals("ScaffoldTree_Murcko-framework", ScaffoldGraphState.getImageFileName("ScaffoldTree", "Murcko framework", ""));
+        Assertions.assertThrows(NullPointerException.class, () -> ScaffoldGraphState.getImageFileName(null, null, "molecules.sdf"));
+    }
+    //
+    /**
      * Tests that reducing a graph with its effective minimum draws the same scaffolds with the same edges and numbers of
      * hidden children as reducing it with the requested minimum, for every requested minimum and node limit: of the
      * synthetic tree and network with ties at the limit and of the tree and network of the tutorial molecules in every

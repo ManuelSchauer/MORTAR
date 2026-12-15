@@ -409,7 +409,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     private ScaffoldGraphState.GraphKey choiceKey;
     /**
      * Whether the last calculation was cancelled or failed, until the next calculation or a change of the graph type,
-     * scaffold type or selection.
+     * scaffold type or selection; a calculation that only draws the shown graph again with a node limit changed meanwhile
+     * keeps it (see {@link #handleCancelledCalculation(ScaffoldGraphState.GraphKey, int)}).
      */
     private boolean isCalculationCancelled;
     //</editor-fold>
@@ -563,7 +564,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Applies the maximum number of drawn scaffolds of the preferences (see
      * {@link SettingsContainer#getScaffoldGraphNodeLimitSetting()}) to the open window: the shown graph is reduced and
      * drawn again with it, without calculating the scaffolds again; the drawings of newly shown scaffolds are made in the
-     * background. While a graph is built, it is shown with the new limit. Does nothing without window; a window opened
+     * background. While a calculation runs, the graph it shows when it is done is drawn with the new limit; if it is
+     * cancelled or fails, the graph that is still shown is drawn again with the new limit (see
+     * {@link #handleCancelledCalculation(ScaffoldGraphState.GraphKey, int)}). Does nothing without window; a window opened
      * later reads the setting itself.
      */
     public void applyNodeLimitSetting() {
@@ -830,7 +833,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Molecules tab, and shows it with the minimum of the field: "auto" gives the default minimum of the graph, a number
      * is clamped to 1 to the number of selected molecules. The graph is shown from the kept graphs and drawings if
      * possible, otherwise after a background calculation of what is missing; the shown graph stays until then, and if the
-     * calculation is cancelled or fails, the requested minimum is set back (see {@link #handleCancelledCalculation}). Does
+     * calculation is cancelled or fails, the requested minimum is set back (see
+     * {@link #handleCancelledCalculation(ScaffoldGraphState.GraphKey, int)}). Does
      * nothing while a calculation runs, without selected molecules, or if the choices are those of the shown graph.
      */
     private void build() {
@@ -1035,10 +1039,11 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         }
         boolean tmpIsTree = this.getShownGraphType() == ScaffoldGraphState.GraphType.TREE;
         ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption tmpMode = this.getShownScaffoldModeOption();
-        //the scaffold type unless it is the default, e.g. "ScaffoldTree_Murcko-framework_[source]"
-        String tmpModePart = tmpMode == ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE ? "" : "_" + tmpMode.getDisplayName().trim().replaceAll("\\s+", "-");
-        String tmpBaseName = FileUtil.replaceIllegalFileNameCharacters((Message.get(tmpIsTree ? "ScaffoldGraphView.tree.fileName.text"
-                : "ScaffoldGraphView.network.fileName.text") + tmpModePart + "_" + this.sourceName).replaceAll("\\s+", ""), "_");
+        //the scaffold type unless it is the default and the source without its file extension, e.g.
+        // "ScaffoldTree_Murcko-framework_[source]"; the window title keeps the whole name of the source
+        String tmpModeName = tmpMode == ScaffoldGraphViewController.DEFAULT_SCAFFOLD_MODE ? null : tmpMode.getDisplayName();
+        String tmpBaseName = FileUtil.replaceIllegalFileNameCharacters(ScaffoldGraphState.getImageFileName(Message.get(tmpIsTree
+                ? "ScaffoldGraphView.tree.fileName.text" : "ScaffoldGraphView.network.fileName.text"), tmpModeName, this.sourceName), "_");
         File tmpFile = OverviewViewController.showPngSaveDialog(this.settingsContainer, tmpBaseName, Message.get(tmpIsTree
                 ? "ScaffoldGraphView.tree.saveImageButton.fileChooser.title" : "ScaffoldGraphView.network.saveImageButton.fileChooser.title"), this.stage);
         if (tmpFile == null || !tmpGraphPane.isShowingContent()) {
@@ -1124,13 +1129,15 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Calculates in the background what is missing for the given graph type and selection: its whole graph if it is not
      * kept, and the drawings of the scaffolds and molecules to show; then shows the graph. The shown graph stays while the
      * calculation runs, without its network changes (see {@link ScaffoldGraphView#setCalculationRunning(boolean)}); a
-     * cancelled or failed calculation leaves it.
+     * cancelled or failed calculation leaves it (see {@link #handleCancelledCalculation(ScaffoldGraphState.GraphKey, int)}).
      *
      * @param anInput graph type, selection, kept graphs and state
      */
     private void startCalculation(CalculationInput anInput) {
         Task<Calculation> tmpTask = this.createCalculationTask(anInput);
         boolean tmpIsTree = anInput.key().type() == ScaffoldGraphState.GraphType.TREE;
+        //read before the calculation thread starts, which uses the state copy
+        int tmpNodeLimit = anInput.state().getNodeLimit();
         this.runningTask = tmpTask;
         this.runningKey = anInput.key();
         this.isCalculationCancelled = false;
@@ -1145,7 +1152,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             this.endCalculation();
             Calculation tmpCalculation = tmpTask.getValue();
             if (tmpCalculation == null) {
-                this.handleCancelledCalculation(tmpKey);
+                this.handleCancelledCalculation(tmpKey, tmpNodeLimit);
                 return;
             }
             if (tmpCalculation.tree() != null) {
@@ -1162,7 +1169,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             }
             ScaffoldGraphState.GraphKey tmpKey = this.runningKey;
             this.endCalculation();
-            this.handleCancelledCalculation(tmpKey);
+            this.handleCancelledCalculation(tmpKey, tmpNodeLimit);
         });
         tmpTask.setOnFailed(anEvent -> {
             if (this.runningTask != tmpTask) {
@@ -1170,7 +1177,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             }
             ScaffoldGraphState.GraphKey tmpKey = this.runningKey;
             this.endCalculation();
-            this.handleCancelledCalculation(tmpKey);
+            this.handleCancelledCalculation(tmpKey, tmpNodeLimit);
             Throwable tmpCause = tmpTask.getException();
             ScaffoldGraphViewController.LOGGER.log(Level.SEVERE, String.valueOf(tmpCause), tmpCause);
             GuiUtil.guiExceptionAlert(Message.get(tmpIsTree ? "ScaffoldGraphView.tree.error.title" : "ScaffoldGraphView.network.error.title"),
@@ -1188,12 +1195,19 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * started the calculation is set back to the one before (see
      * {@link ScaffoldGraphState#restoreRequestedMinimum(ScaffoldGraphState.GraphKey)}), so that later redraws of the shown
      * graph do not use it; if the calculation was for the shown graph itself, e.g. for its network of one scaffold, the
-     * state is set back to the graph that is still shown (see {@link ScaffoldGraphState#restoreFocus()}); Build is
-     * enabled again if the choices differ from the shown graph.
+     * state is set back to the graph that is still shown (see {@link ScaffoldGraphState#restoreFocus()}). If the node
+     * limit of the preferences was changed since the shown graph was drawn, e.g. while the calculation ran, the shown
+     * graph is drawn again with the current limit (see
+     * {@link ScaffoldGraphState#isRedrawAfterCancellationNeeded(ScaffoldGraphState.GraphKey, int)}): at once if its
+     * drawings are kept, otherwise after a calculation of the missing drawings, during which the window shows that a
+     * calculation runs; a cancelled or failed calculation that drew the shown graph with the current limit does not start
+     * another one. The notice that the calculation was cancelled is shown when no calculation runs and the choices differ
+     * from the shown graph, and Build is enabled again then.
      *
      * @param aKey graph type, scaffold type and selection of the calculation
+     * @param aNodeLimit node limit with which the calculation was started
      */
-    private void handleCancelledCalculation(ScaffoldGraphState.GraphKey aKey) {
+    private void handleCancelledCalculation(ScaffoldGraphState.GraphKey aKey, int aNodeLimit) {
         if (!this.isWindowShowing()) {
             return;
         }
@@ -1202,6 +1216,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             //not from the graph area, where the scaffold whose network is shown may not be drawn
             this.state.restoreFocus();
         }
+        //after the minimum and the focus are set back, so that the graph is drawn as it is shown, only with the new limit
+        if (this.state.isRedrawAfterCancellationNeeded(aKey, aNodeLimit)) {
+            this.show(this.state.getShownKey());
+        }
+        //set after show(), since a started calculation resets it; while that calculation runs, the window shows that it
+        // runs instead of the notice
         this.isCalculationCancelled = true;
         this.updateBuildControls();
     }
@@ -1335,7 +1355,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         List<ScaffoldGraphPane.TileArea> tmpTileAreas = this.createTileAreas(tmpSections, aWholeTree, aWholeNetwork, aKey.moleculeRingLimit());
         String tmpLimit = ScaffoldGraphViewController.getLimitLine(tmpShownTree, tmpShownNetwork, tmpMinimum, tmpEffectiveMinimum);
         if (tmpIsWholeGraphEmpty && tmpTileAreas.isEmpty()) {
-            this.view.showMessage(Message.get("ScaffoldGraphView.noScaffold.text"));
+            //molecules without ring system and left out ones have sections, so that all selected molecules are without
+            // valid scaffold; they are named in the line above the graph
+            this.view.showMessage(Message.get("ScaffoldGraphView.noValidScaffold.text"));
         } else if (tmpShownSmiles.isEmpty() && !tmpIsWholeGraphEmpty && tmpTileAreas.isEmpty()) {
             this.view.showMessage(String.format(Message.get("ScaffoldGraphView.noFrequentScaffold.text"), tmpMinimum));
         } else {

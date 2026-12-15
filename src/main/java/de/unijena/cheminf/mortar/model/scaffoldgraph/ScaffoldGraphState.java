@@ -58,7 +58,9 @@ import java.util.stream.IntStream;
  * replaced until the graph is shown, so that a cancelled or failed calculation of the request can set it back (see
  * {@link #restoreRequestedMinimum(GraphKey)}) and the state agrees with the graph that is still shown. The network of
  * one scaffold belongs to the shown graph: the graph of other choices is shown without it (see
- * {@link #copyFor(GraphKey)}).
+ * {@link #copyFor(GraphKey)}). The state also remembers the node limit with which the shown graph is drawn, so that a
+ * graph that is still shown after a cancelled or failed calculation can be drawn again with a limit changed meanwhile
+ * (see {@link #isRedrawAfterCancellationNeeded(GraphKey, int)}).
  * <p>
  * If the node limit leaves out scaffolds that reach the minimum of the shown graph, the drawn scaffolds have more
  * molecules than this minimum: the state keeps the minimum with which the graph is reduced, the one requested by the
@@ -309,6 +311,10 @@ public final class ScaffoldGraphState {
      */
     private String shownFocusedSmiles;
     /**
+     * Node limit with which the shown graph is drawn (see {@link #setNodeLimit(int)}), 0 if no graph is shown.
+     */
+    private int shownNodeLimit;
+    /**
      * Key of the last request of a minimum by Build (see {@link #requestMinimum(GraphKey, int, int)}) whose graph has not
      * been shown yet, null if there is none; the minima it replaced are {@link #chosenMinimumBeforeRequest} and
      * {@link #focusMinimumBeforeRequest}.
@@ -357,6 +363,7 @@ public final class ScaffoldGraphState {
         tmpCopy.shownEffectiveMinimum = this.shownEffectiveMinimum;
         tmpCopy.shownDefaultMinimum = this.shownDefaultMinimum;
         tmpCopy.shownFocusedSmiles = this.shownFocusedSmiles;
+        tmpCopy.shownNodeLimit = this.shownNodeLimit;
         tmpCopy.requestedKey = this.requestedKey;
         tmpCopy.chosenMinimumBeforeRequest = this.chosenMinimumBeforeRequest;
         tmpCopy.focusMinimumBeforeRequest = this.focusMinimumBeforeRequest;
@@ -396,7 +403,8 @@ public final class ScaffoldGraphState {
      * one scaffold is left if the graph of another key was shown before or its scaffold is missing; then the minimum of
      * the network of one scaffold, the one chosen for the key, or the default of the whole graph (see
      * {@link #getMinimum(GraphKey, ScaffoldTree, ScaffoldNetwork)}). The effective minimum of the drawn scaffolds is
-     * determined as well (see {@link #getShownEffectiveMinimum()}). The minimum replaced by the last request is
+     * determined as well (see {@link #getShownEffectiveMinimum()}), and the current node limit is remembered as the one
+     * the graph is drawn with (see {@link #isShownNodeLimitOutdated()}). The minimum replaced by the last request is
      * forgotten, since a graph is shown with the requested one (see {@link #restoreRequestedMinimum(GraphKey)}).
      *
      * @param aKey graph type, scaffold mode and selection
@@ -416,6 +424,7 @@ public final class ScaffoldGraphState {
         this.shownDefaultMinimum = tmpDefaultMinimum;
         this.shownKey = aKey;
         this.shownFocusedSmiles = aWholeNetwork != null ? this.focusedSmiles : null;
+        this.shownNodeLimit = this.nodeLimit;
         this.shownEffectiveMinimum = ScaffoldGraphState.getEffectiveMinimum(aWholeTree == null ? null : this.selectShownTree(aWholeTree, this.shownMinimum),
                 aWholeNetwork == null ? null : this.selectShownNetwork(aWholeNetwork, this.shownMinimum), this.shownMinimum);
         this.requestedKey = null;
@@ -423,8 +432,8 @@ public final class ScaffoldGraphState {
     }
     //
     /**
-     * Forgets the shown graph and its network of one scaffold, e.g. when the window shows a message instead of a graph,
-     * and the minimum replaced by the last request (see {@link #restoreRequestedMinimum(GraphKey)}), since there is no
+     * Forgets the shown graph with its network of one scaffold and the node limit it is drawn with, e.g. when the window
+     * shows a message instead of a graph, and the minimum replaced by the last request (see {@link #restoreRequestedMinimum(GraphKey)}), since there is no
      * shown graph left to agree with.
      */
     public void clearShown() {
@@ -433,6 +442,7 @@ public final class ScaffoldGraphState {
         this.shownEffectiveMinimum = 0;
         this.shownDefaultMinimum = 0;
         this.shownFocusedSmiles = null;
+        this.shownNodeLimit = 0;
         this.focusedSmiles = null;
         this.requestedKey = null;
     }
@@ -464,6 +474,35 @@ public final class ScaffoldGraphState {
      */
     public int getShownEffectiveMinimum() {
         return this.shownEffectiveMinimum;
+    }
+    //
+    /**
+     * Returns whether the shown graph is drawn with another node limit than the current one (see
+     * {@link #setNodeLimit(int)}), e.g. since the limit was changed while the graph of other choices was calculated.
+     *
+     * @return true if a graph is shown and the node limit has changed since it was shown
+     */
+    public boolean isShownNodeLimitOutdated() {
+        return this.shownKey != null && this.shownNodeLimit != this.nodeLimit;
+    }
+    //
+    /**
+     * Returns whether the shown graph is to be drawn again with the current node limit after the calculation of the given
+     * key, started with the given node limit, was cancelled or failed: if the shown graph is drawn with another node limit
+     * (see {@link #isShownNodeLimitOutdated()}), unless the calculation was one of the key of the shown graph with the
+     * current node limit, e.g. one that drew the shown graph again with this limit, since drawing it again would only
+     * repeat what was cancelled or failed.
+     *
+     * @param aKey graph type, scaffold mode, selection and limit of the number of rings of the cancelled or failed
+     *             calculation, may be null
+     * @param aNodeLimit node limit with which that calculation was started
+     * @return true if the shown graph is to be drawn again with the current node limit
+     */
+    public boolean isRedrawAfterCancellationNeeded(GraphKey aKey, int aNodeLimit) {
+        if (!this.isShownNodeLimitOutdated()) {
+            return false;
+        }
+        return !this.shownKey.equals(aKey) || aNodeLimit != this.nodeLimit;
     }
     //
     /**
@@ -902,6 +941,45 @@ public final class ScaffoldGraphState {
      */
     public static String getAutomaticMinimumText() {
         return Message.get("ScaffoldGraphView.minimum.auto");
+    }
+    //
+    /**
+     * Returns the proposed name of an image file of the graph without the extension of the image: the given name of the
+     * graph type, the given name of the scaffold type and the given name of the source of the molecules without its file
+     * extension, joined by "_" and without whitespace, e.g. "ScaffoldTree_Murcko-framework_molecules" for the source
+     * "molecules.sdf"; whitespace within the name of the scaffold type becomes "-". Only the last extension of the source
+     * name is left out, so that "a.b.sdf" gives "a.b"; dots at the start of the source name do not begin an extension, so
+     * that ".molecules" stays as it is and ".molecules.sdf" gives ".molecules". A name of the scaffold type or of the
+     * source that is null or empty is left out with its "_". Illegal characters of a file name are not replaced.
+     *
+     * @param aGraphTypeName name of the graph type, e.g. "ScaffoldTree"
+     * @param aScaffoldModeName name of the scaffold type, null or empty for none, e.g. for the default scaffold type
+     * @param aSourceName name of the source of the molecules, e.g. the imported file with its extension, null or empty
+     *                    for none
+     * @return proposed file name without extension
+     * @throws NullPointerException if the name of the graph type is null
+     */
+    public static String getImageFileName(String aGraphTypeName, String aScaffoldModeName, String aSourceName) throws NullPointerException {
+        Objects.requireNonNull(aGraphTypeName, "aGraphTypeName is null");
+        StringBuilder tmpFileName = new StringBuilder(aGraphTypeName.replaceAll("\\s+", ""));
+        String tmpModeName = aScaffoldModeName == null ? "" : aScaffoldModeName.trim().replaceAll("\\s+", "-");
+        if (!tmpModeName.isEmpty()) {
+            tmpFileName.append('_').append(tmpModeName);
+        }
+        String tmpSourceName = aSourceName == null ? "" : aSourceName;
+        int tmpFirstIndexAfterDots = 0;
+        while (tmpFirstIndexAfterDots < tmpSourceName.length() && tmpSourceName.charAt(tmpFirstIndexAfterDots) == '.') {
+            tmpFirstIndexAfterDots++;
+        }
+        int tmpExtensionIndex = tmpSourceName.lastIndexOf('.');
+        if (tmpExtensionIndex > tmpFirstIndexAfterDots) {
+            tmpSourceName = tmpSourceName.substring(0, tmpExtensionIndex);
+        }
+        tmpSourceName = tmpSourceName.replaceAll("\\s+", "");
+        if (!tmpSourceName.isEmpty()) {
+            tmpFileName.append('_').append(tmpSourceName);
+        }
+        return tmpFileName.toString();
     }
     //</editor-fold>
     //
