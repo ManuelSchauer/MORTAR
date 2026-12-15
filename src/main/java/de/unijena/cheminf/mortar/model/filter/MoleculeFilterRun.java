@@ -34,6 +34,7 @@ import org.openscience.cdk.interfaces.IAtomContainer;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -59,8 +60,11 @@ import java.util.logging.Logger;
  * one structural filter is active, otherwise it is passed on unchanged as before. If an active structural filter
  * throws an exception (or a stack overflow error) for a molecule, the molecule is removed (fail-closed, because it is
  * unknown whether it meets the criteria), counted with {@link MoleculeFilterReason#FILTER_CHECK_FAILED}, and the
- * exception is logged; no exception is propagated.
- * <br>Thread safety: the structural filtering is stateless and may run in parallel; the counting, the duplicate check,
+ * exception is logged, with its stack trace only for the first
+ * {@link #MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES} failures of the run and as one line without stack trace
+ * afterwards, so that a systematic failure does not flood the log; no exception is propagated.
+ * <br>Thread safety: the structural filtering may run in parallel (its only state, the number of failed filter checks
+ * for the log, is an atomic counter); the counting, the duplicate check,
  * and {@link #getSummary()} are synchronised, so the summary may also be retrieved by another thread (e.g. the GUI
  * thread) during the run. Note that with parallel callers, "first occurrence" means the first call of
  * {@link #checkDuplicate(String, String, int)} or {@link #isDuplicate(String)} with a key, not the first molecule in
@@ -86,6 +90,14 @@ public class MoleculeFilterRun {
      */
     public record FirstOccurrence(String moleculeName, int position) {
     }
+    //</editor-fold>
+    //
+    //<editor-fold desc="Public static final constants">
+    /**
+     * Maximum number of failed filter checks per run that are logged with the stack trace of the exception; further
+     * failures of the run are logged as one line with the exception message only.
+     */
+    public static final int MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES = 3;
     //</editor-fold>
     //
     //<editor-fold desc="Private static final constants">
@@ -117,6 +129,12 @@ public class MoleculeFilterRun {
      * Number of removed molecules per reason. Guarded by this.
      */
     private final EnumMap<MoleculeFilterReason, Integer> removedCountsMap;
+
+    /**
+     * Number of failed filter checks so far, for limiting the logged stack traces; thread-safe because the structural
+     * filtering is not synchronised.
+     */
+    private final AtomicInteger filterCheckFailureCount;
     //</editor-fold>
     //
     //<editor-fold desc="Private variables">
@@ -152,6 +170,7 @@ public class MoleculeFilterRun {
         for (MoleculeFilterReason tmpReason : MoleculeFilterReason.values()) {
             this.removedCountsMap.put(tmpReason, 0);
         }
+        this.filterCheckFailureCount = new AtomicInteger(0);
         this.readCount = 0;
         this.keptCount = 0;
         this.reducedToLargestComponentCount = 0;
@@ -332,12 +351,34 @@ public class MoleculeFilterRun {
         } catch (Exception | StackOverflowError anError) {
             //stack overflow errors are caught as well because CDK's connected components search is recursive and might
             // overflow for huge molecules; the molecule is removed because it is unknown whether it meets the criteria
-            MoleculeFilterRun.LOGGER.log(Level.WARNING, String.format("A molecule filter check failed for molecule %s, " +
-                    "the molecule is removed: %s", aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY),
-                    anError.toString()), anError);
+            this.logFilterCheckFailure(aMolecule, anError);
             return MoleculeFilterResult.createRejectedResult(MoleculeFilterReason.FILTER_CHECK_FAILED, tmpIsReduced);
         }
         return MoleculeFilterResult.createKeptResult(tmpMolecule, tmpIsReduced);
+    }
+
+    /**
+     * Logs at level WARNING that a filter check failed for the given molecule and that it is removed. The stack trace
+     * of the given throwable is only logged for the first {@link #MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES}
+     * failures of this run (the last of them announces this); further failures are logged as one line with the
+     * throwable's message only.
+     *
+     * @param aMolecule the molecule whose filter check failed
+     * @param aThrowable the exception or error thrown by the filter check
+     */
+    private void logFilterCheckFailure(IAtomContainer aMolecule, Throwable aThrowable) {
+        int tmpFailureNumber = this.filterCheckFailureCount.incrementAndGet();
+        String tmpMessage = String.format("A molecule filter check failed for molecule %s, the molecule is removed: %s",
+                aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY), aThrowable.toString());
+        if (tmpFailureNumber < MoleculeFilterRun.MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES) {
+            MoleculeFilterRun.LOGGER.log(Level.WARNING, tmpMessage, aThrowable);
+        } else if (tmpFailureNumber == MoleculeFilterRun.MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES) {
+            MoleculeFilterRun.LOGGER.log(Level.WARNING, tmpMessage + String.format(" (further failed filter checks of " +
+                    "this import are logged without stack trace, at most %d are logged with it)",
+                    MoleculeFilterRun.MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES), aThrowable);
+        } else {
+            MoleculeFilterRun.LOGGER.log(Level.WARNING, tmpMessage);
+        }
     }
     //</editor-fold>
 }

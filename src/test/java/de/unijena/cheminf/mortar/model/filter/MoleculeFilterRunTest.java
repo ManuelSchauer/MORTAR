@@ -44,6 +44,10 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 /**
  * Tests the {@link MoleculeFilterRun} on a small synthetic "dirty" data set that is run through the importer's
@@ -465,6 +469,76 @@ public class MoleculeFilterRunTest {
     }
 
     /**
+     * Tests that a failed filter check is logged with its stack trace only for the first
+     * {@link MoleculeFilterRun#MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES} failures of a run, also if the
+     * molecules are filtered by several threads at once, and as one line without stack trace afterwards; every failure
+     * is logged and counted, and a new run logs the stack trace again.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void testFilterCheckFailureStackTracesAreCapped() throws Exception {
+        MoleculeFilterSettingsSnapshot tmpSnapshot = this.createSnapshot(
+                MoleculeFilterSettings.DisconnectedStructuresOption.KEEP_UNCHANGED, true, false, 0, 0, false);
+        MoleculeFilterRun tmpRun = new MoleculeFilterRun(tmpSnapshot);
+        int tmpMaximum = MoleculeFilterRun.MAXIMUM_NUMBER_OF_LOGGED_FILTER_CHECK_STACK_TRACES;
+        int tmpFailureCount = tmpMaximum + 20;
+        List<LogRecord> tmpLogRecords = new ArrayList<>();
+        Logger tmpLogger = Logger.getLogger(MoleculeFilterRun.class.getName());
+        Handler tmpHandler = new Handler() {
+            @Override
+            public synchronized void publish(LogRecord aRecord) {
+                tmpLogRecords.add(aRecord);
+            }
+            @Override
+            public void flush() {
+                //nothing to do
+            }
+            @Override
+            public void close() {
+                //nothing to do
+            }
+        };
+        tmpLogger.addHandler(tmpHandler);
+        try {
+            ExecutorService tmpExecutor = Executors.newFixedThreadPool(4);
+            try {
+                List<Future<MoleculeFilterResult>> tmpFutures = new ArrayList<>(tmpFailureCount);
+                for (int i = 0; i < tmpFailureCount; i++) {
+                    IAtomContainer tmpFailingMolecule = this.createFailingMolecule("failing" + i);
+                    tmpFutures.add(tmpExecutor.submit(() -> tmpRun.applyStructuralFilters(tmpFailingMolecule)));
+                }
+                for (Future<MoleculeFilterResult> tmpFuture : tmpFutures) {
+                    Assertions.assertEquals(MoleculeFilterReason.FILTER_CHECK_FAILED, tmpFuture.get().getRejectionReason());
+                }
+            } finally {
+                tmpExecutor.shutdown();
+            }
+            Assertions.assertEquals(tmpFailureCount, tmpRun.getSummary().getRemovedCount(MoleculeFilterReason.FILTER_CHECK_FAILED));
+            synchronized (tmpHandler) {
+                Assertions.assertEquals(tmpFailureCount, tmpLogRecords.size());
+                Assertions.assertEquals(tmpMaximum, tmpLogRecords.stream().filter(aRecord -> aRecord.getThrown() != null).count());
+                for (LogRecord tmpRecord : tmpLogRecords) {
+                    Assertions.assertEquals(Level.WARNING, tmpRecord.getLevel());
+                    Assertions.assertTrue(tmpRecord.getMessage().startsWith("A molecule filter check failed for molecule failing"),
+                            tmpRecord.getMessage());
+                }
+                Assertions.assertEquals(1, tmpLogRecords.stream().filter(aRecord -> aRecord.getMessage().contains(
+                        "further failed filter checks of this import are logged without stack trace")).count());
+                tmpLogRecords.clear();
+            }
+            //a new run starts counting again
+            new MoleculeFilterRun(tmpSnapshot).applyStructuralFilters(this.createFailingMolecule("failing_new_run"));
+            synchronized (tmpHandler) {
+                Assertions.assertEquals(1, tmpLogRecords.size());
+                Assertions.assertNotNull(tmpLogRecords.getFirst().getThrown());
+            }
+        } finally {
+            tmpLogger.removeHandler(tmpHandler);
+        }
+    }
+
+    /**
      * Tests that the structural filtering can be called from several threads at once and the counts still add up.
      *
      * @throws Exception if anything goes wrong
@@ -508,6 +582,25 @@ public class MoleculeFilterRunTest {
     //</editor-fold>
     //
     //<editor-fold desc="Private methods">
+    /**
+     * Creates a molecule with one carbon atom and the given name for which every filter check that iterates its atoms
+     * throws an exception.
+     *
+     * @param aName molecule name
+     * @return the molecule
+     */
+    private IAtomContainer createFailingMolecule(String aName) {
+        IAtomContainer tmpFailingMolecule = new AtomContainer() {
+            @Override
+            public Iterable<IAtom> atoms() {
+                throw new IllegalStateException("Test exception thrown on purpose.");
+            }
+        };
+        tmpFailingMolecule.addAtom(SilentChemObjectBuilder.getInstance().newInstance(IAtom.class, "C"));
+        tmpFailingMolecule.setProperty(Importer.MOLECULE_NAME_PROPERTY_KEY, aName);
+        return tmpFailingMolecule;
+    }
+
     /**
      * Parses and preprocesses the dirty data set like the importer.
      *
