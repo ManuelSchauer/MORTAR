@@ -31,6 +31,7 @@ import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.openscience.cdk.exception.CDKException;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.interfaces.IBond;
@@ -167,6 +168,85 @@ class ChemUtilAtomOrderSmilesTest {
                     }
                 }
             }
+        }
+    }
+    //
+    /**
+     * Pseudo atoms bonded by a single and a double bond to the same atom in a fragment that reaches the last fallback
+     * of the unique SMILES creation with a kekulized clone: "*C(=*)c1ccccc1[C@@H](F)Cl" with aromaticity flags and
+     * aromatic bonds without bond order (parsed without kekulization), with the SMILES code created without
+     * aromaticity. The first attempt fails (no Kekulé SMILES for bonds without bond order), the aromatic nitrogen fix
+     * does not apply, and the SMILES code is created for the kekulized clone. Without stereochemistry, the
+     * SmilesGenerator writes this clone as "*C(=*)C=1C=CC=CC1C(F)Cl" or "*=C(*)C=1C=CC=CC1C(F)Cl" depending on the atom
+     * order, so the fallback must also give one SMILES code for all orders of the atoms and bonds, the same as for the
+     * molecule parsed with kekulization.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    void testLinkAtomsWithDifferentBondOrdersInKekulizedClone() throws Exception {
+        String tmpSmiles = "*C(=*)c1ccccc1[C@@H](F)Cl";
+        IAtomContainer tmpMolecule = ChemUtil.parseSmilesToAtomContainer(tmpSmiles, false, false);
+        IAtomContainer tmpKekulizedMolecule = ChemUtil.parseSmilesToAtomContainer(tmpSmiles, true, false);
+        Random tmpRandom = new Random(ChemUtilAtomOrderSmilesTest.SEED);
+        List<IAtomContainer> tmpMolecules = new ArrayList<>(ChemUtilAtomOrderSmilesTest.PERMUTATIONS + 1);
+        tmpMolecules.add(tmpMolecule);
+        for (int i = 0; i < ChemUtilAtomOrderSmilesTest.PERMUTATIONS; i++) {
+            tmpMolecules.add(ChemUtilAtomOrderSmilesTest.permuteAtomsAndBonds(tmpMolecule, tmpRandom));
+        }
+        for (boolean tmpIsStereo : new boolean[] {true, false}) {
+            int tmpFlavor = tmpIsStereo ? SmiFlavor.Unique | SmiFlavor.Stereo : SmiFlavor.Unique;
+            String tmpExpected = ChemUtil.createUniqueSmiles(tmpKekulizedMolecule, tmpIsStereo, false);
+            Assertions.assertNotNull(tmpExpected);
+            for (IAtomContainer tmpAtomContainer : tmpMolecules) {
+                //the first attempt and the aromatic nitrogen fix fail, the SMILES code is created in the last fallback
+                Assertions.assertThrows(CDKException.class, () -> SmilesGenerator.create(tmpAtomContainer, tmpFlavor,
+                        new int[tmpAtomContainer.getAtomCount()]));
+                Assertions.assertNull(ChemUtil.fixAromaticNitrogenAndCreateSMILES(tmpAtomContainer));
+                Assertions.assertEquals(tmpExpected, ChemUtil.createUniqueSmiles(tmpAtomContainer, tmpIsStereo, false),
+                        "stereo " + tmpIsStereo);
+            }
+        }
+    }
+    //
+    /**
+     * Pseudo atoms bonded by a single and a double bond to the same atom in a fragment that reaches the last fallback
+     * of the unique SMILES creation without a Kekulé structure: the remnant of issue #281 (an opened aromatic ring with
+     * an odd number of aromatic atoms and aromatic bonds without bond order, re-created from its SMILES) with a
+     * "C(=*)*" group at an aromatic end atom. With stereochemistry, the first attempt fails (no InChI numbering for
+     * bonds without bond order), the aromatic nitrogen fix does not apply, and the SMILES code is created for the clone
+     * of {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean, boolean)} with single bonds instead of the aromatic
+     * bonds without bond order. This SMILES code must keep the stereochemistry and must not depend on the order of the
+     * atoms and bonds. Note that the InChI numbering already orders these two pseudo atoms independently of the atom
+     * order (as far as tested), so this test checks the combination of both fixes rather than the tie breaking.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    void testLinkAtomsWithDifferentBondOrdersWithoutKekuleStructure() throws Exception {
+        String tmpSmiles = "*C(=*)ccc1C[C@@H]2CCCC[C@H]2Cc1c";
+        //no Kekulé structure can be assigned
+        Assertions.assertThrows(CDKException.class, () -> ChemUtil.parseSmilesToAtomContainer(tmpSmiles, true, false));
+        IAtomContainer tmpMolecule = ChemUtil.parseSmilesToAtomContainer(tmpSmiles, false, false);
+        Random tmpRandom = new Random(ChemUtilAtomOrderSmilesTest.SEED);
+        List<IAtomContainer> tmpMolecules = new ArrayList<>(ChemUtilAtomOrderSmilesTest.PERMUTATIONS + 1);
+        tmpMolecules.add(tmpMolecule);
+        for (int i = 0; i < ChemUtilAtomOrderSmilesTest.PERMUTATIONS; i++) {
+            tmpMolecules.add(ChemUtilAtomOrderSmilesTest.permuteAtomsAndBonds(tmpMolecule, tmpRandom));
+        }
+        //the first attempt and the aromatic nitrogen fix fail, so the SMILES code is created in the last fallback
+        for (IAtomContainer tmpAtomContainer : tmpMolecules) {
+            Assertions.assertThrows(CDKException.class, () -> SmilesGenerator.create(tmpAtomContainer,
+                    SmiFlavor.Unique | SmiFlavor.UseAromaticSymbols | SmiFlavor.Stereo, new int[tmpAtomContainer.getAtomCount()]));
+            Assertions.assertNull(ChemUtil.fixAromaticNitrogenAndCreateSMILES(tmpAtomContainer));
+        }
+        String tmpExpected = ChemUtil.createUniqueSmiles(tmpMolecule, true, true);
+        Assertions.assertNotNull(tmpExpected);
+        Assertions.assertTrue(tmpExpected.contains("@"), tmpExpected);
+        for (IAtomContainer tmpAtomContainer : tmpMolecules) {
+            Assertions.assertEquals(tmpExpected, ChemUtil.createUniqueSmiles(tmpAtomContainer, true, true));
+            //the two-argument variant encodes aromaticity
+            Assertions.assertEquals(tmpExpected, ChemUtil.createUniqueSmiles(tmpAtomContainer, true));
         }
     }
     //
