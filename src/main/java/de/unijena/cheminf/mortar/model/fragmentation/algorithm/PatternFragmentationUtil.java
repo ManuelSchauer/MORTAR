@@ -157,12 +157,79 @@ final class PatternFragmentationUtil {
      * Computes the canonical rank of every atom as its position in the unique SMILES code of the molecule. This
      * numbering does not depend on the input atom order, and neighbouring atoms get close ranks because the SMILES code
      * is written by a depth-first traversal. Should the SMILES code not be creatable, the ranks of the CDK canonical
-     * labelling are used instead, which do not depend on the input atom order either.
+     * labelling are used instead, which do not depend on the input atom order either. Explicit hydrogen atoms (see
+     * {@link #getExplicitHydrogenAtomFlags(IAtomContainer, int[][])}) are ranked last, by the ranks of their neighbours,
+     * and the other atoms are ranked as if these hydrogen atoms were implicit, so that a molecule is processed the same
+     * way with explicit and with implicit hydrogen atoms.
+     *
+     * @param aMolecule the molecule
+     * @return canonical rank of every atom, indexed by atom index
+     * @throws CloneNotSupportedException if an atom cannot be cloned
+     */
+    static int[] getCanonicalRanks(IAtomContainer aMolecule) throws CloneNotSupportedException {
+        int[][] tmpAdjacencyList = GraphUtil.toAdjList(aMolecule);
+        boolean[] tmpIsExplicitHydrogen = PatternFragmentationUtil.getExplicitHydrogenAtomFlags(aMolecule, tmpAdjacencyList);
+        boolean tmpHasExplicitHydrogen = false;
+        for (boolean tmpIsExplicitHydrogenAtom : tmpIsExplicitHydrogen) {
+            tmpHasExplicitHydrogen = tmpHasExplicitHydrogen || tmpIsExplicitHydrogenAtom;
+        }
+        if (!tmpHasExplicitHydrogen) {
+            return PatternFragmentationUtil.getCanonicalRanksOfAtoms(aMolecule);
+        }
+        int tmpAtomCount = aMolecule.getAtomCount();
+        int[] tmpIndexInCopy = new int[tmpAtomCount];
+        IChemObjectBuilder tmpBuilder = aMolecule.getBuilder();
+        IAtomContainer tmpCopy = tmpBuilder.newAtomContainer();
+        for (int i = 0; i < tmpAtomCount; i++) {
+            tmpIndexInCopy[i] = -1;
+            if (tmpIsExplicitHydrogen[i]) {
+                continue;
+            }
+            IAtom tmpAtom = aMolecule.getAtom(i);
+            int tmpHydrogenCount = Objects.requireNonNullElse(tmpAtom.getImplicitHydrogenCount(), 0);
+            for (int tmpNeighbour : tmpAdjacencyList[i]) {
+                tmpHydrogenCount += tmpIsExplicitHydrogen[tmpNeighbour] ? 1 : 0;
+            }
+            IAtom tmpCopiedAtom = tmpAtom.clone();
+            tmpCopiedAtom.setImplicitHydrogenCount(tmpHydrogenCount);
+            tmpCopiedAtom.setIsAromatic(tmpAtom.isAromatic());
+            tmpCopy.addAtom(tmpCopiedAtom);
+            tmpIndexInCopy[i] = tmpCopy.getAtomCount() - 1;
+        }
+        for (IBond tmpBond : aMolecule.bonds()) {
+            int tmpBegin = tmpIndexInCopy[aMolecule.indexOf(tmpBond.getBegin())];
+            int tmpEnd = tmpIndexInCopy[aMolecule.indexOf(tmpBond.getEnd())];
+            if (tmpBegin >= 0 && tmpEnd >= 0) {
+                IBond tmpCopiedBond = tmpBuilder.newInstance(IBond.class, tmpCopy.getAtom(tmpBegin), tmpCopy.getAtom(tmpEnd),
+                        tmpBond.getOrder());
+                tmpCopiedBond.setIsAromatic(tmpBond.isAromatic());
+                tmpCopy.addBond(tmpCopiedBond);
+            }
+        }
+        int[] tmpRanksInCopy = PatternFragmentationUtil.getCanonicalRanksOfAtoms(tmpCopy);
+        //the other atoms by their ranks, then the explicit hydrogen atoms by the ranks of their neighbours; hydrogen
+        // atoms of the same neighbour with the same mass number are equivalent
+        long[] tmpLabels = new long[tmpAtomCount];
+        for (int i = 0; i < tmpAtomCount; i++) {
+            if (tmpIsExplicitHydrogen[i]) {
+                tmpLabels[i] = ((long) (tmpAtomCount + tmpRanksInCopy[tmpIndexInCopy[tmpAdjacencyList[i][0]]]) << 10)
+                        | (Objects.requireNonNullElse(aMolecule.getAtom(i).getMassNumber(), 0) & 0x3ff);
+            } else {
+                tmpLabels[i] = (long) tmpRanksInCopy[tmpIndexInCopy[i]] << 10;
+            }
+        }
+        return PatternFragmentationUtil.getRanksOfLabels(tmpLabels);
+    }
+
+    /**
+     * Computes the canonical rank of every atom of the given molecule as its position in the unique SMILES code of the
+     * molecule or, should the SMILES code not be creatable, by the CDK canonical labelling, see
+     * {@link #getCanonicalRanks(IAtomContainer)}.
      *
      * @param aMolecule the molecule
      * @return canonical rank of every atom, indexed by atom index
      */
-    static int[] getCanonicalRanks(IAtomContainer aMolecule) {
+    private static int[] getCanonicalRanksOfAtoms(IAtomContainer aMolecule) {
         int[] tmpSmilesOrder = new int[aMolecule.getAtomCount()];
         try {
             new SmilesGenerator(SmiFlavor.Unique).create(aMolecule, tmpSmilesOrder);
@@ -301,6 +368,25 @@ final class PatternFragmentationUtil {
             }
         }
         return false;
+    }
+
+    /**
+     * Flags the explicit hydrogen atoms of the given molecule, i.e. the hydrogen atoms (atomic number one, any isotope)
+     * that have exactly one neighbour, which is no hydrogen atom itself. The hydrogen atoms of molecular hydrogen and
+     * hydrogen atoms with more than one neighbour are not flagged.
+     *
+     * @param aMolecule the molecule
+     * @param anAdjacencyList adjacency list of the molecule
+     * @return flags of the explicit hydrogen atoms, indexed by atom index
+     */
+    static boolean[] getExplicitHydrogenAtomFlags(IAtomContainer aMolecule, int[][] anAdjacencyList) {
+        boolean[] tmpIsExplicitHydrogen = new boolean[anAdjacencyList.length];
+        for (int i = 0; i < anAdjacencyList.length; i++) {
+            tmpIsExplicitHydrogen[i] = Objects.equals(aMolecule.getAtom(i).getAtomicNumber(), IElement.H)
+                    && anAdjacencyList[i].length == 1
+                    && !Objects.equals(aMolecule.getAtom(anAdjacencyList[i][0]).getAtomicNumber(), IElement.H);
+        }
+        return tmpIsExplicitHydrogen;
     }
 
     /**
@@ -467,15 +553,19 @@ final class PatternFragmentationUtil {
             tmpIsAnyDoubleBondNeeded = tmpIsAnyDoubleBondNeeded || tmpNeedsDoubleBondOfAtom;
         }
         if (tmpIsAnyDoubleBondNeeded) {
-            //canonical numbering of the fragment that distinguishes the roles of the atoms in the assignment
+            //canonical numbering of the fragment that distinguishes the roles of the atoms in the assignment; the basic
+            // invariants do not depend on whether hydrogen atoms are explicit or implicit
             int[][] tmpAdjacencyList = GraphUtil.toAdjList(aFragment);
             long[] tmpInvariants = Canon.basicInvariants(aFragment, tmpAdjacencyList);
+            boolean[] tmpIsExplicitHydrogen = PatternFragmentationUtil.getExplicitHydrogenAtomFlags(aFragment, tmpAdjacencyList);
             for (int i = 0; i < tmpAtomCount; i++) {
                 IAtom tmpAtom = aFragment.getAtom(i);
                 int tmpBondOrderSum = 0;
                 for (IBond tmpBond : aFragment.getConnectedBondsList(tmpAtom)) {
-                    //aromatic bonds have no order yet
-                    tmpBondOrderSum += tmpBond.isAromatic() ? 0 : tmpBond.getOrder().numeric();
+                    //aromatic bonds have no order yet, bonds to explicit hydrogen atoms are left out like implicit ones
+                    if (!tmpBond.isAromatic() && !tmpIsExplicitHydrogen[aFragment.indexOf(tmpBond.getOther(tmpAtom))]) {
+                        tmpBondOrderSum += tmpBond.getOrder().numeric();
+                    }
                 }
                 //the number of added hydrogen atoms distinguishes atoms that differ only if no saturation is set
                 tmpInvariants[i] = (tmpInvariants[i] << 11)
@@ -485,7 +575,18 @@ final class PatternFragmentationUtil {
                         | (tmpNeedsDoubleBond[i] ? 2 : 0)
                         | (aHasCutAromaticBondArray[i] ? 1 : 0);
             }
-            int[] tmpRanks = PatternFragmentationUtil.getRanksOfLabels(Canon.label(aFragment, tmpAdjacencyList, tmpInvariants));
+            //explicit hydrogen atoms are separated from the graph and ranked last, so that the other atoms are numbered
+            // as with implicit hydrogen atoms
+            int[][] tmpGraphWithoutHydrogens = new int[tmpAtomCount][];
+            for (int i = 0; i < tmpAtomCount; i++) {
+                tmpGraphWithoutHydrogens[i] = tmpIsExplicitHydrogen[i] ? new int[0]
+                        : Arrays.stream(tmpAdjacencyList[i]).filter(aNeighbour -> !tmpIsExplicitHydrogen[aNeighbour]).toArray();
+            }
+            long[] tmpLabels = Canon.label(aFragment, tmpGraphWithoutHydrogens, tmpInvariants);
+            for (int i = 0; i < tmpAtomCount; i++) {
+                tmpLabels[i] += tmpIsExplicitHydrogen[i] ? tmpAtomCount : 0;
+            }
+            int[] tmpRanks = PatternFragmentationUtil.getRanksOfLabels(tmpLabels);
             int[] tmpAtomOfRank = new int[tmpAtomCount];
             for (int i = 0; i < tmpAtomCount; i++) {
                 tmpAtomOfRank[tmpRanks[i]] = i;

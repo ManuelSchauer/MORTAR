@@ -34,11 +34,13 @@ import de.unijena.cheminf.mortar.model.util.SimplePatternListProperty;
 
 import javafx.beans.property.SimpleBooleanProperty;
 
+import org.openscience.cdk.graph.GraphUtil;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
 import org.openscience.cdk.smarts.SmartsPattern;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -69,6 +71,19 @@ import java.util.Objects;
  * {@link #MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN} mappings onto one molecule, otherwise the fragmentation of this
  * molecule fails with an exception; this protects against unspecific patterns whose number of mappings grows
  * combinatorially with the size of the molecule.
+ * <br>
+ * <br><b>Explicit hydrogen atoms</b>: An explicit hydrogen atom, i.e. an atom with atomic number one (any isotope)
+ * that has exactly one neighbour, which is no hydrogen atom, belongs to the fragment of its neighbour unless it is
+ * matched itself: a match takes along the explicit hydrogen atoms of its atoms that are not part of the match, and
+ * these hydrogen atoms count as part of the match, so they are not part of the remainder. Explicit hydrogen atoms
+ * are also left out of the canonical order of the atoms. Molecules with explicit hydrogen atoms therefore yield the
+ * same fragments as with implicit ones, apart from the representation of the hydrogen atoms, as long as the patterns
+ * match both representations alike (unlike, e.g., the degree primitive D, which counts bonds to explicit hydrogen
+ * atoms). A hydrogen atom that a pattern matches explicitly, e.g. {@code [2H]} or {@code [#1]}, is part of this
+ * match like any other atom. If overlapping matches are filtered, a hydrogen atom that is already part of a returned
+ * match is not taken along by a later match of its neighbour; otherwise, every match that contains the neighbour takes
+ * it along. The hydrogen atoms of molecular hydrogen and hydrogen atoms with more than one neighbour are treated like
+ * all other atoms.
  * <br>
  * <br><b>Fragment construction</b>: Every fragment is built by copying the respective atoms and the bonds between
  * them into a new atom container, without removing bonds from a molecule, so the input molecule is not altered. Free
@@ -203,6 +218,13 @@ public class SmartsFragmenter extends AbstractCustomPatternFragmenter {
      * fails with an exception instead of running out of time or memory.
      */
     public static final int MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN = 100_000;
+    //</editor-fold>
+    //
+    //<editor-fold desc="Private static final constants">
+    /**
+     * Empty array of atom indices, for atoms without explicit hydrogen atoms.
+     */
+    private static final int[] NO_ATOMS = new int[0];
     //</editor-fold>
     //
     //<editor-fold desc="Private final variables">
@@ -435,7 +457,8 @@ public class SmartsFragmenter extends AbstractCustomPatternFragmenter {
             List<CompiledPattern> tmpPatterns = this.getCompiledPatterns();
             IAtomContainer tmpPreparedMolecule = PatternFragmentationUtil.prepareMolecule(aMolecule);
             int[] tmpCanonicalRanks = PatternFragmentationUtil.getCanonicalRanks(tmpPreparedMolecule);
-            //atoms that are part of a returned match
+            int[][] tmpExplicitHydrogenAtoms = SmartsFragmenter.getExplicitHydrogenAtoms(tmpPreparedMolecule);
+            //atoms that are part of a returned match, including the explicit hydrogen atoms that it takes along
             boolean[] tmpIsAtomMatched = new boolean[tmpPreparedMolecule.getAtomCount()];
             for (CompiledPattern tmpPattern : tmpPatterns) {
                 int[][] tmpMatches = SmartsFragmenter.getUniqueMatches(tmpPattern, tmpPreparedMolecule);
@@ -443,10 +466,12 @@ public class SmartsFragmenter extends AbstractCustomPatternFragmenter {
                     if (tmpIsOverlapFiltered && PatternFragmentationUtil.isAnyAtomFlagged(tmpMatch, tmpIsAtomMatched)) {
                         continue;
                     }
-                    for (int tmpAtomIndex : tmpMatch) {
+                    int[] tmpFragmentAtoms = SmartsFragmenter.addExplicitHydrogenAtoms(tmpMatch, tmpExplicitHydrogenAtoms,
+                            tmpIsAtomMatched, tmpIsOverlapFiltered);
+                    for (int tmpAtomIndex : tmpFragmentAtoms) {
                         tmpIsAtomMatched[tmpAtomIndex] = true;
                     }
-                    IAtomContainer tmpFragment = PatternFragmentationUtil.createFragment(tmpPreparedMolecule, tmpMatch, tmpIsSaturated);
+                    IAtomContainer tmpFragment = PatternFragmentationUtil.createFragment(tmpPreparedMolecule, tmpFragmentAtoms, tmpIsSaturated);
                     tmpFragment.setProperty(IMoleculeFragmenter.FRAGMENT_CATEGORY_PROPERTY_KEY, tmpPattern.category());
                     tmpFragments.add(tmpFragment);
                 }
@@ -512,6 +537,73 @@ public class SmartsFragmenter extends AbstractCustomPatternFragmenter {
                                 aPattern.category(), SmartsFragmenter.MAXIMUM_NUMBER_OF_MAPPINGS_PER_PATTERN))
                 .uniqueAtoms()
                 .toArray();
+    }
+
+    /**
+     * Returns the explicit hydrogen atoms of every atom of the given molecule, see
+     * {@link PatternFragmentationUtil#getExplicitHydrogenAtomFlags(IAtomContainer, int[][])}. The hydrogen atoms of
+     * molecular hydrogen and hydrogen atoms with more than one neighbour are therefore not included.
+     *
+     * @param aMolecule the prepared molecule
+     * @return indices of the explicit hydrogen atoms of every atom, indexed by atom index
+     */
+    private static int[][] getExplicitHydrogenAtoms(IAtomContainer aMolecule) {
+        int[][] tmpAdjacencyList = GraphUtil.toAdjList(aMolecule);
+        boolean[] tmpIsExplicitHydrogen = PatternFragmentationUtil.getExplicitHydrogenAtomFlags(aMolecule, tmpAdjacencyList);
+        int[][] tmpExplicitHydrogenAtoms = new int[tmpAdjacencyList.length][];
+        for (int i = 0; i < tmpAdjacencyList.length; i++) {
+            tmpExplicitHydrogenAtoms[i] = SmartsFragmenter.NO_ATOMS;
+        }
+        for (int i = 0; i < tmpAdjacencyList.length; i++) {
+            if (!tmpIsExplicitHydrogen[i]) {
+                continue;
+            }
+            int tmpNeighbour = tmpAdjacencyList[i][0];
+            int[] tmpHydrogenAtoms = Arrays.copyOf(tmpExplicitHydrogenAtoms[tmpNeighbour], tmpExplicitHydrogenAtoms[tmpNeighbour].length + 1);
+            tmpHydrogenAtoms[tmpHydrogenAtoms.length - 1] = i;
+            tmpExplicitHydrogenAtoms[tmpNeighbour] = tmpHydrogenAtoms;
+        }
+        return tmpExplicitHydrogenAtoms;
+    }
+
+    /**
+     * Returns the atoms of the given match followed by the explicit hydrogen atoms of these atoms that the match takes
+     * along, see the class documentation: an explicit hydrogen atom that is not part of the match itself belongs to the
+     * fragment of its neighbour. If overlapping matches are filtered, hydrogen atoms that are already part of a
+     * returned match, i.e. that an earlier pattern matched explicitly, are not taken again.
+     *
+     * @param aMatch atom indices of the match
+     * @param anExplicitHydrogenAtomsArray indices of the explicit hydrogen atoms of every atom, indexed by atom index,
+     *                                     see {@link #getExplicitHydrogenAtoms(IAtomContainer)}
+     * @param anIsAtomMatchedArray flags of the atoms that are part of a returned match, indexed by atom index
+     * @param isOverlapFiltered whether overlapping matches are filtered
+     * @return atom indices of the fragment, the atoms of the match first and in their order
+     */
+    private static int[] addExplicitHydrogenAtoms(int[] aMatch, int[][] anExplicitHydrogenAtomsArray,
+                                                  boolean[] anIsAtomMatchedArray, boolean isOverlapFiltered) {
+        List<Integer> tmpHydrogenAtoms = new ArrayList<>(0);
+        for (int tmpAtomIndex : aMatch) {
+            for (int tmpHydrogenAtom : anExplicitHydrogenAtomsArray[tmpAtomIndex]) {
+                if (isOverlapFiltered && anIsAtomMatchedArray[tmpHydrogenAtom]) {
+                    continue;
+                }
+                boolean tmpIsPartOfMatch = false;
+                for (int tmpMatchedAtomIndex : aMatch) {
+                    tmpIsPartOfMatch = tmpIsPartOfMatch || tmpMatchedAtomIndex == tmpHydrogenAtom;
+                }
+                if (!tmpIsPartOfMatch) {
+                    tmpHydrogenAtoms.add(tmpHydrogenAtom);
+                }
+            }
+        }
+        if (tmpHydrogenAtoms.isEmpty()) {
+            return aMatch;
+        }
+        int[] tmpFragmentAtoms = Arrays.copyOf(aMatch, aMatch.length + tmpHydrogenAtoms.size());
+        for (int i = 0; i < tmpHydrogenAtoms.size(); i++) {
+            tmpFragmentAtoms[aMatch.length + i] = tmpHydrogenAtoms.get(i);
+        }
+        return tmpFragmentAtoms;
     }
     //</editor-fold>
 }

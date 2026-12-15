@@ -37,8 +37,10 @@ import org.junit.jupiter.api.Test;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.interfaces.IBond;
+import org.openscience.cdk.interfaces.IElement;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
 import org.openscience.cdk.smiles.SmilesParser;
+import org.openscience.cdk.tools.manipulator.AtomContainerManipulator;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -369,6 +371,49 @@ public class SmirksFragmenterTest {
         tmpFragmenter.setRulesSetting("[N+:1]-!@[CH3:2]>>[N+0:1].[C:2]");
         Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C", "CN(C)C"),
                 FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C[N+](C)(C)C"))));
+    }
+    //
+    /**
+     * Tests that explicit hydrogen atoms stay with their atoms, since the fragments are the unconnected parts of the
+     * transformed molecule, so that molecules with explicit hydrogen atoms yield the same fragments as with implicit ones.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void explicitHydrogenAtomsTest() throws Exception {
+        SmirksFragmenter tmpFragmenter = new SmirksFragmenter();
+        tmpFragmenter.setRulesSetting(SmirksFragmenterTest.AMIDE + ">>[*:1].[*:2]");
+        List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("[H]N(C)C(=O)C([H])([H])[H]"));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CN", "CC=O"),
+                FragmenterTestUtil.normalisedSmiles(FragmenterTestUtil.fragmentSmiles(tmpFragments).toArray(new String[0])));
+        Assertions.assertEquals(2, tmpFragments.size());
+        String[][] tmpRulesAndMolecules = new String[][] {
+                {SmirksFragmenterTest.AMIDE + ">>[*:1].[*:2]", "CC(=O)NC", "CC(=O)Nc1ccc(O)cc1"},
+                {"[C:1]-[$(C(=O)[OH]):2]>>[*:1].[*:2]", "C[C@](O)(CC)C(=O)O", "C/C=C(/C(=O)O)C", "N[C@@H](C)C(=O)O"},
+                {SmirksFragmenterTest.AROMATIC_CARBON_AROMATIC_CARBON + ">>[*:1].[*:2]", "c1ccccc1-c1ccncc1"},
+                {"[c:1]:[n:2]>>[c:1].[n:2]", "Cc1cccnc1", "Cc1ccc2ccccc2n1"}};
+        for (String[] tmpCase : tmpRulesAndMolecules) {
+            tmpFragmenter.setRulesSetting(tmpCase[0]);
+            for (IMoleculeFragmenter.FragmentSaturationOption tmpOption : IMoleculeFragmenter.FragmentSaturationOption.values()) {
+                tmpFragmenter.setFragmentSaturationSetting(tmpOption);
+                for (int i = 1; i < tmpCase.length; i++) {
+                    String tmpMessage = tmpCase[0] + " " + tmpCase[i] + " " + tmpOption;
+                    IAtomContainer tmpExplicitHydrogenMolecule = this.smilesParser.parseSmiles(tmpCase[i]);
+                    AtomContainerManipulator.convertImplicitToExplicitHydrogens(tmpExplicitHydrogenMolecule);
+                    List<IAtomContainer> tmpExplicitFragments = tmpFragmenter.fragmentMolecule(tmpExplicitHydrogenMolecule);
+                    Assertions.assertEquals(
+                            FragmenterTestUtil.hydrogenSuppressedSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpCase[i]))),
+                            FragmenterTestUtil.hydrogenSuppressedSmiles(tmpExplicitFragments), tmpMessage);
+                    for (IAtomContainer tmpFragment : tmpExplicitFragments) {
+                        boolean tmpHasHeavyAtom = false;
+                        for (IAtom tmpAtom : tmpFragment.atoms()) {
+                            tmpHasHeavyAtom = tmpHasHeavyAtom || tmpAtom.getAtomicNumber() != IElement.H;
+                        }
+                        Assertions.assertTrue(tmpHasHeavyAtom, tmpMessage);
+                    }
+                }
+            }
+        }
     }
     //
     /**

@@ -92,6 +92,24 @@ final class FragmenterTestUtil {
     }
     //
     /**
+     * Returns the sorted unique SMILES codes of copies of the given fragments whose explicit hydrogen atoms are made
+     * implicit, without parsing the SMILES codes again, so that the bond orders and aromaticity flags of the fragments
+     * are compared as they are, also for fragments with open valences. Used to compare the fragments of molecules with
+     * explicit hydrogen atoms with those of the same molecules with implicit ones.
+     *
+     * @param aFragmentList fragments
+     * @return sorted SMILES codes
+     * @throws Exception if a fragment cannot be cloned
+     */
+    static List<String> hydrogenSuppressedSmiles(List<IAtomContainer> aFragmentList) throws Exception {
+        List<IAtomContainer> tmpSuppressedFragments = new ArrayList<>(aFragmentList.size());
+        for (IAtomContainer tmpFragment : aFragmentList) {
+            tmpSuppressedFragments.add(AtomContainerManipulator.suppressHydrogens(tmpFragment.clone()));
+        }
+        return FragmenterTestUtil.fragmentSmiles(tmpSuppressedFragments);
+    }
+    //
+    /**
      * Parses the given SMILES codes, makes explicit hydrogen atoms implicit, applies the Daylight aromaticity model as
      * the fragmenter does, and returns their sorted unique SMILES codes.
      *

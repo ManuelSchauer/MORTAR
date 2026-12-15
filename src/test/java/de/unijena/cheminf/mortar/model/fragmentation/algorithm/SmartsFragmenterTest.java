@@ -39,9 +39,11 @@ import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.interfaces.IDoubleBondStereochemistry;
+import org.openscience.cdk.interfaces.IElement;
 import org.openscience.cdk.interfaces.IStereoElement;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
 import org.openscience.cdk.smiles.SmilesParser;
+import org.openscience.cdk.tools.manipulator.AtomContainerManipulator;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -262,6 +264,101 @@ public class SmartsFragmenterTest {
         Assertions.assertEquals(FragmenterTestUtil.createSmiles(tmpPhenylFragments.get(0)), FragmenterTestUtil.createSmiles(tmpPhenylFragments.get(1)));
         tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
         Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("c1ccccc1", "c1ccccc1"), FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpBiphenyl)));
+    }
+    //
+    /**
+     * Tests that an explicit hydrogen atom that is not matched itself belongs to the fragment of its neighbour, so that
+     * molecules with explicit hydrogen atoms yield the same fragments as with implicit ones, and that hydrogen atoms
+     * matched explicitly by a pattern are matches of their own, also with and without the overlap filter.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void explicitHydrogenAtomsTest() throws Exception {
+        SmartsFragmenter tmpFragmenter = new SmartsFragmenter();
+        tmpFragmenter.setPatternsSetting("C(=O)[OX2H1] acid");
+        //acetic acid: the hydrogen atom of the hydroxy group belongs to the acid, those of the methyl group to the
+        // remainder, and no hydrogen molecule is returned
+        List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("[H]C([H])([H])C(=O)O[H]"));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("OC=O", "C"), this.normalisedFragmentSmiles(tmpFragments));
+        Assertions.assertEquals(2, tmpFragments.size());
+        for (IAtomContainer tmpFragment : tmpFragments) {
+            //acid: two oxygen atoms, one carbon atom, one hydrogen atom; remainder: one carbon atom, three hydrogen atoms
+            Assertions.assertEquals(4, tmpFragment.getAtomCount());
+        }
+        //without saturation, the fragments have the open valences of the implicit hydrogen case
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("O[C]=O", "[CH3]"),
+                this.normalisedFragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("[H]C([H])([H])C(=O)O[H]"))));
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
+        //molecular hydrogen stays as it is
+        tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("[H][H].[H]C([H])([H])C(=O)O[H]"));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("[H][H]", "OC=O", "C"), this.normalisedFragmentSmiles(tmpFragments));
+        for (IAtomContainer tmpFragment : tmpFragments) {
+            if (tmpFragment.getAtom(0).getAtomicNumber() == IElement.H) {
+                Assertions.assertEquals(2, tmpFragment.getAtomCount());
+                Assertions.assertEquals(0, FragmenterTestUtil.getTotalHydrogenCount(tmpFragment));
+            }
+        }
+        //a stereocentre whose explicit hydrogen atom is now part of the fragment keeps its configuration, as with an
+        // implicit hydrogen atom
+        tmpFragmenter.setPatternsSetting("[NX3][CX4]([CH3])[CX3]=O");
+        tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES);
+        tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("N[C@@]([H])(C)C(=O)O"));
+        Assertions.assertEquals(1, tmpFragments.size());
+        Assertions.assertTrue(tmpFragments.getFirst().stereoElements().iterator().hasNext());
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("N[C@@H](C)C=O"), this.normalisedFragmentSmiles(tmpFragments));
+        //explicitly matched hydrogen atoms: with the filter, a hydrogen atom is taken by the first pattern that matches it
+        // or whose match contains its neighbour
+        tmpFragmenter.setReturnedFragmentsSetting(SmartsFragmenter.SmartsFragmenterReturnedFragmentsOption.MATCHED_SUBSTRUCTURES_AND_REMAINDER);
+        IAtomContainer tmpDeuteratedAcid = this.smilesParser.parseSmiles("[2H]OC(=O)C([H])([H])[H]");
+        tmpFragmenter.setPatternsSetting("[#1] hydrogen\n[CX4] methyl");
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("[H][H]", "[H][H]", "[H][H]", "[H][H]", "C", "OC=O"),
+                this.normalisedFragmentSmiles(tmpFragmenter.fragmentMolecule(tmpDeuteratedAcid)));
+        tmpFragmenter.setPatternsSetting("[CX4] methyl\n[#1] hydrogen");
+        tmpFragments = tmpFragmenter.fragmentMolecule(tmpDeuteratedAcid);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C", "[H][H]", "OC=O"), this.normalisedFragmentSmiles(tmpFragments));
+        //no atom is part of more than one fragment
+        Assertions.assertEquals(tmpDeuteratedAcid.getAtomCount(), tmpFragments.stream().mapToInt(IAtomContainer::getAtomCount).sum());
+        //without the filter, the methyl group takes its hydrogen atoms along although they are matched explicitly as well
+        tmpFragmenter.setFilterOverlappingMatchesSetting(false);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C", "[H][H]", "[H][H]", "[H][H]", "[H][H]", "OC=O"),
+                this.normalisedFragmentSmiles(tmpFragmenter.fragmentMolecule(tmpDeuteratedAcid)));
+        //explicit and implicit hydrogen atoms give the same fragments, independently of the atom order
+        String[] tmpSmilesCodes = new String[] {"CC(=O)O", "N[C@@H](C)C(=O)O", "C[C@](O)(CC)C(=O)O", "C/C=C/CC(=O)O",
+                "OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O", "Oc1ccc(CC)cc1", "c1ccc2[nH]ccc2c1", "C/C=C(/C(=O)O)C",
+                "Cc1cccnc1", "Cc1ccc2ccccc2n1", "CC(C)CC"};
+        tmpFragmenter.setPatternsSetting(String.join("\n", "C(=O)[OX2H1] acid", "[NX3][CX4]([CH3])[CX3]=O alanine core",
+                "[NX3;H2] amine", "c1ccccc1 benzene ring", "[CX4]O[CX4] ether", "[OX2H] hydroxyl", "C=C alkene", "ncc", "ccc", "CC"));
+        Random tmpRandom = new Random(3);
+        for (boolean tmpIsFiltered : new boolean[] {true, false}) {
+            tmpFragmenter.setFilterOverlappingMatchesSetting(tmpIsFiltered);
+            for (IMoleculeFragmenter.FragmentSaturationOption tmpOption : IMoleculeFragmenter.FragmentSaturationOption.values()) {
+                tmpFragmenter.setFragmentSaturationSetting(tmpOption);
+                for (String tmpSmiles : tmpSmilesCodes) {
+                    IAtomContainer tmpMolecule = this.smilesParser.parseSmiles(tmpSmiles);
+                    List<String> tmpExpected = FragmenterTestUtil.hydrogenSuppressedSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule));
+                    IAtomContainer tmpExplicitHydrogenMolecule = this.smilesParser.parseSmiles(tmpSmiles);
+                    AtomContainerManipulator.convertImplicitToExplicitHydrogens(tmpExplicitHydrogenMolecule);
+                    tmpFragments = tmpFragmenter.fragmentMolecule(tmpExplicitHydrogenMolecule);
+                    String tmpMessage = tmpSmiles + ", overlap filter " + tmpIsFiltered + ", " + tmpOption;
+                    Assertions.assertEquals(tmpExpected, FragmenterTestUtil.hydrogenSuppressedSmiles(tmpFragments), tmpMessage);
+                    for (IAtomContainer tmpFragment : tmpFragments) {
+                        boolean tmpHasHeavyAtom = false;
+                        for (IAtom tmpAtom : tmpFragment.atoms()) {
+                            tmpHasHeavyAtom = tmpHasHeavyAtom || tmpAtom.getAtomicNumber() != IElement.H;
+                        }
+                        Assertions.assertTrue(tmpHasHeavyAtom, tmpMessage);
+                    }
+                    List<String> tmpExpectedOfPermutations = FragmenterTestUtil.fragmentSmiles(tmpFragments);
+                    for (int i = 0; i < 5; i++) {
+                        IAtomContainer tmpPermutedMolecule = FragmenterTestUtil.permuteAtoms(tmpExplicitHydrogenMolecule, tmpRandom);
+                        Assertions.assertEquals(tmpExpectedOfPermutations, FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(tmpPermutedMolecule)),
+                                "Permutation " + i + " of " + tmpMessage);
+                    }
+                }
+            }
+        }
     }
     //
     /**
@@ -902,6 +999,19 @@ public class SmartsFragmenterTest {
             }
         }
         return FragmenterTestUtil.fragmentSmiles(tmpRemainderFragments);
+    }
+
+    /**
+     * Returns the sorted unique SMILES codes of the given fragments with explicit hydrogen atoms made implicit, see
+     * {@link FragmenterTestUtil#normalisedSmiles(String...)}, to compare fragments of molecules with explicit hydrogen
+     * atoms with those of molecules with implicit ones.
+     *
+     * @param aFragmentList fragments
+     * @return sorted normalised SMILES codes
+     * @throws Exception if a SMILES code cannot be parsed
+     */
+    private List<String> normalisedFragmentSmiles(List<IAtomContainer> aFragmentList) throws Exception {
+        return FragmenterTestUtil.normalisedSmiles(FragmenterTestUtil.fragmentSmiles(aFragmentList).toArray(new String[0]));
     }
     //</editor-fold>
 }
