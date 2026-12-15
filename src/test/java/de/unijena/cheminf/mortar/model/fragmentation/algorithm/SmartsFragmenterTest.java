@@ -265,6 +265,39 @@ public class SmartsFragmenterTest {
     }
     //
     /**
+     * Tests that pseudo atoms, e.g. dummy atoms that mark attachment points, get no hydrogen atoms at cut bonds, while
+     * their cut neighbours are saturated as usual.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void pseudoAtomSaturationTest() throws Exception {
+        SmartsFragmenter tmpFragmenter = new SmartsFragmenter();
+        tmpFragmenter.setPatternsSetting("[#0] dummy atom");
+        //the dummy atom keeps its open valence, ethane is saturated
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "CC"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*CC"))));
+        //two cut bonds of one dummy atom, and a matched ethyl group next to a dummy atom
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "C", "C"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C*C"))));
+        tmpFragmenter.setPatternsSetting("[CH2][CH3] ethyl");
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "CC"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*CC"))));
+        //without saturation, only the hydrogen atoms of the other atoms differ
+        tmpFragmenter.setPatternsSetting("[#0] dummy atom");
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+        List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*CC"));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "[CH2]C"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
+        for (IAtomContainer tmpFragment : tmpFragments) {
+            for (IAtom tmpAtom : tmpFragment.atoms()) {
+                if (tmpAtom.getAtomicNumber() == 0) {
+                    Assertions.assertEquals(0, tmpAtom.getImplicitHydrogenCount());
+                }
+            }
+        }
+    }
+    //
+    /**
      * Tests patterns with unconnected parts, component-level grouping, and recursive SMARTS.
      *
      * @throws Exception if anything goes wrong

@@ -372,6 +372,39 @@ public class SmirksFragmenterTest {
     }
     //
     /**
+     * Tests that pseudo atoms, e.g. dummy atoms that mark attachment points, get no hydrogen atoms where a rule opens
+     * their valences, while the other atoms are saturated as usual, and that both saturation options agree.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void pseudoAtomSaturationTest() throws Exception {
+        SmirksFragmenter tmpFragmenter = new SmirksFragmenter();
+        tmpFragmenter.setRulesSetting("[C:1]-[#0:2]>>[C:1].[#0:2] dummy atom");
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "CC"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*CC"))));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "C", "C"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("C*C"))));
+        //a double bond to a dummy atom
+        tmpFragmenter.setRulesSetting("[C:1]=[#0:2]>>[C:1].[#0:2] dummy atom");
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "CC"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*=CC"))));
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "[CH]C"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*=CC"))));
+        tmpFragmenter.setRulesSetting("[C:1]-[#0:2]>>[C:1].[#0:2] dummy atom");
+        List<IAtomContainer> tmpFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("*CC"));
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("*", "[CH2]C"), FragmenterTestUtil.fragmentSmiles(tmpFragments));
+        for (IAtomContainer tmpFragment : tmpFragments) {
+            for (IAtom tmpAtom : tmpFragment.atoms()) {
+                if (tmpAtom.getAtomicNumber() == 0) {
+                    Assertions.assertEquals(0, tmpAtom.getImplicitHydrogenCount());
+                }
+            }
+        }
+    }
+    //
+    /**
      * Tests rules that cleave bonds of aromatic systems: the remaining atoms get valid bond orders, independently of
      * the Kekulé structure, and aromaticity is detected again in the fragments.
      *

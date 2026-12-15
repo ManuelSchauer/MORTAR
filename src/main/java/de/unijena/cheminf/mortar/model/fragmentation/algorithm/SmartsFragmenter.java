@@ -73,7 +73,9 @@ import java.util.Objects;
  * <br><b>Fragment construction</b>: Every fragment is built by copying the respective atoms and the bonds between
  * them into a new atom container, without removing bonds from a molecule, so the input molecule is not altered. Free
  * valences resulting from bonds to atoms outside the fragment are saturated with implicit hydrogen atoms; a cut bond
- * of an aromatic system counts as a single bond, whatever its order in the Kekulé structure of the input is. Bond
+ * of an aromatic system counts as a single bond, whatever its order in the Kekulé structure of the input is. Pseudo
+ * atoms (atomic number zero), e.g. dummy atoms that mark attachment points, never get hydrogen atoms and keep their
+ * open valences. Bond
  * orders are assigned to the aromatic part of this saturated fragment, and aromaticity is detected again (Daylight
  * model), so that completely contained aromatic rings stay aromatic, e.g. the pyrrole ring of indole, while the rest
  * of a partially contained aromatic system gets a Kekulé structure. If the aromatic part of a fragment has no Kekulé

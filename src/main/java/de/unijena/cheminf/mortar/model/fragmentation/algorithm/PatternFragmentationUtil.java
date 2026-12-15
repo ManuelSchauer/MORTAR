@@ -38,6 +38,7 @@ import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.interfaces.IChemObjectBuilder;
 import org.openscience.cdk.interfaces.IDoubleBondStereochemistry;
 import org.openscience.cdk.interfaces.IElement;
+import org.openscience.cdk.interfaces.IPseudoAtom;
 import org.openscience.cdk.interfaces.IStereoElement;
 import org.openscience.cdk.interfaces.ITetrahedralChirality;
 import org.openscience.cdk.isomorphism.Mappings;
@@ -303,6 +304,17 @@ final class PatternFragmentationUtil {
     }
 
     /**
+     * Checks whether the given atom is a pseudo atom, e.g. a dummy atom that marks an attachment point, i.e. an
+     * {@link IPseudoAtom} or an atom with atomic number zero. Pseudo atoms never get hydrogen atoms by the saturation.
+     *
+     * @param anAtom the atom
+     * @return true if the atom is a pseudo atom
+     */
+    static boolean isPseudoAtom(IAtom anAtom) {
+        return anAtom instanceof IPseudoAtom || Objects.equals(anAtom.getAtomicNumber(), 0);
+    }
+
+    /**
      * Creates a fragment that consists of the given atoms and all bonds between them, see the class documentation.
      *
      * @param aMolecule the prepared molecule, see {@link #prepareMolecule(IAtomContainer)}
@@ -334,7 +346,8 @@ final class PatternFragmentationUtil {
 
     /**
      * Copies the given atoms and all bonds between them into a new atom container and saturates the free valences
-     * resulting from bonds to other atoms with implicit hydrogen atoms. The number of hydrogen atoms added to every
+     * resulting from bonds to other atoms with implicit hydrogen atoms, except on pseudo atoms (see
+     * {@link #isPseudoAtom(IAtom)}), which keep their open valences. The number of hydrogen atoms added to every
      * atom is stored in the given array, so that they can be removed again. The aromatic flags of the atoms and bonds
      * are copied, the orders of the aromatic bonds are left unset so that they can be assigned afterwards (see
      * {@link #assignAromaticBondOrders(IAtomContainer, int[], IAtomContainer, int[], boolean[])}), and every cut aromatic
@@ -380,11 +393,15 @@ final class PatternFragmentationUtil {
             } else if (tmpBegin >= 0 || tmpEnd >= 0) {
                 //bond to an atom outside the fragment is cut, saturate the free valence with hydrogen atoms
                 int tmpFragmentAtomIndex = tmpBegin >= 0 ? tmpBegin : tmpEnd;
-                int tmpHydrogenCount = tmpIsAromaticBond ? 1 : tmpBond.getOrder().numeric();
                 IAtom tmpAtom = tmpFragment.getAtom(tmpFragmentAtomIndex);
+                aHasCutAromaticBondArray[tmpFragmentAtomIndex] = aHasCutAromaticBondArray[tmpFragmentAtomIndex] || tmpIsAromaticBond;
+                if (PatternFragmentationUtil.isPseudoAtom(tmpAtom)) {
+                    //a pseudo atom, e.g. a dummy atom marking an attachment point, never gets hydrogen atoms
+                    continue;
+                }
+                int tmpHydrogenCount = tmpIsAromaticBond ? 1 : tmpBond.getOrder().numeric();
                 tmpAtom.setImplicitHydrogenCount(tmpAtom.getImplicitHydrogenCount() + tmpHydrogenCount);
                 anAddedHydrogenCountArray[tmpFragmentAtomIndex] += tmpHydrogenCount;
-                aHasCutAromaticBondArray[tmpFragmentAtomIndex] = aHasCutAromaticBondArray[tmpFragmentAtomIndex] || tmpIsAromaticBond;
             }
         }
         return tmpFragment;
@@ -428,7 +445,7 @@ final class PatternFragmentationUtil {
      * aromatic bonds with unset order (maximum matching). If this is possible for all of them, the aromatic part of
      * the fragment gets a Kekulé structure. Otherwise, e.g. for three atoms of a benzene ring, every atom that is left
      * without a double bond gets one more hydrogen atom instead, which is counted in the given array like the hydrogen
-     * atoms that saturate cut bonds. Since several assignments with the same number of double bonds can exist, which
+     * atoms that saturate cut bonds; a pseudo atom (see {@link #isPseudoAtom(IAtom)}) keeps the open valence. Since several assignments with the same number of double bonds can exist, which
      * are different compounds (tautomers), the atoms left without a double bond are chosen by fixed rules: preferably
      * atoms at a cut aromatic bond, because their double bond partner can be outside the fragment, among these
      * preferably carbon atoms, so that double bonds stay at heteroatoms, and then by the canonical numbering of the
@@ -529,7 +546,8 @@ final class PatternFragmentationUtil {
                 if (tmpVertices.get(tmpRank) && tmpMatching.matched(tmpRank)) {
                     int tmpPartner = tmpAtomOfRank[tmpMatching.other(tmpRank)];
                     aFragment.getBond(aFragment.getAtom(i), aFragment.getAtom(tmpPartner)).setOrder(IBond.Order.DOUBLE);
-                } else {
+                } else if (!PatternFragmentationUtil.isPseudoAtom(aFragment.getAtom(i))) {
+                    //a pseudo atom left without a double bond keeps the open valence instead
                     IAtom tmpAtom = aFragment.getAtom(i);
                     tmpAtom.setImplicitHydrogenCount(tmpAtom.getImplicitHydrogenCount() + 1);
                     anAddedHydrogenCountArray[i]++;

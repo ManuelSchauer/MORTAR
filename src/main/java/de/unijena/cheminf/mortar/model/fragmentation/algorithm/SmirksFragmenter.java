@@ -112,9 +112,10 @@ import java.util.logging.Logger;
  * valences where a rule removes a bond or lowers its order; no option that recomputes hydrogen counts is used. After
  * every application of a rule, every atom whose valence (bond orders plus hydrogen atoms, an aromatic bond counting
  * one) was lowered by the rule gets as many implicit hydrogen atoms as needed to restore it, unless the rule changed
- * its formal charge; where the rule attaches something in place of a removed bond, e.g. a dummy atom or an explicit
- * hydrogen atom, the valence is unchanged and nothing is added. The following rules therefore always see saturated
- * molecules, so that both saturation options yield fragments with the same atoms, bonds, and aromaticity. If no
+ * its formal charge or it is a pseudo atom (atomic number zero), e.g. a dummy atom that marks an attachment point,
+ * which never gets hydrogen atoms; where the rule attaches something in place of a removed bond, e.g. a dummy atom or
+ * an explicit hydrogen atom, the valence is unchanged and nothing is added. The following rules therefore always see
+ * saturated molecules, so that both saturation options yield fragments with the same atoms, bonds, and aromaticity. If no
  * saturation is set, the added hydrogen atoms are removed from the returned fragments again, which leaves the open
  * valences.
  * <br>
@@ -658,7 +659,8 @@ public class SmirksFragmenter extends AbstractCustomPatternFragmenter {
 
     /**
      * Gives every atom whose valence the transformation lowered as many implicit hydrogen atoms as needed to restore
-     * it, unless the transformation changed its formal charge, and counts them as added hydrogen atoms.
+     * it, unless the transformation changed its formal charge or it is a pseudo atom (see
+     * {@link PatternFragmentationUtil#isPseudoAtom(IAtom)}), and counts them as added hydrogen atoms.
      *
      * @param aMolecule the transformed molecule
      * @param anAtomsBeforeArray the atoms before the transformation, in their order
@@ -673,7 +675,7 @@ public class SmirksFragmenter extends AbstractCustomPatternFragmenter {
                                              Set<IBond> aBondsAfterSet, Map<IBond, Boolean> anIsBondAromaticBeforeMap,
                                              Map<IAtom, Integer> anAddedHydrogenCountMap) {
         for (IAtom tmpAtom : anAtomsBeforeArray) {
-            if (!anAtomsAfterSet.contains(tmpAtom)) {
+            if (!anAtomsAfterSet.contains(tmpAtom) || PatternFragmentationUtil.isPseudoAtom(tmpAtom)) {
                 continue;
             }
             AtomState tmpState = anAtomStateMap.get(tmpAtom);
