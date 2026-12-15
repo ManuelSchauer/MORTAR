@@ -65,7 +65,7 @@ import java.util.Set;
  * Tests the structural filter functions of {@link MoleculeFilterUtil}: atomic numbers and heavy atom count, the element
  * filter, connectivity, the selection of the largest component including its tie-break, and the preservation of
  * container properties, coordinates, charges, isotopes, flags, Sgroups, and stereo elements in the reduced molecule.
- * It also pins what CDK's ConnectivityChecker.partitionIntoMolecules() preserves and what it drops in CDK 2.13.
+ * It also pins what CDK's ConnectivityChecker.partitionIntoMolecules() preserves and what it drops in CDK 2.14.1.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -356,7 +356,7 @@ public class MoleculeFilterUtilTest {
     }
 
     /**
-     * Pins the behaviour of ConnectivityChecker.partitionIntoMolecules() in CDK 2.13 that the largest component
+     * Pins the behaviour of ConnectivityChecker.partitionIntoMolecules() in CDK 2.14.1 that the largest component
      * extraction builds on: for a disconnected molecule, the components are new containers without any container
      * properties (no title, no MORTAR name, no SDF data fields), but with the stereo elements of the component,
      * re-wrapped for the new container, and with the same atom objects as the input; for a connected molecule, the

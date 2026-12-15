@@ -112,7 +112,7 @@ public class MoleculeFilterRunTest {
                 List<IAtomContainer> tmpMolecules = this.preprocessDirtySet();
                 List<String> tmpExpectedSmiles = new ArrayList<>(tmpMolecules.size());
                 for (IAtomContainer tmpMolecule : tmpMolecules) {
-                    //the importer's parse loop without filters
+                    //the importer's per-molecule SMILES generation without filters
                     String tmpSmiles = ChemUtil.createUniqueSmiles(tmpMolecule, tmpIsRegardStereo, !tmpIsKekulizationEnforced);
                     if (tmpSmiles != null && !tmpSmiles.isBlank()) {
                         tmpExpectedSmiles.add(tmpSmiles);

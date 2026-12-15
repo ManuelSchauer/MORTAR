@@ -101,7 +101,7 @@ public final class MoleculeFilterUtil {
     //<editor-fold desc="Public static methods">
     /**
      * Returns the atomic number of the given atom. Pseudo atoms ({@link IPseudoAtom}) always have the atomic number 0,
-     * and so have atoms with an unset atomic number (in CDK 2.13, the element symbol is derived from the atomic number,
+     * and so have atoms with an unset atomic number (in CDK 2.14.1, the element symbol is derived from the atomic number,
      * so such atoms have no symbol either), i.e. they are treated as unknown elements.
      *
      * @param anAtom the atom
@@ -212,7 +212,7 @@ public final class MoleculeFilterUtil {
      * so the tie-break does not depend on the aromatic or Kekule notation of the input either.
      * <p>
      * The components are created by {@link ConnectivityChecker#partitionIntoMolecules(IAtomContainer)}, which in CDK
-     * 2.13 (tested in MoleculeFilterUtilTest) keeps the atoms (the same atom objects as in the input container, so
+     * 2.14.1 (tested in MoleculeFilterUtilTest) keeps the atoms (the same atom objects as in the input container, so
      * atom properties, flags, charges, isotopes, implicit hydrogen counts, and coordinates are kept), the bonds, single
      * electrons, lone pairs, the stereo elements whose atoms all belong to the component (re-wrapped for the new
      * container), and the Sgroups that lie completely in the component, but drops all container-level data. This
