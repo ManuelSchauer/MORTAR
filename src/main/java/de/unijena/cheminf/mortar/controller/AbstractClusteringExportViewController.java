@@ -47,6 +47,7 @@ import javafx.stage.Stage;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -76,7 +77,8 @@ import java.util.logging.Logger;
  * "Export" closes the dialog, makes the folder the recent directory and runs the export in a background thread with the
  * conventions of the {@link CsvExportRunner}: the status bar shows "Exporting" while it runs and the text of the concrete
  * dialog at the end, an error is shown in the exception dialog, and a cancelled or failed export leaves nothing behind.
- * A running export is cancelled by {@link #cancelExport()}, e.g. when new molecules are imported.
+ * A running export is cancelled by {@link #cancelExport()}, e.g. when new molecules are imported, or by
+ * {@link #cancelExportAndGetThread()} when MORTAR is closed.
  *
  * @param <V> type of the view
  * @param <R> type of the result of the export
@@ -153,6 +155,10 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
      * Cancellation flag of the running or last export, null before the first export.
      */
     private AtomicBoolean exportCancelledFlag;
+    /**
+     * Thread of the running or last export, null before the first export.
+     */
+    private Thread exportThread;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -229,7 +235,7 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
     //
     /**
      * Starts the export with the state of the shown dialog; the dialog is closed. Nothing happens if the dialog is not
-     * shown or "Export" is disabled.
+     * shown, "Export" is disabled or the text of the folder field is no valid path, see {@link #toFolderPath(String)}.
      *
      * @return true if the export was started
      */
@@ -237,7 +243,10 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
         if (this.view == null || this.view.getExportButton().isDisabled()) {
             return false;
         }
-        Path tmpParentFolder = Path.of(this.view.getFolderTextField().getText().strip());
+        Path tmpParentFolder = AbstractClusteringExportViewController.toFolderPath(this.view.getFolderTextField().getText());
+        if (tmpParentFolder == null) {
+            return false;
+        }
         //a snapshot of the data and the options, so that the export can run in the background
         ExportJob<R> tmpJob = this.createExportJob(this.getSelectedDataEntry(), tmpParentFolder);
         try {
@@ -266,6 +275,18 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
         if (this.isRunning.get() && this.exportCancelledFlag != null) {
             this.exportCancelledFlag.set(true);
         }
+    }
+    //
+    /**
+     * Cancels a running export, see {@link #cancelExport()}, and returns its thread, so that the caller can wait until
+     * the thread has deleted its temporary folder, e.g. before the application exits.
+     *
+     * @return thread of the export if it is still alive, otherwise null
+     */
+    public Thread cancelExportAndGetThread() {
+        this.cancelExport();
+        Thread tmpThread = this.exportThread;
+        return tmpThread != null && tmpThread.isAlive() ? tmpThread : null;
     }
     //
     /**
@@ -321,6 +342,35 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
             tmpIndices.add(tmpNumber - 1);
         }
         return tmpIndices;
+    }
+    //
+    /**
+     * Returns the path of the given text of the folder field, without leading and trailing white space.
+     *
+     * @param aFolderText text of the folder field, may be null
+     * @return path, null if the text is null, blank or no valid path on this platform (e.g. with a character that the
+     *         file system does not allow, such as a NUL character or, on Windows, one of ? * " &lt; &gt; |)
+     */
+    static Path toFolderPath(String aFolderText) {
+        if (aFolderText == null || aFolderText.isBlank()) {
+            return null;
+        }
+        try {
+            return Path.of(aFolderText.strip());
+        } catch (InvalidPathException anException) {
+            return null;
+        }
+    }
+    //
+    /**
+     * Returns whether the given text of the folder field names an existing folder, see {@link #toFolderPath(String)}.
+     *
+     * @param aFolderText text of the folder field, may be null
+     * @return true if the text is a valid path of an existing folder
+     */
+    static boolean isExistingFolder(String aFolderText) {
+        Path tmpFolder = AbstractClusteringExportViewController.toFolderPath(aFolderText);
+        return tmpFolder != null && Files.isDirectory(tmpFolder);
     }
     //</editor-fold>
     //
@@ -463,8 +513,7 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
         if (this.view == null) {
             return;
         }
-        String tmpFolder = this.view.getFolderTextField().getText();
-        boolean tmpIsFolder = tmpFolder != null && !tmpFolder.isBlank() && Files.isDirectory(Path.of(tmpFolder.strip()));
+        boolean tmpIsFolder = AbstractClusteringExportViewController.isExistingFolder(this.view.getFolderTextField().getText());
         this.view.getExportButton().setDisable(!this.isInputValid() || !tmpIsFolder || this.isRunning.get());
     }
     //
@@ -615,6 +664,7 @@ public abstract class AbstractClusteringExportViewController<V extends AbstractC
                     tmpCause instanceof Exception tmpException ? tmpException : new Exception(tmpCause));
         });
         this.exportCancelledFlag = tmpIsCancelled;
+        this.exportThread = tmpThread;
         //the name of the export thread, so that the status bar shows "Exporting" while it runs
         tmpThread.setName(MainViewController.ThreadType.EXPORT_THREAD.getThreadName());
         tmpThread.setUncaughtExceptionHandler(LogUtil.getUncaughtExceptionHandler());

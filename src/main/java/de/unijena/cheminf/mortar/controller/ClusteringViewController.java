@@ -75,6 +75,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -205,6 +206,11 @@ public class ClusteringViewController {
      * Prefix of the key of the source "fragmentation" of a clustering tab, followed by the fragmentation name.
      */
     private static final String FRAGMENTATION_SOURCE_KEY_PREFIX = "FRAGMENTATION:";
+    /**
+     * Maximum time in milliseconds that {@link #cancelExportsAndWait()} waits in total for the cancelled exports to
+     * delete their temporary files and folders.
+     */
+    private static final long EXPORT_CLEAN_UP_TIMEOUT_MILLIS = 3000L;
     //</editor-fold>
     //
     //<editor-fold desc="private final variables" defaultstate="collapsed">
@@ -774,6 +780,37 @@ public class ClusteringViewController {
     }
     //
     /**
+     * Cancels all running exports of the clustering (the CSV exports of the descriptors tab, of the clustering tabs and
+     * of their parameter scan and histogram windows, and the exports of File &gt; Export) and waits at most
+     * {@link #EXPORT_CLEAN_UP_TIMEOUT_MILLIS} in total until their threads have ended, so that they can delete their
+     * hidden temporary files and folders, e.g. before the application exits. Returns at once if no export runs. Only the
+     * export threads are waited for, which do not need the application thread to end; the handlers of the cancelled
+     * exports run later on the application thread.
+     *
+     * @return true if no export thread is alive any more
+     */
+    public boolean cancelExportsAndWait() {
+        List<Thread> tmpThreads = new ArrayList<>();
+        tmpThreads.add(ClusteringViewController.cancelAndGetThread(this.descriptorsCsvExportRunner));
+        tmpThreads.add(this.clusteringDataExportViewController.cancelExportAndGetThread());
+        tmpThreads.add(this.diverseSubsetExportViewController.cancelExportAndGetThread());
+        tmpThreads.add(this.trainTestSplitExportViewController.cancelExportAndGetThread());
+        if (this.descriptorsHistogramController != null) {
+            tmpThreads.add(ClusteringViewController.cancelAndGetThread(this.descriptorsHistogramController.getCsvExportRunner()));
+        }
+        for (ClusteringTabController tmpController : this.clusteringTabControllerMap.values()) {
+            tmpThreads.add(ClusteringViewController.cancelAndGetThread(tmpController.getCsvExportRunner()));
+            if (tmpController.getParameterScanViewController() != null) {
+                tmpThreads.add(ClusteringViewController.cancelAndGetThread(tmpController.getParameterScanViewController().getCsvExportRunner()));
+            }
+            if (tmpController.getHistogramViewController() != null) {
+                tmpThreads.add(ClusteringViewController.cancelAndGetThread(tmpController.getHistogramViewController().getCsvExportRunner()));
+            }
+        }
+        return ClusteringViewController.joinThreads(tmpThreads, ClusteringViewController.EXPORT_CLEAN_UP_TIMEOUT_MILLIS);
+    }
+    //
+    /**
      * Opens the clustering settings window.
      */
     public void openClusteringSettingsView() {
@@ -1224,6 +1261,50 @@ public class ClusteringViewController {
             tmpText = tmpText + " - " + Message.get("ClusteringViewController.hint.singleCluster");
         }
         return tmpText;
+    }
+    //
+    /**
+     * Waits until the given threads have ended, at most the given time in total; returns at once if no thread is alive.
+     * An interrupt of the waiting thread ends the waiting, and the interrupt status is kept.
+     *
+     * @param aThreadList threads to wait for; null entries are ignored
+     * @param aTimeoutMillis maximum waiting time in total in milliseconds; 0 or less does not wait
+     * @return true if none of the threads is alive any more
+     * @throws NullPointerException if the list is null
+     */
+    static boolean joinThreads(List<Thread> aThreadList, long aTimeoutMillis) throws NullPointerException {
+        Objects.requireNonNull(aThreadList, "Given thread list is null.");
+        long tmpDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, aTimeoutMillis));
+        boolean tmpAreAllEnded = true;
+        for (Thread tmpThread : aThreadList) {
+            if (tmpThread == null || !tmpThread.isAlive()) {
+                continue;
+            }
+            long tmpRemainingMillis = TimeUnit.NANOSECONDS.toMillis(tmpDeadline - System.nanoTime());
+            //note: join(0) would wait forever
+            if (tmpRemainingMillis > 0L && !Thread.currentThread().isInterrupted()) {
+                try {
+                    tmpThread.join(tmpRemainingMillis);
+                } catch (InterruptedException anException) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            tmpAreAllEnded = tmpAreAllEnded && !tmpThread.isAlive();
+        }
+        return tmpAreAllEnded;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Cancels a running export of the given CSV export runner and returns its thread, see
+     * {@link CsvExportRunner#cancelAndGetThread()}.
+     *
+     * @param aRunner CSV export runner, may be null (e.g. of a window that was never shown)
+     * @return thread of the export if it is still alive, otherwise null
+     */
+    private static Thread cancelAndGetThread(CsvExportRunner aRunner) {
+        return aRunner == null ? null : aRunner.cancelAndGetThread();
     }
     //</editor-fold>
     //

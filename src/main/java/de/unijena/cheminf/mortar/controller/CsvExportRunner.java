@@ -101,6 +101,10 @@ public class CsvExportRunner {
      * Cancellation flag of the running or last export, may be null.
      */
     private AtomicBoolean exportCancelledFlag;
+    /**
+     * Thread of the running or last export, null before the first export.
+     */
+    private Thread exportThread;
     //</editor-fold>
     //
     //<editor-fold desc="Constructor" defaultstate="collapsed">
@@ -291,6 +295,7 @@ public class CsvExportRunner {
                     tmpCause instanceof Exception tmpException ? tmpException : new Exception(tmpCause));
         });
         this.exportCancelledFlag = tmpIsCancelled;
+        this.exportThread = tmpThread;
         //the name of the export thread, so that the status bar shows "Exporting" while it runs
         tmpThread.setName(MainViewController.ThreadType.EXPORT_THREAD.getThreadName());
         tmpThread.setUncaughtExceptionHandler(LogUtil.getUncaughtExceptionHandler());
@@ -311,6 +316,18 @@ public class CsvExportRunner {
         if (this.isRunning.get() && this.exportCancelledFlag != null) {
             this.exportCancelledFlag.set(true);
         }
+    }
+    //
+    /**
+     * Cancels a running export, see {@link #cancel()}, and returns its thread, so that the caller can wait until the
+     * thread has deleted its temporary files, e.g. before the application exits.
+     *
+     * @return thread of the export if it is still alive, otherwise null
+     */
+    public Thread cancelAndGetThread() {
+        this.cancel();
+        Thread tmpThread = this.exportThread;
+        return tmpThread != null && tmpThread.isAlive() ? tmpThread : null;
     }
     //
     /**

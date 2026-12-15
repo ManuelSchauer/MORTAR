@@ -45,6 +45,7 @@ import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSou
 import de.unijena.cheminf.mortar.model.clustering.feature.IFeatureSource;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.descriptor.Descriptor;
+import de.unijena.cheminf.mortar.model.io.CsvTableWriter;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
@@ -66,14 +69,16 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleConsumer;
+import java.util.stream.Stream;
 
 /**
  * Tests of the parts of the clustering controllers that do not need the JavaFX toolkit: the file names of a CSV export
  * with several files and the existing files to confirm, the hints and status text of a result, the tooltip of a
  * clustering tab, the entries of the feature choice combo box of the bar, the input of the parameter scan, and the bars,
- * tooltips and missing values of the descriptor histogram.
+ * tooltips and missing values of the descriptor histogram, and the waiting for the export threads when MORTAR is closed.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -514,5 +519,76 @@ public class ClusteringControllerLogicTest {
         }
         Assertions.assertEquals(tmpExpectedCount, tmpTabMolecules.size());
         Assertions.assertTrue(tmpExpectedCount > 0 && tmpExpectedCount < tmpRun.getMolecules().size());
+    }
+    //
+    /**
+     * The waiting for the export threads when MORTAR is closed: it returns at once without (alive) threads, waits until a
+     * cancelled export has deleted its temporary file, and never waits longer than the given time for a thread that
+     * does not end.
+     *
+     * @param aTempDir temporary folder
+     * @throws Exception if the test thread fails
+     */
+    @Test
+    public void joinExportThreadsTest(@TempDir Path aTempDir) throws Exception {
+        Thread tmpEndedThread = new Thread(() -> { });
+        tmpEndedThread.start();
+        tmpEndedThread.join();
+        long tmpStart = System.nanoTime();
+        Assertions.assertTrue(ClusteringViewController.joinThreads(List.of(), 10_000L));
+        Assertions.assertTrue(ClusteringViewController.joinThreads(Arrays.asList(null, tmpEndedThread, null), 10_000L));
+        Assertions.assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tmpStart) < 1_000L);
+        //an export that is cancelled while it writes rows deletes its temporary file before its thread ends
+        AtomicBoolean tmpIsCancelled = new AtomicBoolean(false);
+        CountDownLatch tmpWritingLatch = new CountDownLatch(1);
+        Iterable<List<Object>> tmpEndlessRows = () -> new Iterator<>() {
+            @Override
+            public boolean hasNext() {
+                return true;
+            }
+            //
+            @Override
+            public List<Object> next() {
+                tmpWritingLatch.countDown();
+                return List.of(1, 2);
+            }
+        };
+        AtomicReference<Throwable> tmpExportException = new AtomicReference<>();
+        Thread tmpExportThread = new Thread(() -> {
+            try {
+                new CsvTableWriter(',').writeTemporaryFile(aTempDir.resolve("table.csv"), List.of("a", "b"), tmpEndlessRows, tmpIsCancelled::get);
+            } catch (Throwable aThrowable) {
+                tmpExportException.set(aThrowable);
+            }
+        });
+        tmpExportThread.start();
+        Assertions.assertTrue(tmpWritingLatch.await(10L, TimeUnit.SECONDS));
+        tmpIsCancelled.set(true);
+        Assertions.assertTrue(ClusteringViewController.joinThreads(List.of(tmpExportThread), 10_000L));
+        Assertions.assertInstanceOf(CancellationException.class, tmpExportException.get());
+        try (Stream<Path> tmpFiles = Files.list(aTempDir)) {
+            Assertions.assertEquals(List.of(), tmpFiles.toList(), "a temporary file was left behind");
+        }
+        //a thread that does not end: the waiting ends after the given time
+        CountDownLatch tmpEndLatch = new CountDownLatch(1);
+        Thread tmpBlockedThread = new Thread(() -> {
+            try {
+                tmpEndLatch.await();
+            } catch (InterruptedException anException) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        tmpBlockedThread.start();
+        try {
+            tmpStart = System.nanoTime();
+            Assertions.assertFalse(ClusteringViewController.joinThreads(List.of(tmpBlockedThread, tmpEndedThread), 200L));
+            long tmpWaitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tmpStart);
+            Assertions.assertTrue(tmpWaitedMillis >= 150L && tmpWaitedMillis < 5_000L, String.valueOf(tmpWaitedMillis));
+            Assertions.assertFalse(ClusteringViewController.joinThreads(List.of(tmpBlockedThread), 0L));
+        } finally {
+            tmpEndLatch.countDown();
+            tmpBlockedThread.join(10_000L);
+        }
+        Assertions.assertFalse(tmpBlockedThread.isAlive());
     }
 }

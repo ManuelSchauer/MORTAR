@@ -39,6 +39,7 @@ import de.unijena.cheminf.mortar.model.clustering.feature.FragmentFingerprintSou
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openscience.cdk.interfaces.IAtomContainer;
@@ -569,6 +570,33 @@ public class ClusteringDataExportTest {
         Assertions.assertThrows(IllegalArgumentException.class, () -> ClusteringDataExport.export(tmpFolder, "x", Set.of(), tmpData, ';',
                 false, ClusteringDataExportTest.DATE_TIME, () -> false));
         Assertions.assertEquals(List.of(), ClusteringDataExportTest.list(tmpFolder));
+    }
+    //
+    /**
+     * The export folder and its files get the permissions of a normally created folder and file, not only the owner
+     * access of a folder of {@link Files#createTempDirectory(Path, String, java.nio.file.attribute.FileAttribute[])};
+     * skipped on a file system without POSIX permissions (e.g. on Windows).
+     *
+     * @param aTempDir temporary folder
+     * @throws Exception if the export fails
+     */
+    @Test
+    public void exportPermissionsTest(@TempDir Path aTempDir) throws Exception {
+        Assumptions.assumeTrue(aTempDir.getFileSystem().supportedFileAttributeViews().contains("posix"),
+                "The file system has no POSIX permissions.");
+        Path tmpReferenceFolder = Files.createDirectory(aTempDir.resolve("reference"));
+        Path tmpReferenceFile = Files.createFile(aTempDir.resolve("reference.txt"));
+        Path tmpParentFolder = Files.createDirectory(aTempDir.resolve("export"));
+        ClusteringDataExport.Result tmpResult = ClusteringDataExport.export(tmpParentFolder, "x", Set.of(ClusteringExportContent.SETTINGS),
+                ClusteringDataExportTest.createRunData(ClusteringDataExportTest.createRun()), ';', false, ClusteringDataExportTest.DATE_TIME,
+                () -> false);
+        Assertions.assertEquals(Files.getPosixFilePermissions(tmpReferenceFolder), Files.getPosixFilePermissions(tmpResult.folder()));
+        Assertions.assertEquals(Files.getPosixFilePermissions(tmpReferenceFile),
+                Files.getPosixFilePermissions(tmpResult.folder().resolve("settings.txt")));
+        Path tmpTemporaryFolder = CsvTableWriter.createTemporaryFolder(aTempDir, ".x");
+        Assertions.assertEquals(aTempDir, tmpTemporaryFolder.getParent());
+        Assertions.assertTrue(tmpTemporaryFolder.getFileName().toString().startsWith(".x"), tmpTemporaryFolder.toString());
+        Assertions.assertEquals(Files.getPosixFilePermissions(tmpReferenceFolder), Files.getPosixFilePermissions(tmpTemporaryFolder));
     }
     //
     /**

@@ -26,6 +26,7 @@
 package de.unijena.cheminf.mortar.model.io;
 
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,10 +37,12 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -255,5 +258,35 @@ class CsvTableWriterTest {
         Assertions.assertEquals("49", tmpLines.getLast());
         Assertions.assertEquals("33.33", CsvTableWriter.formatPercentage(100.0 / 3.0));
         Assertions.assertEquals("", CsvTableWriter.formatPercentage(Double.NaN));
+    }
+    //
+    /**
+     * Tests that a written file gets the permissions of a normally created file, not only the owner access of a file of
+     * {@link Files#createTempFile(Path, String, String, java.nio.file.attribute.FileAttribute[])}; skipped on a file
+     * system without POSIX permissions (e.g. on Windows). The temporary files have unique hidden names in the folder of
+     * the destination file and are never put on an existing file.
+     *
+     * @param aTempDirectory temporary directory, provided by JUnit
+     * @throws IOException if a file cannot be written or read
+     */
+    @Test
+    void testPermissionsOfWrittenFile(@TempDir Path aTempDirectory) throws IOException {
+        Path tmpTemporaryFile = CsvTableWriter.createTemporaryFile(aTempDirectory, ".table.csv", ".tmp");
+        Path tmpOtherTemporaryFile = CsvTableWriter.createTemporaryFile(aTempDirectory, ".table.csv", ".tmp");
+        Assertions.assertNotEquals(tmpTemporaryFile, tmpOtherTemporaryFile);
+        for (Path tmpFile : List.of(tmpTemporaryFile, tmpOtherTemporaryFile)) {
+            Assertions.assertEquals(aTempDirectory, tmpFile.getParent());
+            Assertions.assertTrue(tmpFile.getFileName().toString().startsWith(".table.csv"), tmpFile.toString());
+            Assertions.assertTrue(tmpFile.getFileName().toString().endsWith(".tmp"), tmpFile.toString());
+            Assertions.assertEquals(0L, Files.size(tmpFile));
+        }
+        Assertions.assertThrows(IllegalArgumentException.class, () -> CsvTableWriter.createTemporaryFile(aTempDirectory, "sub/.x", ".tmp"));
+        Assumptions.assumeTrue(aTempDirectory.getFileSystem().supportedFileAttributeViews().contains("posix"),
+                "The file system has no POSIX permissions.");
+        Set<PosixFilePermission> tmpExpected = Files.getPosixFilePermissions(Files.createFile(aTempDirectory.resolve("reference.csv")));
+        Assertions.assertEquals(tmpExpected, Files.getPosixFilePermissions(tmpTemporaryFile));
+        Path tmpFile = aTempDirectory.resolve("table.csv");
+        new CsvTableWriter(',').write(tmpFile, List.of("a"), List.of(List.of(1)));
+        Assertions.assertEquals(tmpExpected, Files.getPosixFilePermissions(tmpFile));
     }
 }

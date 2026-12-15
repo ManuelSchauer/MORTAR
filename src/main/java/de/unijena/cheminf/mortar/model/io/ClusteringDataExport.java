@@ -1147,7 +1147,7 @@ public final class ClusteringDataExport {
             throw new NoSuchFileException(aParentFolder.toString(), null, "The folder does not exist.");
         }
         ClusteringDataExport.checkCancellation(anIsCancelledSupplier);
-        Path tmpTemporaryFolder = Files.createTempDirectory(aParentFolder, "." + aTemporaryFolderPrefix);
+        Path tmpTemporaryFolder = CsvTableWriter.createTemporaryFolder(aParentFolder, "." + aTemporaryFolderPrefix);
         boolean tmpIsComplete = false;
         try {
             T tmpValue = aWriter.write(tmpTemporaryFolder);

@@ -473,6 +473,7 @@ public class MainViewController {
             this.interruptFragmentation();
         }
         this.clusteringViewController.cancelJob();
+        this.clusteringViewController.cancelExportsAndWait();
         MainViewController.LOGGER.info(BasicDefinitions.MORTAR_SESSION_END);
         Platform.exit();
         System.exit(aStatus);

@@ -29,7 +29,11 @@ import de.unijena.cheminf.mortar.model.clustering.ClusteringResult;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -37,7 +41,8 @@ import java.util.Set;
 /**
  * Tests of the parts of the controllers of the diverse subset and the training/test split that do not need the JavaFX
  * toolkit: the input of the number of molecules per cluster and of the ratio, the number of molecules shown in the
- * dialog of the subset, the format of the training fraction and the cluster indices of the selected clusters.
+ * dialog of the subset, the format of the training fraction, the cluster indices of the selected clusters and the text
+ * of the folder field of the export dialogs.
  *
  * @author Manuel Schauer
  */
@@ -95,6 +100,27 @@ public class ClusteringSubsetExportControllerLogicTest {
             Assertions.assertEquals("0.500", TrainTestSplitExportViewController.formatFraction(0.5));
         } finally {
             Locale.setDefault(tmpLocale);
+        }
+    }
+    //
+    /**
+     * The text of the folder field of the export dialogs: an existing folder (with white space around it) is a folder;
+     * null, a blank text, a missing folder, a file and a text that is no valid path (here with a NUL character, which
+     * every platform rejects, like ? * " &lt; &gt; | on Windows) are none, without an exception.
+     *
+     * @param aTemporaryFolder temporary folder of the test
+     * @throws IOException if the test file cannot be created
+     */
+    @Test
+    public void folderTextTest(@TempDir Path aTemporaryFolder) throws IOException {
+        Path tmpFile = Files.createFile(aTemporaryFolder.resolve("file.csv"));
+        Assertions.assertEquals(aTemporaryFolder, AbstractClusteringExportViewController.toFolderPath(" " + aTemporaryFolder + " "));
+        Assertions.assertTrue(AbstractClusteringExportViewController.isExistingFolder(" " + aTemporaryFolder + " "));
+        Assertions.assertFalse(AbstractClusteringExportViewController.isExistingFolder(aTemporaryFolder.resolve("missing").toString()));
+        Assertions.assertFalse(AbstractClusteringExportViewController.isExistingFolder(tmpFile.toString()));
+        for (String tmpInvalid : new String[] {null, "", "  ", aTemporaryFolder + "\u0000x", "a\u0000"}) {
+            Assertions.assertNull(AbstractClusteringExportViewController.toFolderPath(tmpInvalid), String.valueOf(tmpInvalid));
+            Assertions.assertFalse(AbstractClusteringExportViewController.isExistingFolder(tmpInvalid), String.valueOf(tmpInvalid));
         }
     }
 }

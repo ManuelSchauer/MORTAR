@@ -32,6 +32,7 @@ import java.io.Writer;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -68,6 +70,14 @@ public final class CsvTableWriter {
      * {@link Exporter}.
      */
     public static final char REPLACEMENT_CHAR = '_';
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static final class constants" defaultstate="collapsed">
+    /**
+     * Maximum number of further random names tried if a temporary file or folder of the chosen name exists, see
+     * {@link #createTemporaryFile(Path, String, String)}.
+     */
+    private static final int MAX_TEMPORARY_NAME_ATTEMPTS = 100;
     //</editor-fold>
     //
     //<editor-fold desc="private final variables" defaultstate="collapsed">
@@ -169,7 +179,7 @@ public final class CsvTableWriter {
             throw new CancellationException("Writing of the CSV table cancelled before it started.");
         }
         Path tmpAbsolutePath = aPath.toAbsolutePath();
-        Path tmpTemporaryFile = Files.createTempFile(tmpAbsolutePath.getParent(), "." + tmpAbsolutePath.getFileName(), ".tmp");
+        Path tmpTemporaryFile = CsvTableWriter.createTemporaryFile(tmpAbsolutePath.getParent(), "." + tmpAbsolutePath.getFileName(), ".tmp");
         boolean tmpIsComplete = false;
         try {
             //note: no PrintWriter, because it would swallow IOExceptions (e.g. disk full); an OutputStreamWriter replaces
@@ -295,6 +305,43 @@ public final class CsvTableWriter {
     }
     //
     /**
+     * Creates a new empty file in the given folder whose name is the given prefix, a random number and the given suffix,
+     * e.g. a hidden temporary file for {@link #moveIntoPlace(Path, Path)}; if a file of the name exists, another random
+     * number is tried. Unlike {@link Files#createTempFile(Path, String, String, java.nio.file.attribute.FileAttribute[])},
+     * which gives only the owner access on a POSIX file system, the file gets the permissions of a normally created file
+     * (as the files of the other exports of MORTAR), which it keeps when it replaces the destination file.
+     *
+     * @param aFolder existing folder of the file
+     * @param aPrefix start of the file name, e.g. a dot and the name of the destination file
+     * @param aSuffix end of the file name, e.g. ".tmp"
+     * @return created file
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the prefix or the suffix contains a name separator
+     * @throws IOException if the file cannot be created
+     */
+    public static Path createTemporaryFile(Path aFolder, String aPrefix, String aSuffix)
+            throws NullPointerException, IllegalArgumentException, IOException {
+        return CsvTableWriter.createTemporaryPath(aFolder, aPrefix, aSuffix, false);
+    }
+    //
+    /**
+     * Creates a new empty folder in the given folder whose name is the given prefix and a random number, e.g. a hidden
+     * temporary folder; as {@link #createTemporaryFile(Path, String, String)}, the folder gets the permissions of a
+     * normally created folder, not only the owner access of
+     * {@link Files#createTempDirectory(Path, String, java.nio.file.attribute.FileAttribute[])}.
+     *
+     * @param aParentFolder existing folder in which the folder is created
+     * @param aPrefix start of the folder name, e.g. a dot and a name
+     * @return created folder
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the prefix contains a name separator
+     * @throws IOException if the folder cannot be created
+     */
+    public static Path createTemporaryFolder(Path aParentFolder, String aPrefix) throws NullPointerException, IllegalArgumentException, IOException {
+        return CsvTableWriter.createTemporaryPath(aParentFolder, aPrefix, "", true);
+    }
+    //
+    /**
      * Returns a share in percent with two decimals, as the tables of the clustering show it, e.g. "33.33" for
      * 33.333333; an empty text for NaN.
      *
@@ -343,6 +390,43 @@ public final class CsvTableWriter {
         String tmpText = new BigDecimal(tmpShortestRepresentation).stripTrailingZeros().toPlainString();
         //negative zero
         return "-0".equals(tmpText) ? "0" : tmpText;
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="private static methods" defaultstate="collapsed">
+    /**
+     * Creates a new empty file or folder in the given folder whose name is the given prefix, a random number and the
+     * given suffix, see {@link #createTemporaryFile(Path, String, String)}. The creation fails if the name exists, so an
+     * existing file or folder is never used; another random number is tried then.
+     *
+     * @param aFolder existing folder in which the file or folder is created
+     * @param aPrefix start of the name
+     * @param aSuffix end of the name
+     * @param anIsFolder true for a folder, false for a file
+     * @return created file or folder
+     * @throws NullPointerException if a parameter is null
+     * @throws IllegalArgumentException if the prefix or the suffix contains a name separator
+     * @throws IOException if the file or folder cannot be created
+     */
+    private static Path createTemporaryPath(Path aFolder, String aPrefix, String aSuffix, boolean anIsFolder)
+            throws NullPointerException, IllegalArgumentException, IOException {
+        Objects.requireNonNull(aFolder, "Given folder is null.");
+        Objects.requireNonNull(aPrefix, "Given prefix is null.");
+        Objects.requireNonNull(aSuffix, "Given suffix is null.");
+        for (int tmpAttempt = 0; ; tmpAttempt++) {
+            Path tmpPath = aFolder.resolve(aPrefix + Long.toUnsignedString(ThreadLocalRandom.current().nextLong()) + aSuffix);
+            if (!aFolder.equals(tmpPath.getParent())) {
+                throw new IllegalArgumentException("Given prefix or suffix contains a name separator: " + aPrefix + ", " + aSuffix);
+            }
+            try {
+                //no file attributes, so that the file or folder gets the permissions of the process (umask)
+                return anIsFolder ? Files.createDirectory(tmpPath) : Files.createFile(tmpPath);
+            } catch (FileAlreadyExistsException anException) {
+                if (tmpAttempt >= CsvTableWriter.MAX_TEMPORARY_NAME_ATTEMPTS) {
+                    throw anException;
+                }
+            }
+        }
     }
     //</editor-fold>
 }

@@ -739,7 +739,7 @@ public final class DescriptorSelection {
         //written to a temporary file that replaces the presets file only when it is complete, so that a failed writing
         // never destroys the existing presets
         Path tmpFile = this.getUserDescriptorPresetsFile().toPath().toAbsolutePath();
-        Path tmpTemporaryFile = Files.createTempFile(tmpFile.getParent(), "." + tmpFile.getFileName(), ".tmp");
+        Path tmpTemporaryFile = CsvTableWriter.createTemporaryFile(tmpFile.getParent(), "." + tmpFile.getFileName(), ".tmp");
         try {
             try (Writer tmpWriter = Files.newBufferedWriter(tmpTemporaryFile, StandardCharsets.UTF_8)) {
                 tmpProperties.store(tmpWriter, "MORTAR user-defined descriptor presets");
