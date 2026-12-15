@@ -47,7 +47,8 @@ import javafx.scene.layout.VBox;
 
 /**
  * View of the histogram of a molecular descriptor, in the layout of the fragment histogram ({@link HistogramView}): the
- * chart in the centre with a line for the molecules without a value below it, and a bar at the bottom with the
+ * chart in the centre with a line above it that says what is shown and how to read it (see
+ * {@link #getExplanationLabel()}) and a line for the molecules without a value below it, and a bar at the bottom with the
  * controls on the left (descriptor, number of bins and "Apply" in the first row; cluster and "Show all molecules" in
  * the second row, only in the context of a clustering) and "CSV", "PNG" (image of the chart) and "Close" on the right. All buttons
  * have the standard size. The chart is created and set by the controller, see {@link #setChart(Node)}.
@@ -73,6 +74,10 @@ public class DescriptorHistogramView extends BorderPane {
      * Container of the chart.
      */
     private final StackPane chartContainer;
+    /**
+     * Line above the chart that says what is shown, what is compared and how to read it.
+     */
+    private final Label explanationLabel;
     /**
      * Line below the chart, e.g. the number of molecules without a value.
      */
@@ -136,12 +141,15 @@ public class DescriptorHistogramView extends BorderPane {
      */
     public DescriptorHistogramView(boolean anIsClusterChoiceShown) {
         super();
-        //centre: chart and info line
+        //centre: explanation line, chart and info line
+        this.explanationLabel = new Label();
+        this.explanationLabel.setWrapText(true);
+        this.explanationLabel.setMinHeight(Region.USE_PREF_SIZE);
         this.chartContainer = new StackPane();
         VBox.setVgrow(this.chartContainer, Priority.ALWAYS);
         this.infoLabel = new Label();
         this.infoLabel.setWrapText(true);
-        VBox tmpCenterBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, this.chartContainer, this.infoLabel);
+        VBox tmpCenterBox = new VBox(GuiDefinitions.GUI_SPACING_VALUE, this.explanationLabel, this.chartContainer, this.infoLabel);
         tmpCenterBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE));
         this.setCenter(tmpCenterBox);
         //bottom left: controls; in the context of a clustering, the first choice also offers the profile
@@ -261,6 +269,15 @@ public class DescriptorHistogramView extends BorderPane {
      */
     public Node getChart() {
         return this.chartContainer.getChildren().isEmpty() ? null : this.chartContainer.getChildren().getFirst();
+    }
+    //
+    /**
+     * Returns the line above the chart that says what is shown, what is compared and how to read it.
+     *
+     * @return explanation label
+     */
+    public Label getExplanationLabel() {
+        return this.explanationLabel;
     }
     //
     /**

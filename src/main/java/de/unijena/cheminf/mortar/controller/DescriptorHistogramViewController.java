@@ -106,6 +106,8 @@ import java.util.logging.Logger;
  * The bins are always defined by all molecules of the matrix, so that the series can be compared; the chart shows the
  * relative frequency in percent per bin (share of the molecules of the series with a value), the tooltip of a bar the
  * absolute number and the percentage; the number of molecules without a value is stated below the chart if it is not 0.
+ * A line above the chart (or the profile) says in plain words what is shown, what is compared with what and how the
+ * bars are to be read, see {@link #getHistogramExplanationText(DescriptorHistogram, int)}.
  * <p>
  * The choice of the descriptor and of the cluster and the check box "Show all molecules" take effect at once; the
  * number of bins is applied with "Apply" (or Enter in its field), can only be edited for a continuous descriptor and is
@@ -773,6 +775,38 @@ public class DescriptorHistogramViewController {
         return tmpParts.isEmpty() ? "" : String.format(Message.get("DescriptorHistogramViewController.missingValues"),
                 String.join("; ", tmpParts));
     }
+    //
+    /**
+     * Returns the text of the line above the chart, which says what the histogram shows: the descriptor and the molecules
+     * of the series (all molecules, a cluster, or a cluster compared with all molecules), and how the bar heights are to
+     * be read (one value or a range of values per bar). Without values, only the first sentence is given; the info line
+     * below the chart says that there are none.
+     *
+     * @param aHistogram histogram whose first scope is the cluster and whose second scope, if any, is all molecules; or
+     *                   whose only scope is all molecules
+     * @param aClusterNumber number of the cluster of the first scope (1 to n), 0 if the only scope is all molecules
+     * @return text
+     */
+    public static String getHistogramExplanationText(DescriptorHistogram aHistogram, int aClusterNumber) {
+        String tmpName = aHistogram.getColumn().name();
+        int tmpNumberOfMolecules = aHistogram.getNumberOfReferenceRows();
+        boolean tmpIsComparison = aHistogram.getScopeFrequencies().size() > 1;
+        String tmpSeriesText;
+        if (aClusterNumber <= 0) {
+            tmpSeriesText = String.format(Message.get("DescriptorHistogramViewController.explanation.allMolecules"), tmpName, tmpNumberOfMolecules);
+        } else {
+            tmpSeriesText = String.format(Message.get(tmpIsComparison ? "DescriptorHistogramViewController.explanation.clusterAndAll"
+                            : "DescriptorHistogramViewController.explanation.cluster"), tmpName, aClusterNumber,
+                    aHistogram.getScopeFrequencies().getFirst().numberOfRows(), tmpNumberOfMolecules);
+        }
+        if (aHistogram.getBinningMode() == DescriptorHistogram.BinningMode.NO_VALUES) {
+            return tmpSeriesText;
+        }
+        boolean tmpIsOneValuePerBar = aHistogram.getBinningMode() == DescriptorHistogram.BinningMode.INTEGER_VALUES;
+        String tmpBarKey = "DescriptorHistogramViewController.explanation." + (tmpIsComparison ? "twoSeries" : "oneSeries")
+                + (tmpIsOneValuePerBar ? ".value" : ".range");
+        return tmpSeriesText + " " + Message.get(tmpBarKey);
+    }
     //</editor-fold>
     //
     //<editor-fold desc="private methods" defaultstate="collapsed">
@@ -937,11 +971,24 @@ public class DescriptorHistogramViewController {
         }
         this.histogram = DescriptorHistogram.create(this.matrix, this.appliedColumnIndex, tmpScopes, this.appliedNumberOfBins);
         this.view.setChart(this.createChart(this.histogram));
+        this.setExplanationText(DescriptorHistogramViewController.getHistogramExplanationText(this.histogram,
+                this.run != null ? this.appliedClusterNumber : 0));
         String tmpInfoText = DescriptorHistogramViewController.joinInfoTexts(this.clusteringChangedNote,
                 DescriptorHistogramViewController.getMissingValuesText(this.histogram));
         this.view.getInfoLabel().setText(tmpInfoText);
         this.view.getInfoLabel().setVisible(!tmpInfoText.isEmpty());
         this.view.getInfoLabel().setManaged(!tmpInfoText.isEmpty());
+    }
+    //
+    /**
+     * Shows the given text in the line above the chart or the profile; the line is hidden if the text is empty.
+     *
+     * @param aText text, may be empty
+     */
+    private void setExplanationText(String aText) {
+        this.view.getExplanationLabel().setText(aText);
+        this.view.getExplanationLabel().setVisible(!aText.isEmpty());
+        this.view.getExplanationLabel().setManaged(!aText.isEmpty());
     }
     //
     /**
@@ -1209,8 +1256,8 @@ public class DescriptorHistogramViewController {
      * Builds the profile of the applied cluster and shows it in place of the chart: the descriptor differences of the
      * descriptor columns of the choice, the fragmentations of the molecules (read again, so that a fragmentation made in
      * the meantime appears; the applied one is kept if it is still there, otherwise see
-     * {@link #getPreselectedFragmentationName(List)}), the fragment differences of the applied fragmentation, and the
-     * info line with what is compared.
+     * {@link #getPreselectedFragmentationName(List)}), the fragment differences of the applied fragmentation, the
+     * line above the tables with what is compared and how to read the tables, and the info line below them.
      */
     private void updateProfile() {
         ClusteringResult tmpResult = this.run.getResult();
@@ -1263,13 +1310,13 @@ public class DescriptorHistogramViewController {
         this.view.setChart(this.profileView);
         this.isProfileWithoutRows.set(this.descriptorDifferenceList.isEmpty()
                 && (this.fragmentComparison == null || this.fragmentComparison.differences().isEmpty()));
-        //info line
-        String tmpComparedText = this.appliedClusterNumber == 0 ? "" : String.format(Message.get("DescriptorHistogramViewController.profile.compared"),
-                this.appliedClusterNumber, tmpClusterRows.length, this.matrix.getRowCount());
+        //explanation line above the tables, info line below them
+        this.setExplanationText(this.appliedClusterNumber == 0 ? "" : String.format(Message.get("DescriptorHistogramViewController.profile.explanation"),
+                this.appliedClusterNumber, tmpClusterRows.length, this.matrix.getRowCount()));
         String tmpUnfragmentedText = this.fragmentComparison == null || this.fragmentComparison.allUnfragmentedCount() == 0 ? ""
                 : String.format(Message.get("DescriptorHistogramViewController.profile.unfragmented"), this.fragmentComparison.allUnfragmentedCount(),
                         this.profileFragmentationName, this.fragmentComparison.clusterUnfragmentedCount());
-        String tmpInfoText = DescriptorHistogramViewController.joinInfoTexts(this.clusteringChangedNote, tmpComparedText, tmpUnfragmentedText);
+        String tmpInfoText = DescriptorHistogramViewController.joinInfoTexts(this.clusteringChangedNote, tmpUnfragmentedText);
         this.view.getInfoLabel().setText(tmpInfoText);
         this.view.getInfoLabel().setVisible(!tmpInfoText.isEmpty());
         this.view.getInfoLabel().setManaged(!tmpInfoText.isEmpty());

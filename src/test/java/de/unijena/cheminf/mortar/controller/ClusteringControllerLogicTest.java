@@ -424,6 +424,38 @@ public class ClusteringControllerLogicTest {
     }
     //
     /**
+     * The line above the chart names the descriptor and the molecules of the series (all molecules, a cluster, or a
+     * cluster compared with all molecules) and says how the bars are read: a range of values per bar for continuous
+     * descriptors, one value per bar for integer descriptors; without values, only the first sentence is given.
+     */
+    @Test
+    public void histogramExplanationTextTest() {
+        float[][] tmpRows = new float[10][];
+        for (int i = 0; i < tmpRows.length; i++) {
+            tmpRows[i] = new float[] {i * 0.1f, i % 4};
+        }
+        FeatureMatrix tmpMatrix = ClusteringTestUtil.createMatrix(new FeatureType[] {FeatureType.CONTINUOUS, FeatureType.COUNT}, tmpRows);
+        DescriptorHistogram.Scope tmpCluster = new DescriptorHistogram.Scope("Cluster 2", new int[] {1, 2, 3});
+        DescriptorHistogram.Scope tmpAll = DescriptorHistogram.Scope.ofAllRows("All molecules", tmpMatrix);
+        Assertions.assertEquals("Distribution of c0 over all 10 molecules. Bar height: share of these molecules with a value in the range"
+                + " below the bar.", DescriptorHistogramViewController.getHistogramExplanationText(
+                DescriptorHistogram.create(tmpMatrix, 0, List.of(tmpAll), 4), 0));
+        Assertions.assertEquals("Distribution of c0 in cluster 2 (3 molecules) compared with all 10 molecules of the clustering (the cluster"
+                + " included). Bar height: share of the molecules of each group with a value in the range below the bar, so that groups of"
+                + " different size can be compared.", DescriptorHistogramViewController.getHistogramExplanationText(
+                DescriptorHistogram.create(tmpMatrix, 0, List.of(tmpCluster, tmpAll), 4), 2));
+        Assertions.assertEquals("Distribution of c1 in cluster 2 (3 molecules); the axis covers the values of all 10 molecules of the"
+                + " clustering. Bar height: share of these molecules with the value below the bar.",
+                DescriptorHistogramViewController.getHistogramExplanationText(DescriptorHistogram.create(tmpMatrix, 1, List.of(tmpCluster), 4), 2));
+        Assertions.assertTrue(DescriptorHistogramViewController.getHistogramExplanationText(DescriptorHistogram.create(tmpMatrix, 1,
+                List.of(tmpCluster, tmpAll), 4), 2).endsWith("share of the molecules of each group with the value below the bar, so that"
+                + " groups of different size can be compared."));
+        FeatureMatrix tmpEmptyMatrix = ClusteringTestUtil.createMatrix(FeatureType.CONTINUOUS, new float[] {Float.NaN}, new float[] {Float.NaN});
+        Assertions.assertEquals("Distribution of c0 over all 2 molecules.", DescriptorHistogramViewController.getHistogramExplanationText(
+                DescriptorHistogram.create(tmpEmptyMatrix, 0, List.of(DescriptorHistogram.Scope.ofAllRows("All molecules", tmpEmptyMatrix)), 4), 0));
+    }
+    //
+    /**
      * The status text of a clustering with a single cluster adds the hint to use "Finer" if a finer step exists; the
      * tooltip of a clustering tab names the COUNT columns left untransformed because of negative values; rows of the
      * parameter scan are inserted in the order of the resolution.
