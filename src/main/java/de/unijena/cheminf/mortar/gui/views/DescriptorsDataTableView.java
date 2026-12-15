@@ -396,7 +396,7 @@ public class DescriptorsDataTableView extends TableView<MoleculeDataModel> imple
     //<editor-fold desc="private methods" defaultstate="collapsed">
     /**
      * Creates the column of the given matrix column: header with the component name and the display name of the
-     * descriptor as tooltip, numeric cells, see the class description.
+     * descriptor as tooltip, right-aligned numeric cells, see the class description.
      *
      * @param aColumnIndex index of the column in the matrix
      * @return new value column
@@ -421,9 +421,9 @@ public class DescriptorsDataTableView extends TableView<MoleculeDataModel> imple
             protected void updateItem(Number anItem, boolean anIsEmpty) {
                 super.updateItem(anItem, anIsEmpty);
                 this.setText(anIsEmpty ? null : FeatureTableUtil.formatCellValue(anItem));
-                this.setAlignment(Pos.CENTER);
             }
         });
+        tmpColumn.setStyle("-fx-alignment: CENTER-RIGHT");
         return tmpColumn;
     }
     //
