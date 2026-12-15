@@ -330,6 +330,10 @@ public class ClusterMoleculesTabController {
             Button tmpCancelButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.cancelFragmentationButton.text"));
             tmpCancelButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.moleculesTab.cancelFragmentationButton.tooltip")));
             tmpCancelButton.visibleProperty().bind(tmpModelCancelButton.visibleProperty());
+            //the cancel button takes the place of the fragmentation button while a fragmentation runs, as in the molecules tab
+            tmpCancelButton.managedProperty().bind(tmpCancelButton.visibleProperty());
+            tmpFragmentationButton.visibleProperty().bind(tmpCancelButton.visibleProperty().not());
+            tmpFragmentationButton.managedProperty().bind(tmpFragmentationButton.visibleProperty());
             tmpCancelButton.setOnAction(anEvent -> tmpModelCancelButton.fire());
             this.tab.addNodeToFirstActionRow(tmpCancelButton);
         }
