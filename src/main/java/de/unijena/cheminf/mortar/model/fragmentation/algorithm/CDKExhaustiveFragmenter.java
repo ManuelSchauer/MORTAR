@@ -704,9 +704,10 @@ public class CDKExhaustiveFragmenter implements IMoleculeFragmenter {
      * whose canonical atom order can depend on the order of the atoms in the fragment, so that one compound can be
      * returned twice, e.g. the allyl radical of hexa-1,5-diene ("C=CCCC=C") with unsaturated fragments, once from each
      * end of the molecule. The returned fragments are therefore de-duplicated again with the unique SMILES codes of
-     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean)} (with stereochemistry, like the SMILES generator of
-     * the CDK fragmenter): of fragments with the same SMILES code, only the first one is kept, and the order of the
-     * fragments is kept. Fragments whose SMILES code cannot be created are kept.
+     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean)} (with stereochemistry if the preserve stereo setting
+     * is activated, like the SMILES generator of the CDK fragmenter): of fragments with the same SMILES code, only the
+     * first one is kept, and the order of the fragments is kept. Fragments whose SMILES code cannot be created are
+     * kept.
      */
     @Override
     public List<IAtomContainer> fragmentMolecule(IAtomContainer aMolecule) throws NullPointerException, IllegalArgumentException, CloneNotSupportedException {
@@ -728,7 +729,7 @@ public class CDKExhaustiveFragmenter implements IMoleculeFragmenter {
         Set<String> tmpUniqueSmilesSet = new HashSet<>(CollectionUtil.calculateInitialHashCollectionCapacity(tmpFragments.length));
         List<IAtomContainer> tmpUniqueFragmentList = new ArrayList<>(tmpFragments.length);
         for (IAtomContainer tmpFragment : tmpFragments) {
-            String tmpUniqueSmiles = ChemUtil.createUniqueSmiles(tmpFragment, true);
+            String tmpUniqueSmiles = ChemUtil.createUniqueSmiles(tmpFragment, this.preserveStereoSetting.get());
             if (tmpUniqueSmiles == null || tmpUniqueSmilesSet.add(tmpUniqueSmiles)) {
                 tmpUniqueFragmentList.add(tmpFragment);
             }
