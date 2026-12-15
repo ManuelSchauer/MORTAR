@@ -104,11 +104,13 @@ public final class ChemUtil {
     /**
      * Creates a unique SMILES string out of the given atom container or returns null, if the creation was not possible.
      * If the SMILES could not be created in the first place, it is retried with a kekulized clone of the given atom
-     * container. Aromaticity information is encoded in the returned SMILES string, if there is any given. Unique SMILES
-     * codes do NOT encode stereochemistry by default! This can be turned on with the second parameter. Atoms that
-     * differ only in the orders or aromaticity flags of their bonds do not make the returned SMILES code depend on the
-     * order of the atoms and bonds in the given atom container; for the cases in which the SMILES code can still depend
-     * on this order, see {@link #createUniqueSmiles(IAtomContainer, boolean, boolean)}.
+     * container. If no Kekulé structure can be assigned, aromatic bonds without bond order are treated as single bonds
+     * in the clone, so that the SMILES can still be canonised with stereochemistry. Aromaticity information is encoded
+     * in the returned SMILES string, if there is any given. Unique SMILES codes do NOT encode stereochemistry by
+     * default! This can be turned on with the second parameter. Atoms that differ only in the orders or aromaticity
+     * flags of their bonds do not make the returned SMILES code depend on the order of the atoms and bonds in the given
+     * atom container; for the cases in which the SMILES code can still depend on this order, see
+     * {@link #createUniqueSmiles(IAtomContainer, boolean, boolean)}.
      *
      * @param anAtomContainer atom container the unique SMILES should be created of
      * @param isStereoChemEncoded whether stereochemistry should be encoded
@@ -121,8 +123,9 @@ public final class ChemUtil {
     /**
      * Creates a unique SMILES string out of the given atom container or returns null, if the creation was not possible.
      * If the SMILES could not be created in the first place, it is retried with a kekulized clone of the given atom
-     * container. Unique SMILES codes do NOT encode stereochemistry or aromaticity by default! This can be turned on
-     * with the parameters.
+     * container. If no Kekulé structure can be assigned and aromaticity is encoded, aromatic bonds without bond order
+     * are treated as single bonds in the clone, so that the SMILES can still be canonised with stereochemistry. Unique
+     * SMILES codes do NOT encode stereochemistry or aromaticity by default! This can be turned on with the parameters.
      * <br>Atoms that differ only in the orders or aromaticity flags of their bonds do not make the returned SMILES code
      * depend on the order of the atoms and bonds in the given atom container, e.g. the two pseudo atoms of the fragment
      * "*C(=*)C(F)(F)F", which would otherwise be written as "*C(=*)C(F)(F)F" or "*=C(*)C(F)(F)F" depending on the atom
@@ -158,10 +161,8 @@ public final class ChemUtil {
                     tmpSmiles = ChemUtil.createSmilesIndependentOfAtomOrder(tmpFixedMol, tmpFlavor);
                     ChemUtil.LOGGER.log(Level.INFO, String.format("Added hydrogen atom to aromatic nitrogen atom to produce valid Kekule structure of molecule %s", (String) anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
                 } else {
-                    IAtomContainer tmpAtomContainer = anAtomContainer.clone();
-                    Kekulization.kekulize(tmpAtomContainer);
+                    IAtomContainer tmpAtomContainer = ChemUtil.createCloneWithBondOrders(anAtomContainer, isAromaticityEncoded);
                     tmpSmiles = ChemUtil.createSmilesIndependentOfAtomOrder(tmpAtomContainer, tmpFlavor);
-                    ChemUtil.LOGGER.log(Level.INFO, String.format("Kekulized molecule %s", anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
                 }
             }
         } catch (CDKException | NullPointerException | IllegalArgumentException | CloneNotSupportedException | ArrayIndexOutOfBoundsException anException){
@@ -560,6 +561,43 @@ public final class ChemUtil {
     //</editor-fold>
     //
     //<editor-fold defaultstate="collapsed" desc="Private static methods">
+    /**
+     * Returns a kekulized clone of the given atom container for the SMILES creation. If no Kekulé structure can be
+     * assigned and aromaticity is encoded, a clone in which the aromatic bonds without bond order are single bonds is
+     * returned instead. This is the case e.g. for an opened aromatic ring left by the Ertl algorithm that a following
+     * pipeline step re-created from its aromatic SMILES (issue #281). Unique SMILES with stereochemistry are canonised
+     * via the InChI numbering, which fails for bonds without bond order; the SMILES is still written with the
+     * aromatic symbols of the aromaticity flags.
+     *
+     * @param anAtomContainer atom container to clone
+     * @param isAromaticityEncoded whether aromaticity is encoded in the SMILES that is created of the clone
+     * @return kekulized clone or clone with single bonds instead of aromatic bonds without bond order
+     * @throws CDKException if no Kekulé structure can be assigned and aromaticity is not encoded
+     * @throws CloneNotSupportedException if the atom container cannot be cloned
+     */
+    private static IAtomContainer createCloneWithBondOrders(IAtomContainer anAtomContainer, boolean isAromaticityEncoded)
+            throws CDKException, CloneNotSupportedException {
+        IAtomContainer tmpAtomContainer = anAtomContainer.clone();
+        try {
+            Kekulization.kekulize(tmpAtomContainer);
+            ChemUtil.LOGGER.log(Level.INFO, String.format("Kekulized molecule %s", anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
+            return tmpAtomContainer;
+        } catch (CDKException aKekulizationException) {
+            if (!isAromaticityEncoded) {
+                throw aKekulizationException;
+            }
+        }
+        //fresh clone because the kekulization may have assigned bond orders before it failed
+        tmpAtomContainer = anAtomContainer.clone();
+        for (IBond tmpBond : tmpAtomContainer.bonds()) {
+            if (tmpBond.isAromatic() && (tmpBond.getOrder() == null || tmpBond.getOrder() == IBond.Order.UNSET)) {
+                tmpBond.setOrder(IBond.Order.SINGLE);
+            }
+        }
+        ChemUtil.LOGGER.log(Level.INFO, String.format("No Kekulé structure for molecule %s, aromatic bonds without bond order were treated as single bonds for the SMILES creation", anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
+        return tmpAtomContainer;
+    }
+
     /**
      * Creates a canonical SMILES code of the given atom container with the given SMILES flavor, see
      * {@link SmilesGenerator#create(IAtomContainer, int, int[])}, in which atoms that differ only in the orders or
