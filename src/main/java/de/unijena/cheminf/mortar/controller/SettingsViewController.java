@@ -27,6 +27,7 @@ package de.unijena.cheminf.mortar.controller;
 
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
 import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
+import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.gui.views.SettingsView;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.filter.MoleculeFilterSettings;
@@ -36,6 +37,7 @@ import de.unijena.cheminf.mortar.model.util.CollectionUtil;
 import javafx.application.Platform;
 import javafx.beans.property.Property;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Tab;
 import javafx.scene.image.Image;
 import javafx.stage.Modality;
@@ -163,6 +165,11 @@ public class SettingsViewController {
         });
         //apply button
         this.settingsView.getApplyButton().setOnAction(event -> {
+            //an invalid heavy atom count range is not accepted, the window stays open for correcting or cancelling
+            if (!this.moleculeFilterSettings.isHeavyAtomCountRangeValid()) {
+                this.showInvalidHeavyAtomCountRangeAlert();
+                return;
+            }
             this.hasRowsPerPageChanged = this.settingsContainer.rowsPerPageSettingProperty().getValue()
                     != (int) this.recentProperties.get(this.settingsContainer.rowsPerPageSettingProperty().getName());
             this.hasKeepAtomContainerInDataModelChanged = this.settingsContainer.keepAtomContainerInDataModelSettingProperty().getValue()
@@ -191,10 +198,27 @@ public class SettingsViewController {
     private void setRecentProperties() {
         Platform.runLater(()->{
             SettingsViewController.restoreRecentValues(this.settingsContainer.settingsProperties(), this.recentProperties);
-            //note: the heavy atom count bounds can be restored in any order, see MoleculeFilterSettings
+            //note: the heavy atom count bounds are independent of each other, so restoring them in any order gives
+            // exactly the recent (valid) pair, see MoleculeFilterSettings
             SettingsViewController.restoreRecentValues(this.moleculeFilterSettings.settingsProperties(),
                     this.recentMoleculeFilterProperties);
         });
+    }
+    //
+    /**
+     * Selects the tab of the molecule filter settings and shows a warning that the minimum heavy atom count is larger
+     * than the maximum heavy atom count, so that the user can correct the range or cancel the changes.
+     */
+    private void showInvalidHeavyAtomCountRangeAlert() {
+        if (this.moleculeFilterSettingsTab != null) {
+            this.settingsView.getSelectionModel().select(this.moleculeFilterSettingsTab);
+        }
+        GuiUtil.guiMessageAlert(Alert.AlertType.WARNING,
+                Message.get("SettingsViewController.InvalidHeavyAtomCountRange.Title"),
+                Message.get("SettingsViewController.InvalidHeavyAtomCountRange.Header"),
+                String.format(Message.get("SettingsViewController.InvalidHeavyAtomCountRange.Content"),
+                        this.moleculeFilterSettings.getMinimumHeavyAtomCountSetting(),
+                        this.moleculeFilterSettings.getMaximumHeavyAtomCountSetting()));
     }
     //
     /**

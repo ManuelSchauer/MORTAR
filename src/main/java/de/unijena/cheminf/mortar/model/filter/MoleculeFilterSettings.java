@@ -62,13 +62,17 @@ import java.util.logging.Logger;
  * IllegalArgumentException (re-thrown so that a bidirectional binding is reset), and the persistence methods report
  * failures by their return value. Therefore, all methods can be called from non-GUI threads and in headless tests.
  * The setters of the two heavy atom count bounds, {@link #restoreDefaultSettings()}, and {@link #createSnapshot()}
- * synchronise on an internal lock, so a snapshot taken by an import thread always contains a consistent range. Apart
- * from that, the JavaFX properties are not thread-safe and should only be changed from one thread at a time.
- * <br>The invalid case "minimum heavy atom count larger than maximum heavy atom count" cannot occur: if the minimum is
- * set above the current maximum, the maximum is raised to the same value, and if the maximum is set below the current
- * minimum, the minimum is lowered to the same value. Thereby, every non-negative value is accepted in any order of
- * setting the two bounds (e.g. when restoring recent values in the settings view or reloading persisted settings), and
- * setting a valid pair of bounds in any order always yields exactly that pair.
+ * synchronise on an internal lock, so a snapshot never contains a bound that is only half set. Apart from that, the
+ * JavaFX properties are not thread-safe and should only be changed from one thread at a time.
+ * <br>The two heavy atom count bounds are independent of each other: each setter only rejects negative values and
+ * never changes the other bound, so every non-negative value is accepted in any order of setting the two bounds (e.g.
+ * when restoring recent values in the settings view or reloading persisted settings), and setting a pair of bounds in
+ * any order always yields exactly that pair. Consequently, the minimum can temporarily be larger than the maximum (e.g.
+ * while the user edits the two fields of the settings view, or if a field is cleared, which commits 0). This invalid
+ * range (see {@link #isHeavyAtomCountRangeValid()}) is handled where it matters: the settings view does not accept it
+ * when the user applies the settings, {@link #reloadSettings(String)} resets both bounds to their defaults if the
+ * reloaded pair is invalid, and {@link #createSnapshot()} uses the default bounds instead of an invalid pair, so that an
+ * import never gets an empty range.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -272,12 +276,8 @@ public class MoleculeFilterSettings {
             @Override
             public void set(int newValue) throws IllegalArgumentException {
                 MoleculeFilterSettings.this.checkHeavyAtomCountBound(newValue, this.getName());
+                //the maximum is not adjusted, see the class doc
                 synchronized (MoleculeFilterSettings.this.settingsLock) {
-                    SimpleIntegerProperty tmpMaximumSetting = MoleculeFilterSettings.this.maximumHeavyAtomCountSetting;
-                    //raises the maximum first so that the range is never empty, also not for concurrent readers
-                    if (Objects.nonNull(tmpMaximumSetting) && newValue > tmpMaximumSetting.get()) {
-                        tmpMaximumSetting.set(newValue);
-                    }
                     super.set(newValue);
                 }
             }
@@ -292,12 +292,8 @@ public class MoleculeFilterSettings {
             @Override
             public void set(int newValue) throws IllegalArgumentException {
                 MoleculeFilterSettings.this.checkHeavyAtomCountBound(newValue, this.getName());
+                //the minimum is not adjusted, see the class doc
                 synchronized (MoleculeFilterSettings.this.settingsLock) {
-                    SimpleIntegerProperty tmpMinimumSetting = MoleculeFilterSettings.this.minimumHeavyAtomCountSetting;
-                    //lowers the minimum first so that the range is never empty, also not for concurrent readers
-                    if (Objects.nonNull(tmpMinimumSetting) && newValue < tmpMinimumSetting.get()) {
-                        tmpMinimumSetting.set(newValue);
-                    }
                     super.set(newValue);
                 }
             }
@@ -509,8 +505,8 @@ public class MoleculeFilterSettings {
     }
 
     /**
-     * Sets the inclusive minimum heavy atom count. If the given value is larger than the current maximum, the maximum
-     * is raised to the same value.
+     * Sets the inclusive minimum heavy atom count. The maximum is not changed, even if the given value is larger than
+     * it (see the class doc and {@link #isHeavyAtomCountRangeValid()}).
      *
      * @param aCount the minimum heavy atom count
      * @throws IllegalArgumentException if the given count is negative
@@ -520,8 +516,8 @@ public class MoleculeFilterSettings {
     }
 
     /**
-     * Sets the inclusive maximum heavy atom count. If the given value is smaller than the current minimum, the minimum
-     * is lowered to the same value.
+     * Sets the inclusive maximum heavy atom count. The minimum is not changed, even if the given value is smaller than
+     * it (see the class doc and {@link #isHeavyAtomCountRangeValid()}).
      *
      * @param aCount the maximum heavy atom count
      * @throws IllegalArgumentException if the given count is negative
@@ -550,7 +546,7 @@ public class MoleculeFilterSettings {
             this.disconnectedStructuresSetting.set(MoleculeFilterSettings.DISCONNECTED_STRUCTURES_SETTING_DEFAULT);
             this.elementFilterSetting.set(MoleculeFilterSettings.ELEMENT_FILTER_SETTING_DEFAULT);
             this.heavyAtomCountFilterSetting.set(MoleculeFilterSettings.HEAVY_ATOM_COUNT_FILTER_SETTING_DEFAULT);
-            //order does not matter, see the class doc
+            //the bounds are independent of each other, see the class doc
             this.minimumHeavyAtomCountSetting.set(MoleculeFilterSettings.MINIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT);
             this.maximumHeavyAtomCountSetting.set(MoleculeFilterSettings.MAXIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT);
             this.duplicateFilterSetting.set(MoleculeFilterSettings.DUPLICATE_FILTER_SETTING_DEFAULT);
@@ -558,19 +554,48 @@ public class MoleculeFilterSettings {
     }
 
     /**
+     * Returns whether the current heavy atom count bounds form a valid range, i.e. the minimum is not larger than the
+     * maximum. Both bounds are never negative.
+     *
+     * @return true if the minimum heavy atom count is smaller than or equal to the maximum heavy atom count
+     */
+    public boolean isHeavyAtomCountRangeValid() {
+        synchronized (this.settingsLock) {
+            return this.minimumHeavyAtomCountSetting.get() <= this.maximumHeavyAtomCountSetting.get();
+        }
+    }
+
+    /**
      * Takes an immutable snapshot of the current settings. To be called once at the start of an import run, so that
      * settings changes during the run do not affect it.
+     * <br>If the current heavy atom count range is invalid (minimum larger than maximum, see
+     * {@link #isHeavyAtomCountRangeValid()}), which the settings view and {@link #reloadSettings(String)} prevent but
+     * a programmatic caller of the setters can cause, the snapshot gets the default bounds
+     * ({@link #MINIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT}, {@link #MAXIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT}) instead and
+     * a warning is logged; the settings themselves are not changed. Thereby, this method never throws and an import
+     * never gets an empty range.
      *
      * @return snapshot of the current settings
      */
     public MoleculeFilterSettingsSnapshot createSnapshot() {
         synchronized (this.settingsLock) {
+            int tmpMinimumHeavyAtomCount = this.minimumHeavyAtomCountSetting.get();
+            int tmpMaximumHeavyAtomCount = this.maximumHeavyAtomCountSetting.get();
+            if (tmpMinimumHeavyAtomCount > tmpMaximumHeavyAtomCount) {
+                MoleculeFilterSettings.LOGGER.log(Level.WARNING, String.format("The minimum heavy atom count %d is " +
+                        "larger than the maximum heavy atom count %d, the snapshot of the molecule filter settings uses " +
+                        "the default bounds %d and %d instead.", tmpMinimumHeavyAtomCount, tmpMaximumHeavyAtomCount,
+                        MoleculeFilterSettings.MINIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT,
+                        MoleculeFilterSettings.MAXIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT));
+                tmpMinimumHeavyAtomCount = MoleculeFilterSettings.MINIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT;
+                tmpMaximumHeavyAtomCount = MoleculeFilterSettings.MAXIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT;
+            }
             return new MoleculeFilterSettingsSnapshot(
                     this.getDisconnectedStructuresSetting(),
                     this.elementFilterSetting.get(),
                     this.heavyAtomCountFilterSetting.get(),
-                    this.minimumHeavyAtomCountSetting.get(),
-                    this.maximumHeavyAtomCountSetting.get(),
+                    tmpMinimumHeavyAtomCount,
+                    tmpMaximumHeavyAtomCount,
                     this.duplicateFilterSetting.get());
         }
     }
@@ -650,8 +675,9 @@ public class MoleculeFilterSettings {
 
     /**
      * Reloads the settings from the file {@link #SETTINGS_FILE_NAME} in the given directory. Settings that cannot be
-     * found or read remain in their current value. Failures are logged and reported by the return value, no GUI alert
-     * is raised.
+     * found or read remain in their current value. If the heavy atom count bounds form an invalid range afterwards
+     * (minimum larger than maximum, see {@link #isHeavyAtomCountRangeValid()}), both bounds are reset to their defaults
+     * and a warning is logged. Failures are logged and reported by the return value, no GUI alert is raised.
      *
      * @param aDirectoryPath path of the directory to read the settings file from
      * @return true if the settings file was found and read; false if it does not exist or could not be read
@@ -675,6 +701,15 @@ public class MoleculeFilterSettings {
         }
         //invalid single values are logged and skipped by the utility method
         PreferenceUtil.updatePropertiesFromPreferences(this.settings, tmpPreferenceContainer);
+        synchronized (this.settingsLock) {
+            if (!this.isHeavyAtomCountRangeValid()) {
+                MoleculeFilterSettings.LOGGER.log(Level.WARNING, String.format("The reloaded minimum heavy atom count " +
+                        "%d is larger than the reloaded maximum heavy atom count %d, both are reset to their defaults.",
+                        this.minimumHeavyAtomCountSetting.get(), this.maximumHeavyAtomCountSetting.get()));
+                this.minimumHeavyAtomCountSetting.set(MoleculeFilterSettings.MINIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT);
+                this.maximumHeavyAtomCountSetting.set(MoleculeFilterSettings.MAXIMUM_HEAVY_ATOM_COUNT_SETTING_DEFAULT);
+            }
+        }
         return true;
     }
     //</editor-fold>
