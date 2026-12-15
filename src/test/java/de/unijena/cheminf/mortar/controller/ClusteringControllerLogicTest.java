@@ -456,6 +456,20 @@ public class ClusteringControllerLogicTest {
     }
     //
     /**
+     * The window title names what is shown: the profile or a histogram, the source and the cluster, if one is shown.
+     */
+    @Test
+    public void histogramWindowTitleTest() {
+        Assertions.assertEquals("Cluster Profile - Clustering - Molecules (5) - Cluster 1",
+                DescriptorHistogramViewController.createTitle("Clustering - Molecules (5)", true, 1));
+        Assertions.assertEquals("Histogram - Clustering - Molecules (5) - Cluster 3",
+                DescriptorHistogramViewController.createTitle("Clustering - Molecules (5)", false, 3));
+        Assertions.assertEquals("Cluster Profile - Clustering - Molecules (0)",
+                DescriptorHistogramViewController.createTitle("Clustering - Molecules (0)", true, 0));
+        Assertions.assertEquals("Histogram - Descriptors", DescriptorHistogramViewController.createTitle("Descriptors", false, 0));
+    }
+    //
+    /**
      * The status text of a clustering with a single cluster adds the hint to use "Finer" if a finer step exists; the
      * tooltip of a clustering tab names the COUNT columns left untransformed because of negative values; rows of the
      * parameter scan are inserted in the order of the resolution.

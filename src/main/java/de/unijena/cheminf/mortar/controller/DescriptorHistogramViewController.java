@@ -114,6 +114,10 @@ import java.util.logging.Logger;
  * checked against the bounds of the model. "CSV" exports the bins with the absolute and relative frequencies (in
  * percent) of the shown series, "PNG" saves the chart as image file, its context menu copies it as image.
  * <p>
+ * The window title names what is shown and follows every change, e.g. "Cluster Profile - Clustering - Molecules (5) -
+ * Cluster 1" or "Histogram - Descriptors", see {@link #createTitle(String, boolean, int)}; the file name proposals of the
+ * exports use the title source only.
+ * <p>
  * The window is not modal, so that it can stay open next to the clustering tab; it follows a new result of its
  * clustering tab (see {@link #followRun(ClusteringRun, String)}): since the clusters are numbered by size, a number
  * means another cluster after the change, so the window shows cluster 1 and says in its info line that the clustering
@@ -390,7 +394,6 @@ public class DescriptorHistogramViewController {
             this.initializeProfileView();
         }
         this.initializeControls();
-        this.updateTitle();
         this.fillControls();
         this.updateChart();
         this.stage.setScene(new Scene(this.view, GuiDefinitions.GUI_MAIN_VIEW_WIDTH_VALUE, GuiDefinitions.GUI_MAIN_VIEW_HEIGHT_VALUE));
@@ -483,7 +486,6 @@ public class DescriptorHistogramViewController {
         this.appliedClusterNumber = DescriptorHistogramViewController.getValidClusterNumber(1, aRun.getResult().getNumberOfClusters());
         this.clusteringChangedNote = String.format(Message.get("DescriptorHistogramViewController.clusteringChanged"),
                 aRun.getResult().getNumberOfClusters());
-        this.updateTitle();
         this.fillControls();
         this.updateChart();
     }
@@ -941,12 +943,13 @@ public class DescriptorHistogramViewController {
     //
     /**
      * Creates the histogram of the applied values and shows it as bar chart, or shows the profile, see
-     * {@link #updateProfile()}.
+     * {@link #updateProfile()}; the window title follows what is shown, see {@link #updateTitle()}.
      */
     private void updateChart() {
         if (this.view == null) {
             return;
         }
+        this.updateTitle();
         if (this.isClusteringContext) {
             this.view.setProfileControlsShown(this.isProfileShown);
             if (this.isProfileShown) {
@@ -1088,11 +1091,12 @@ public class DescriptorHistogramViewController {
     }
     //
     /**
-     * Updates the window title: "Histogram - " and the title source.
+     * Updates the window title to what is shown, see {@link #createTitle(String, boolean, int)}.
      */
     private void updateTitle() {
         if (this.stage != null) {
-            this.stage.setTitle(String.format(Message.get("DescriptorHistogramViewController.title"), this.titleSource));
+            this.stage.setTitle(DescriptorHistogramViewController.createTitle(this.titleSource, this.isClusteringContext && this.isProfileShown,
+                    this.run != null ? this.appliedClusterNumber : 0));
         }
     }
     //
@@ -1437,6 +1441,22 @@ public class DescriptorHistogramViewController {
             tmpItems.add(tmpIndex);
         }
         return tmpItems;
+    }
+    //
+    /**
+     * Returns the window title, which names what is shown, in the form of the other windows of a clustering tab (kind of
+     * window, title of the tab, cluster): "Cluster Profile - " or "Histogram - ", the title source and, if a cluster is
+     * shown, " - Cluster n", e.g. "Cluster Profile - Clustering - Molecules (5) - Cluster 1" or "Histogram - Descriptors".
+     *
+     * @param aTitleSource name of the source, e.g. the title of the clustering tab
+     * @param anIsProfileShown true if the profile of the cluster is shown, false for a histogram
+     * @param aClusterNumber shown cluster (1 to n), 0 if no cluster is shown (descriptors tab, clustering without cluster)
+     * @return window title
+     */
+    static String createTitle(String aTitleSource, boolean anIsProfileShown, int aClusterNumber) {
+        String tmpTitle = String.format(Message.get(anIsProfileShown ? "DescriptorHistogramViewController.profileTitle"
+                : "DescriptorHistogramViewController.title"), aTitleSource);
+        return aClusterNumber > 0 ? String.format(Message.get("DescriptorHistogramViewController.clusterTitle"), tmpTitle, aClusterNumber) : tmpTitle;
     }
     //
     /**
