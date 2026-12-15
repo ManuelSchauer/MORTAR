@@ -147,7 +147,11 @@ import java.util.logging.Logger;
  *     link atoms on a former stereocentre) are removed.</li>
  *     <li>The disconnected parts are returned as fragments; every heavy atom of the molecule is contained in exactly
  *     one fragment, so the frequencies of identical fragments in a molecule are retained. Disconnected parts of the
- *     input molecule, e.g. counter ions, are returned as separate fragments.</li>
+ *     input molecule in which no bond is cleaved, e.g. counter ions, are returned unchanged as separate fragments or,
+ *     depending on the setting for returning unfragmented molecules, not returned at all (then their heavy atoms are
+ *     contained in no fragment); this applies to every disconnected part separately, so molecules without cleavable
+ *     bonds yield no fragments with this setting, and counter ions are dropped from the fragments of a cleaved
+ *     molecule.</li>
  * </ol>
  *
  * <p><b>Differences to the BRICS implementation of the RDKit.</b> The RDKit implementation, which is widely used,
@@ -234,7 +238,8 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
      */
     public static final SaturationOption SATURATION_OPTION_DEFAULT = SaturationOption.LINK_ATOMS;
     /**
-     * Default setting for returning molecules without cleavable bonds as one unchanged fragment.
+     * Default setting for returning molecules without cleavable bonds, and disconnected parts of molecules without
+     * cleaved bonds (e.g. counter ions), as unchanged fragments.
      */
     public static final boolean RETURN_UNFRAGMENTED_MOLECULES_OPTION_DEFAULT = true;
     /**
@@ -368,7 +373,7 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     //the settings are documented at their property methods (a Javadoc comment here would duplicate it for javadoc)
     //setting for the saturation of open valences
     private final SimpleIDisplayEnumConstantProperty saturationSetting;
-    //setting for returning molecules without cleavable bonds as one unchanged fragment
+    //setting for returning molecules and their disconnected parts without cleavable bonds as unchanged fragments
     private final SimpleBooleanProperty returnUnfragmentedMoleculesSetting;
     /**
      * All settings of this fragmenter, encapsulated in JavaFX properties for binding in GUI.
@@ -476,9 +481,10 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     }
     //
     /**
-     * Returns whether molecules without cleavable bonds are returned as one unchanged fragment.
+     * Returns whether molecules without cleavable bonds, and disconnected parts of molecules in which no bond is
+     * cleaved (e.g. counter ions), are returned as unchanged fragments.
      *
-     * @return true if molecules without cleavable bonds are returned unchanged
+     * @return true if molecules and disconnected parts without cleaved bonds are returned unchanged
      */
     public boolean getReturnUnfragmentedMoleculesSetting() {
         return this.returnUnfragmentedMoleculesSetting.get();
@@ -520,10 +526,13 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     }
     //
     /**
-     * Sets whether molecules without cleavable bonds are returned as one unchanged fragment. If false, no fragments
-     * are returned for such molecules.
+     * Sets whether molecules without cleavable bonds, and disconnected parts of molecules in which no bond is cleaved
+     * (e.g. counter ions), are returned as unchanged fragments. If true, every disconnected part is returned, as one
+     * fragment if it has no cleavable bond. If false, the setting applies to every disconnected part separately: no
+     * fragments are returned for molecules without cleavable bonds, and the disconnected parts without cleaved bonds
+     * of a molecule with cleaved bonds, e.g. counter ions, are not returned with its fragments.
      *
-     * @param aBoolean true if molecules without cleavable bonds should be returned unchanged
+     * @param aBoolean true if molecules and disconnected parts without cleaved bonds should be returned unchanged
      */
     public void setReturnUnfragmentedMoleculesSetting(boolean aBoolean) {
         this.returnUnfragmentedMoleculesSetting.set(aBoolean);
@@ -576,7 +585,10 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
      * <p>The fragments are the disconnected parts of a clone of the given molecule, in which all BRICS bonds have been
      * cleaved and the open valences saturated according to the saturation setting. If the molecule contains no
      * cleavable bond, the clone (or its disconnected parts, e.g. counter ions, separately) is returned or, depending on
-     * the respective setting, no fragment is returned.</p>
+     * the respective setting, no fragment is returned. The setting applies to every disconnected part of the molecule
+     * separately: if it is false, disconnected parts in which no bond is cleaved, e.g. counter ions, are not returned
+     * with the fragments of the other parts either; if it is true, they are returned unchanged as separate
+     * fragments.</p>
      */
     @Override
     public List<IAtomContainer> fragmentMolecule(IAtomContainer aMolecule)
@@ -821,7 +833,10 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
     //
     /**
      * Cleaves the given bonds of the prepared molecule simultaneously, saturates the open valences according to the
-     * saturation setting, transfers the stereo elements, and returns the disconnected parts as fragments.
+     * saturation setting, transfers the stereo elements, and returns the disconnected parts as fragments. If the
+     * setting for returning unfragmented molecules is false, disconnected parts that contain no former begin or end
+     * atom of a cleaved bond, i.e. the connected components of the molecule in which no bond was cleaved (e.g. counter
+     * ions), are not returned.
      *
      * @param aMolecule the prepared molecule, it is altered
      * @param aBRICSBondList the bonds to cleave
@@ -842,10 +857,15 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
         Map<IBond, CleavedBond> tmpCleavedBondMap = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(
                 aBRICSBondList.size(), BasicDefinitions.DEFAULT_HASH_COLLECTION_LOAD_FACTOR),
                 BasicDefinitions.DEFAULT_HASH_COLLECTION_LOAD_FACTOR);
+        //former begin and end atoms of the cleaved bonds; with hydrogen saturation, there are no link atoms that would
+        //mark the fragments of the connected components in which a bond was cleaved
+        List<IAtom> tmpCleavedBondAtoms = new ArrayList<>(2 * aBRICSBondList.size());
         for (BRICSBond tmpBRICSBond : aBRICSBondList) {
             IBond tmpBond = tmpBRICSBond.bond();
             IAtom tmpBegin = tmpBond.getBegin();
             IAtom tmpEnd = tmpBond.getEnd();
+            tmpCleavedBondAtoms.add(tmpBegin);
+            tmpCleavedBondAtoms.add(tmpEnd);
             IBond.Order tmpOrder = tmpBond.getOrder();
             aMolecule.removeBond(tmpBond);
             IBond tmpNewBeginBond = this.saturate(aMolecule, tmpBegin, tmpEnd, tmpBRICSBond.beginLinkType(), tmpOrder,
@@ -861,7 +881,15 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
         }
         IAtomContainerSet tmpFragmentSet = ConnectivityChecker.partitionIntoMolecules(aMolecule);
         List<IAtomContainer> tmpFragments = new ArrayList<>(tmpFragmentSet.getAtomContainerCount());
+        boolean tmpIsUncleavedComponentReturned = this.returnUnfragmentedMoleculesSetting.get();
         for (IAtomContainer tmpFragment : tmpFragmentSet.atomContainers()) {
+            //a fragment without a former begin or end atom of a cleaved bond is a connected component of the molecule
+            //in which no bond was cleaved, e.g. a counter ion; the fragments share the atom objects with the molecule,
+            //and the heavy atoms keep their identity in the suppression of the hydrogen atoms above
+            if (!tmpIsUncleavedComponentReturned
+                    && !BRICSFragmenter.containsAnyAtom(tmpFragment, tmpCleavedBondAtoms)) {
+                continue;
+            }
             BRICSFragmenter.removeStereoElementsMadeNonStereogenic(tmpFragment, tmpNonStereogenicAtomsOfMolecule);
             tmpFragments.add(tmpFragment);
         }
@@ -1083,6 +1111,22 @@ public class BRICSFragmenter implements IMoleculeFragmenter {
             }
         }
         return true;
+    }
+    //
+    /**
+     * Checks whether the given fragment contains at least one of the given atoms.
+     *
+     * @param aFragment fragment
+     * @param anAtomList atoms to look for
+     * @return true if the fragment contains one of the atoms
+     */
+    private static boolean containsAnyAtom(IAtomContainer aFragment, List<IAtom> anAtomList) {
+        for (IAtom tmpAtom : anAtomList) {
+            if (aFragment.contains(tmpAtom)) {
+                return true;
+            }
+        }
+        return false;
     }
     //
     /**

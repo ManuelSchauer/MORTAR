@@ -80,7 +80,8 @@ public class BRICSFragmenterReferenceTest {
      * Result of the comparison of a reference file.
      *
      * @param molecules number of compared molecules
-     * @param skipped number of molecules whose input or reference SMILES could not be parsed by the CDK
+     * @param skipped number of molecules whose input or reference SMILES could not be parsed by the CDK, or whose
+     *                fragmentation threw an exception
      * @param mismatches number of molecules with different fragments (without stereochemistry)
      * @param stereoMismatches number of molecules with different fragments when stereochemistry is compared
      * @param fragmentationMilliseconds time spent in the fragmentation of all molecules
@@ -122,7 +123,9 @@ public class BRICSFragmenterReferenceTest {
      * Compares the fragments with the reference file given by the environment variable
      * {@value #REFERENCE_FILE_ENVIRONMENT_VARIABLE}; skipped if it is not set. Large and diverse data sets contain a
      * few molecules for which the toolkits differ, so up to one mismatch per thousand molecules (with stereochemistry
-     * two) is tolerated; the mismatches are printed. On a sample of every hundredth molecule of ChEMBL 37 (28,978
+     * two) is tolerated; the mismatches are printed. Molecules that are skipped because their SMILES cannot be parsed or
+     * their fragmentation throws an exception are tolerated up to one per hundred molecules, so that the test fails if
+     * the fragmentation fails systematically. On a sample of every hundredth molecule of ChEMBL 37 (28,978
      * molecules), 5 molecules have different fragments (tellurium-containing rings that only the RDKit perceives as
      * aromatic, and sulfoximine and phosphazene rings with different Kekulé structures) and 17 further molecules have
      * different stereochemistry (e.g. stereo double bonds in small rings that only the CDK keeps, and sulfoxides).
@@ -140,13 +143,15 @@ public class BRICSFragmenterReferenceTest {
         System.out.println(tmpResult);
         Assertions.assertTrue(tmpResult.mismatches() <= tmpResult.molecules() / 1000, tmpResult.report());
         Assertions.assertTrue(tmpResult.stereoMismatches() <= tmpResult.molecules() / 500, tmpResult.report());
+        Assertions.assertTrue(tmpResult.skipped() <= tmpResult.molecules() / 100, tmpResult.report());
     }
     //
     /**
      * Fragments the input molecules of the given reference file and compares the fragments to the reference fragments.
      *
      * @param aReader reader of the reference file (tab-separated: name, input SMILES, fragments separated by '.',
-     *                cleaved bonds)
+     *                cleaved bonds; the last column is empty for molecules without cleaved bonds and may be missing
+     *                if trailing whitespace was removed from the file)
      * @return comparison result
      * @throws IOException if the file cannot be read
      */
@@ -159,11 +164,18 @@ public class BRICSFragmenterReferenceTest {
         long tmpFragmentationNanoseconds = 0;
         StringBuilder tmpReport = new StringBuilder();
         String tmpLine;
+        int tmpLineNumber = 0;
         while ((tmpLine = aReader.readLine()) != null) {
+            tmpLineNumber++;
             if (tmpLine.isBlank() || tmpLine.startsWith("#")) {
                 continue;
             }
             String[] tmpColumns = tmpLine.split("\t", -1);
+            Assertions.assertTrue(tmpColumns.length >= 3, String.format(
+                    "Line %d of the reference file has fewer than three columns: %s", tmpLineNumber, tmpLine));
+            //the fourth column (cleaved bonds) is empty for molecules without cleaved bonds; a missing one is treated as
+            //empty, so that the comparison does not depend on the trailing tab
+            String tmpReferenceBonds = tmpColumns.length > 3 ? tmpColumns[3] : "";
             tmpMolecules++;
             List<String> tmpExpected;
             List<String> tmpExpectedStereo;
@@ -188,12 +200,12 @@ public class BRICSFragmenterReferenceTest {
             }
             //the number of link atoms can only be compared with the reference bonds if the fragments match, otherwise a
             //tolerated mismatch with a different number of cleaved bonds would fail the test
-            this.checkAtomConservation(tmpColumns[1], tmpFragments, tmpExpected.equals(tmpActual) ? tmpColumns[3] : null);
+            this.checkAtomConservation(tmpColumns[1], tmpFragments, tmpExpected.equals(tmpActual) ? tmpReferenceBonds : null);
             if (!tmpExpected.equals(tmpActual)) {
                 tmpMismatches++;
                 this.report(tmpReport, tmpSkipped + tmpMismatches + tmpStereoMismatches,
                         String.format("%s %s%n  reference bonds: %s%n  actual bonds:    %s%n  expected: %s%n  actual:   %s%n",
-                                tmpColumns[0], tmpColumns[1], tmpColumns[3], this.describeBRICSBonds(tmpFragmenter, tmpColumns[1]),
+                                tmpColumns[0], tmpColumns[1], tmpReferenceBonds, this.describeBRICSBonds(tmpFragmenter, tmpColumns[1]),
                                 tmpExpected, tmpActual));
             } else if (!tmpExpectedStereo.equals(tmpActualStereo)) {
                 tmpStereoMismatches++;

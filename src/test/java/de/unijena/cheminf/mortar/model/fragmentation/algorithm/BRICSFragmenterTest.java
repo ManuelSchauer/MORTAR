@@ -334,8 +334,9 @@ public class BRICSFragmenterTest {
     }
     //
     /**
-     * Tests the setting for molecules without cleavable bonds and the handling of multi-component molecules,
-     * explicit hydrogen atoms, and pseudo atoms of preceding fragmentations in a pipeline.
+     * Tests the setting for molecules without cleavable bonds, which applies to every connected component separately
+     * (in both saturation modes), and the handling of multi-component molecules, explicit hydrogen atoms, and pseudo
+     * atoms of preceding fragmentations in a pipeline.
      *
      * @throws Exception if anything goes wrong
      */
@@ -346,7 +347,20 @@ public class BRICSFragmenterTest {
         tmpFragmenter.setReturnUnfragmentedMoleculesSetting(false);
         Assertions.assertTrue(tmpFragmenter.fragmentMolecule(BRICSFragmenterTest.parse("Cc1ccccc1")).isEmpty());
         Assertions.assertEquals(3, tmpFragmenter.fragmentMolecule(BRICSFragmenterTest.parse("CCCCOCCCC")).size());
+        //the setting applies to every connected component separately: components in which no bond is cleaved, e.g.
+        //counter ions, are not returned with the fragments of the other components either, in both saturation modes
+        this.assertFragments(tmpFragmenter, "CCCCOCCCC.c1ccccc1.[Na+]", false, "[4*]CCCC", "[4*]CCCC", "[3*]O[3*]");
+        this.assertFragments(tmpFragmenter, "c1ccccc1.[Na+]", false);
+        tmpFragmenter.setSaturationSetting(BRICSFragmenter.SaturationOption.HYDROGEN_SATURATION);
+        this.assertFragments(tmpFragmenter, "CCCCOCCCC.c1ccccc1.[Na+]", false, "CCCC", "CCCC", "O");
+        this.assertFragments(tmpFragmenter, "c1ccccc1.[Na+]", false);
         tmpFragmenter.setReturnUnfragmentedMoleculesSetting(true);
+        this.assertFragments(tmpFragmenter, "CCCCOCCCC.c1ccccc1.[Na+]", false, "CCCC", "CCCC", "O", "c1ccccc1", "[Na+]");
+        this.assertFragments(tmpFragmenter, "c1ccccc1.[Na+]", false, "c1ccccc1", "[Na+]");
+        tmpFragmenter.setSaturationSetting(BRICSFragmenter.SaturationOption.LINK_ATOMS);
+        this.assertFragments(tmpFragmenter, "CCCCOCCCC.c1ccccc1.[Na+]", false, "[4*]CCCC", "[4*]CCCC", "[3*]O[3*]",
+                "c1ccccc1", "[Na+]");
+        this.assertFragments(tmpFragmenter, "c1ccccc1.[Na+]", false, "c1ccccc1", "[Na+]");
         //counter ions are returned unchanged
         this.assertFragments("CCCCNCCCC.[Na+].[Cl-]", "[4*]CCCC", "[4*]CCCC", "[5*]N[5*]", "[Na+]", "[Cl-]");
         //explicit hydrogen atoms do not change the result
