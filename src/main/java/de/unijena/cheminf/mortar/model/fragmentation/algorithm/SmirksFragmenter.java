@@ -111,7 +111,8 @@ import java.util.logging.Logger;
  * where the rule specifies them, e.g. by explicit hydrogen atoms or hydrogen counts on the right side, and leaves open
  * valences where a rule removes a bond or lowers its order; no option that recomputes hydrogen counts is used. After
  * every application of a rule, every atom whose valence (bond orders plus hydrogen atoms, an aromatic bond counting
- * one) was lowered by the rule gets as many implicit hydrogen atoms as needed to restore it, unless the rule changed
+ * one; for broken aromatic systems, see below) was lowered by the rule gets as many implicit hydrogen atoms as needed
+ * to restore it, unless the rule changed
  * its formal charge or it is a pseudo atom (atomic number zero), e.g. a dummy atom that marks an attachment point,
  * which never gets hydrogen atoms; where the rule attaches something in place of a removed bond, e.g. a dummy atom or
  * an explicit hydrogen atom, the valence is unchanged and nothing is added. The following rules therefore always see
@@ -122,8 +123,17 @@ import java.util.logging.Logger;
  * <br><b>Aromatic systems</b>: If a rule removes an aromatic bond, the remaining bonds of the aromatic system get bond
  * orders like in the custom SMARTS fragmenter (see {@link SmartsFragmenter}): the removed aromatic bond counts as a
  * single bond, as many double bonds as possible are assigned among the atoms that had one, and every atom left without
- * one gets an implicit hydrogen atom instead, preferably carbon atoms at a removed bond. Bonds whose order a rule sets
- * keep it. Aromaticity is detected again before the next rule and in every fragment.
+ * one gets an implicit hydrogen atom instead, preferably carbon atoms at a removed bond. A rule that sets the order of
+ * an aromatic bond, i.e. makes it a non-aromatic bond, e.g. {@code [c:1]:[c:2]>>[C:1]-[C:2]}, breaks the aromatic
+ * system as well: the bond keeps the order that the rule sets, the atoms of the bond keep the bonds that the rule gives
+ * them, and the remaining aromatic bonds of the system get bond orders by the same assignment among the other atoms.
+ * An atom of such a bond whose valence, counted with the bond orders of the Kekulé structure, is lower than before,
+ * e.g. because it had an aromatic double bond and is left without any double bond, gets the missing implicit hydrogen
+ * atoms, unless the rule changed its formal charge; so the single bond rule above turns benzene into cyclohexane, and
+ * {@code [c:1]:[c:2]>>[C:1]=[C:2]} gives no atom a second double bond. An aromatic bond whose order a rule changes
+ * without making it non-aromatic gets its order in this assignment as well. Other bonds whose order a rule sets keep
+ * it. All these hydrogen atoms count as added hydrogen atoms, which are removed again if no saturation is set.
+ * Aromaticity is detected again before the next rule and in every fragment.
  * <br>
  * <br><b>Stereochemistry</b>: The CDK keeps stereo elements that a rule does not touch and those whose lost ligand the
  * rule replaces by another atom, and it adds the configurations that the right side of a rule specifies; it drops
@@ -689,11 +699,17 @@ public class SmirksFragmenter extends AbstractCustomPatternFragmenter {
     }
 
     /**
-     * Assigns new bond orders to the aromatic systems from which the transformation removed aromatic bonds, see the
-     * class documentation. The remaining aromatic bonds of these systems whose order the transformation did not change
+     * Assigns new bond orders to the aromatic systems that the transformation broke, see the class documentation, i.e.
+     * from which it removed aromatic bonds, in which it made aromatic bonds non-aromatic, e.g. by setting their order,
+     * or in which it changed the order of an aromatic bond. The aromatic bonds of these systems that are still aromatic
      * get double bonds by a maximum matching among the atoms that had an aromatic double bond, and the atoms left
      * without one get an implicit hydrogen atom, which is counted as added hydrogen atom
      * (see {@link PatternFragmentationUtil#assignAromaticBondOrders(IAtomContainer, boolean[], int[], boolean[])}).
+     * The atoms of an aromatic bond that the transformation made non-aromatic keep the bonds that the rule gave them
+     * and take no part in the matching: if their valence, counted with the bond orders of the Kekulé structure, is
+     * lower than before, e.g. because their aromatic double bond became a single bond, they get the missing implicit
+     * hydrogen atoms, which are counted as added hydrogen atoms, unless the transformation changed their formal charge
+     * or they are pseudo atoms.
      *
      * @param aMolecule the transformed molecule
      * @param anAtomsBeforeArray the atoms before the transformation, in their order
@@ -709,34 +725,43 @@ public class SmirksFragmenter extends AbstractCustomPatternFragmenter {
                                                             Set<IBond> aBondsAfterSet, Map<IBond, IBond.Order> aBondOrderBeforeMap,
                                                             Map<IBond, Boolean> anIsBondAromaticBeforeMap,
                                                             Map<IAtom, Integer> anAddedHydrogenCountMap) {
-        //atoms that lost an aromatic bond
+        //atoms that lost an aromatic bond, atoms of aromatic bonds that are not aromatic anymore, and atoms of aromatic
+        // bonds whose order was changed
         Set<IAtom> tmpAtomsWithRemovedBond = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<IAtom> tmpAtomsWithNonAromaticBond = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<IAtom> tmpSystemAtoms = Collections.newSetFromMap(new IdentityHashMap<>());
         Deque<IAtom> tmpQueue = new ArrayDeque<>();
         for (IAtom tmpAtom : anAtomsBeforeArray) {
             if (!anAtomsAfterSet.contains(tmpAtom)) {
                 continue;
             }
             for (IBond tmpBond : anAtomStateMap.get(tmpAtom).bonds()) {
-                if (anIsBondAromaticBeforeMap.get(tmpBond) && !aBondsAfterSet.contains(tmpBond)) {
+                if (!anIsBondAromaticBeforeMap.get(tmpBond)) {
+                    continue;
+                }
+                if (!aBondsAfterSet.contains(tmpBond)) {
                     tmpAtomsWithRemovedBond.add(tmpAtom);
+                } else if (!tmpBond.isAromatic()) {
+                    tmpAtomsWithNonAromaticBond.add(tmpAtom);
+                } else if (aBondOrderBeforeMap.get(tmpBond) == tmpBond.getOrder()) {
+                    continue;
+                }
+                if (tmpSystemAtoms.add(tmpAtom)) {
                     tmpQueue.add(tmpAtom);
-                    break;
                 }
             }
         }
-        if (tmpAtomsWithRemovedBond.isEmpty()) {
+        if (tmpSystemAtoms.isEmpty()) {
             return;
         }
-        //the rest of their aromatic systems, along aromatic bonds whose order the transformation did not change
-        Set<IAtom> tmpSystemAtoms = Collections.newSetFromMap(new IdentityHashMap<>());
-        tmpSystemAtoms.addAll(tmpAtomsWithRemovedBond);
+        //the rest of their aromatic systems, along the bonds that are still aromatic; bonds that the transformation
+        // made non-aromatic keep the order that the rule gave them
         List<IBond> tmpSystemBonds = new ArrayList<>();
         Set<IBond> tmpVisitedBonds = Collections.newSetFromMap(new IdentityHashMap<>());
         while (!tmpQueue.isEmpty()) {
             IAtom tmpAtom = tmpQueue.poll();
             for (IBond tmpBond : aMolecule.getConnectedBondsList(tmpAtom)) {
-                if (!tmpBond.isAromatic() || !aBondOrderBeforeMap.containsKey(tmpBond)
-                        || aBondOrderBeforeMap.get(tmpBond) != tmpBond.getOrder() || !tmpVisitedBonds.add(tmpBond)) {
+                if (!tmpBond.isAromatic() || !aBondOrderBeforeMap.containsKey(tmpBond) || !tmpVisitedBonds.add(tmpBond)) {
                     continue;
                 }
                 tmpSystemBonds.add(tmpBond);
@@ -766,11 +791,33 @@ public class SmirksFragmenter extends AbstractCustomPatternFragmenter {
                     tmpHasDoubleBond = true;
                 }
             }
-            //an atom that got a double bond by the rule does not need another one
-            tmpNeedsDoubleBond[i] = anAtomStateMap.get(tmpAtom).needsDoubleBond() && !tmpHasDoubleBond;
+            //an atom that got a double bond by the rule does not need another one, and the atoms of bonds that the rule
+            // made non-aromatic keep the bonds that it gave them
+            tmpNeedsDoubleBond[i] = anAtomStateMap.get(tmpAtom).needsDoubleBond() && !tmpHasDoubleBond
+                    && !tmpAtomsWithNonAromaticBond.contains(tmpAtom);
         }
         PatternFragmentationUtil.assignAromaticBondOrders(aMolecule, tmpNeedsDoubleBond, tmpAddedHydrogenCounts,
                 tmpHasRemovedAromaticBond);
+        //the atoms of bonds that the rule made non-aromatic get the hydrogen atoms that they lack now, e.g. for the
+        // double bond of the Kekulé structure that became a single bond
+        for (IAtom tmpAtom : tmpAtomsWithNonAromaticBond) {
+            AtomState tmpState = anAtomStateMap.get(tmpAtom);
+            if (PatternFragmentationUtil.isPseudoAtom(tmpAtom) || !Objects.equals(tmpState.formalCharge(), tmpAtom.getFormalCharge())) {
+                continue;
+            }
+            int tmpValenceBefore = tmpState.implicitHydrogenCount();
+            for (IBond tmpBond : tmpState.bonds()) {
+                tmpValenceBefore += aBondOrderBeforeMap.get(tmpBond).numeric();
+            }
+            int tmpValenceAfter = tmpAtom.getImplicitHydrogenCount();
+            for (IBond tmpBond : aMolecule.getConnectedBondsList(tmpAtom)) {
+                tmpValenceAfter += tmpBond.getOrder().numeric();
+            }
+            if (tmpValenceAfter < tmpValenceBefore) {
+                tmpAtom.setImplicitHydrogenCount(tmpAtom.getImplicitHydrogenCount() + tmpValenceBefore - tmpValenceAfter);
+                tmpAddedHydrogenCounts[aMolecule.indexOf(tmpAtom)] += tmpValenceBefore - tmpValenceAfter;
+            }
+        }
         for (int i = 0; i < tmpAtomCount; i++) {
             if (tmpAddedHydrogenCounts[i] != 0) {
                 anAddedHydrogenCountMap.put(aMolecule.getAtom(i), tmpAddedHydrogenCounts[i]);

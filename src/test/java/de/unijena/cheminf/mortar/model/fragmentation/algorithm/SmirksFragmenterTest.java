@@ -493,6 +493,93 @@ public class SmirksFragmenterTest {
     }
     //
     /**
+     * Tests rules that set the order of aromatic bonds: the bond keeps the order that the rule sets, the atoms that are
+     * left without their double bond get a hydrogen atom, no atom gets a second double bond, the result does not depend
+     * on the Kekulé structure of the input, and both saturation options agree in atoms, bonds, and aromaticity.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void aromaticBondOrderChangeTest() throws Exception {
+        SmirksFragmenter tmpFragmenter = new SmirksFragmenter();
+        //every carbon atom of benzene loses its double bond and gets a hydrogen atom: cyclohexane, also if the rule is
+        // applied only once, because the remaining bonds between atoms of transformed bonds become single bonds
+        tmpFragmenter.setRulesSetting("[c:1]:[c:2]>>[C:1]-[C:2]");
+        for (boolean tmpIsRepeated : new boolean[] {true, false}) {
+            tmpFragmenter.setApplyRulesRepeatedlySetting(tmpIsRepeated);
+            for (String tmpSmiles : new String[] {"c1ccccc1", "C1=CC=CC=C1", "C=1C=CC=CC1"}) {
+                Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C1CCCCC1"),
+                        FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpSmiles))),
+                        tmpSmiles + " " + tmpIsRepeated);
+            }
+        }
+        tmpFragmenter.setApplyRulesRepeatedlySetting(true);
+        //without saturation, every carbon atom keeps its original hydrogen atom and has an open valence
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("[CH]1[CH][CH][CH][CH][CH]1"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("c1ccccc1"))));
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
+        //toluene: the bond between the ipso carbon atom and an ortho carbon atom becomes a single bond, both atoms get a
+        // hydrogen atom, the other four atoms keep two double bonds: 5-methylcyclohexa-1,3-diene
+        tmpFragmenter.setRulesSetting("[cH0:1]:[cH:2]>>[C:1]-[C:2]");
+        for (String tmpSmiles : new String[] {"Cc1ccccc1", "CC1=CC=CC=C1", "CC=1C=CC=CC1"}) {
+            Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("CC1CC=CC=C1"),
+                    FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpSmiles))), tmpSmiles);
+        }
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+        Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("C[C]1[CH]C=CC=C1"),
+                FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles("Cc1ccccc1"))));
+        tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
+        //the same bond raised to a double bond: the other atoms keep a Kekulé structure, which is toluene again
+        tmpFragmenter.setRulesSetting("[cH0:1]:[cH:2]>>[C:1]=[C:2]");
+        for (String tmpSmiles : new String[] {"Cc1ccccc1", "CC1=CC=CC=C1", "CC=1C=CC=CC1"}) {
+            Assertions.assertEquals(FragmenterTestUtil.normalisedSmiles("Cc1ccccc1"),
+                    FragmenterTestUtil.fragmentSmiles(tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpSmiles))), tmpSmiles);
+        }
+        //no atom gets a second double bond or more bonds than its valence allows, and both saturation options agree
+        String[][] tmpRulesAndMolecules = new String[][] {
+                {"[c:1]:[c:2]>>[C:1]=[C:2]", "c1ccccc1", "Cc1ccccc1", "c1ccc2ccccc2c1", "Cc1ccc2ccccc2n1", "c1ccncc1"},
+                {"[c:1]:[c:2]>>[C:1]-[C:2]", "c1ccc2ccccc2c1", "Cc1ccc2ccccc2n1", "c1ccncc1", "c1cc[nH]c1"},
+                {"[c:1]:[n:2]>>[C:1]=[N:2]", "Cc1ccc2ccccc2n1", "c1ccncc1"},
+                {"[c:1]:[n:2]>>[C:1]-[N:2]", "Cc1ccc2ccccc2n1", "c1ccncc1", "c1cc[nH]c1"}};
+        for (String[] tmpCase : tmpRulesAndMolecules) {
+            tmpFragmenter.setRulesSetting(tmpCase[0]);
+            for (boolean tmpIsRepeated : new boolean[] {true, false}) {
+                tmpFragmenter.setApplyRulesRepeatedlySetting(tmpIsRepeated);
+                for (int i = 1; i < tmpCase.length; i++) {
+                    String tmpMessage = tmpCase[0] + " " + tmpCase[i] + " " + tmpIsRepeated;
+                    tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.HYDROGEN_SATURATION);
+                    List<IAtomContainer> tmpSaturatedFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpCase[i]));
+                    tmpFragmenter.setFragmentSaturationSetting(IMoleculeFragmenter.FragmentSaturationOption.NO_SATURATION);
+                    List<IAtomContainer> tmpUnsaturatedFragments = tmpFragmenter.fragmentMolecule(this.smilesParser.parseSmiles(tmpCase[i]));
+                    Assertions.assertEquals(tmpSaturatedFragments.size(), tmpUnsaturatedFragments.size(), tmpMessage);
+                    for (int j = 0; j < tmpSaturatedFragments.size(); j++) {
+                        IAtomContainer tmpSaturatedFragment = tmpSaturatedFragments.get(j);
+                        IAtomContainer tmpUnsaturatedFragment = tmpUnsaturatedFragments.get(j);
+                        Assertions.assertEquals(tmpSaturatedFragment.getAtomCount(), tmpUnsaturatedFragment.getAtomCount(), tmpMessage);
+                        Assertions.assertEquals(tmpSaturatedFragment.getBondCount(), tmpUnsaturatedFragment.getBondCount(), tmpMessage);
+                        for (int k = 0; k < tmpSaturatedFragment.getBondCount(); k++) {
+                            Assertions.assertEquals(tmpSaturatedFragment.getBond(k).getOrder(), tmpUnsaturatedFragment.getBond(k).getOrder(), tmpMessage);
+                            Assertions.assertEquals(tmpSaturatedFragment.getBond(k).isAromatic(), tmpUnsaturatedFragment.getBond(k).isAromatic(), tmpMessage);
+                        }
+                        for (IAtom tmpAtom : tmpSaturatedFragment.atoms()) {
+                            int tmpDoubleBondCount = 0;
+                            int tmpValence = tmpAtom.getImplicitHydrogenCount();
+                            for (IBond tmpBond : tmpSaturatedFragment.getConnectedBondsList(tmpAtom)) {
+                                tmpValence += tmpBond.getOrder().numeric();
+                                tmpDoubleBondCount += tmpBond.getOrder() == IBond.Order.DOUBLE ? 1 : 0;
+                            }
+                            Assertions.assertTrue(tmpDoubleBondCount <= 1, tmpMessage);
+                            //carbon atoms are saturated to four, nitrogen atoms to three bonds
+                            Assertions.assertEquals(tmpAtom.getAtomicNumber() == 6 ? 4 : 3, tmpValence, tmpMessage);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    //
+    /**
      * Tests that stereo elements that a rule does not touch are kept with the correct configuration.
      *
      * @throws Exception if anything goes wrong
@@ -659,6 +746,12 @@ public class SmirksFragmenterTest {
                 {"[c:1]:[c:2]>>[c:1].[c:2]", "CC1=CC=CN=C1", "CC=1C=CC=NC1"},
                 {"[c:1]:[c:2]>>[c:1].[c:2]", "CC1=NC2=CC=CC=C2C=C1", "CC=1N=C2C=CC=CC2=CC1"},
                 {"[c:1]:[n:2]>>[c:1]*.*[n:2]", "CC1=NC2=CC=CC=C2C=C1", "CC=1N=C2C=CC=CC2=CC1"},
+                //rules that set the order of aromatic bonds
+                {"[c:1]:[c:2]>>[C:1]-[C:2]", "C1=CC=CC=C1", "C=1C=CC=CC1"},
+                {"[cH0:1]:[cH:2]>>[C:1]-[C:2]", "CC1=CC=CC=C1", "CC=1C=CC=CC1"},
+                {"[c:1]:[c:2]>>[C:1]-[C:2]", "CC1=NC2=CC=CC=C2C=C1", "CC=1N=C2C=CC=CC2=CC1"},
+                {"[c:1]:[c:2]>>[C:1]=[C:2]", "CC1=NC2=CC=CC=C2C=C1", "CC=1N=C2C=CC=CC2=CC1"},
+                {"[c:1]:[n:2]>>[C:1]-[N:2]", "CC1=CC=CN=C1", "CC=1C=CC=NC1"},
                 {"[C:1]-!@[C:2]>>[C:1].[C:2]", "CC(C)CC(C)C(C)CCC(C)(C)C"},
                 {"[C:1]-!@[*:2]>>[C:1].[*:2]", "CN1CC[C@]23[C@@H]4[C@H]1CC5=C2C(=C(C=C5)O)O[C@H]3[C@H](C=C4)O"},
                 {SmirksFragmenterTest.ESTER + ">>[*:1].[*:2]\n" + SmirksFragmenterTest.ETHER + ">>[*:1].[*:2]",
