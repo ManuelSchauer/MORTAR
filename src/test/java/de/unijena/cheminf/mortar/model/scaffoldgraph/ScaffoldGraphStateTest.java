@@ -417,6 +417,116 @@ class ScaffoldGraphStateTest {
     }
     //
     /**
+     * Tests that a cancelled or failed calculation of a Build sets the requested minimum back: the previous number or
+     * none for "auto", also under a key with another limit of the number of rings; the requested minimum is in effect
+     * until then, also for copies; after the graph is shown, after clearing and for another key nothing is set back.
+     */
+    @Test
+    void testCancelledRequestRestoresMinimum() {
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createTreeWithDefaultMinimum2();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE, ScaffoldGraphStateTest.bits(0, 1, 2, 3));
+        ScaffoldGraphState.GraphKey tmpOtherKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1, 2, 3));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        //shown with "auto", i.e. the default 2
+        tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 4);
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(tmpKey));
+        //a number requested over "auto" is in effect for the state and its copies until it is set back
+        Assertions.assertEquals(1, tmpState.requestMinimum(tmpKey, 1, 4));
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, tmpTree, null));
+        Assertions.assertEquals(1, tmpState.copy().getMinimum(tmpKey, tmpTree, null));
+        Assertions.assertEquals(1, tmpState.copyFor(tmpKey).getMinimum(tmpKey, tmpTree, null));
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, tmpTree, null));
+        //the field still differs from the shown graph, so that Build repeats the request
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 1));
+        Assertions.assertTrue(tmpState.isBuildEnabled(tmpKey, 1, false));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        //set back only once
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, tmpTree, null));
+        //"auto" requested over a chosen number: the number comes back
+        tmpState.requestMinimum(tmpKey, 3, 4);
+        Assertions.assertEquals(3, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 4));
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, tmpTree, null));
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, tmpTree, null));
+        //a number requested over a number: the previous number comes back
+        tmpState.requestMinimum(tmpKey, 4, 4);
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, tmpTree, null));
+        //a request for a key that is not shown: the field of its choices shows "auto" again
+        Assertions.assertEquals(4, tmpState.requestMinimum(tmpOtherKey, 4, 4));
+        Assertions.assertEquals(4, tmpState.getFieldMinimum(tmpOtherKey));
+        //a cancelled calculation of another key, e.g. of the shown graph, sets nothing back
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(null));
+        Assertions.assertEquals(4, tmpState.getFieldMinimum(tmpOtherKey));
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpOtherKey));
+        Assertions.assertEquals(ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpState.getFieldMinimum(tmpOtherKey));
+        //a key with another limit of the number of rings shares the chosen minimum and sets it back as well
+        ScaffoldGraphState.GraphKey tmpRingLimitKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGraphState.DEFAULT_SCAFFOLD_MODE, tmpKey.rowIndices(), 5);
+        tmpState.requestMinimum(tmpRingLimitKey, 1, 4);
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpRingLimitKey));
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, tmpTree, null));
+        //after the graph of the request is shown, a later cancelled calculation, e.g. after a changed node limit, sets
+        // nothing back
+        tmpState.requestMinimum(tmpKey, 1, 4);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, tmpTree, null));
+        Assertions.assertEquals(1, tmpState.getShownMinimum());
+        //clearing forgets the request
+        tmpState.requestMinimum(tmpKey, 4, 4);
+        tmpState.clear();
+        Assertions.assertFalse(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, tmpTree, null));
+    }
+    //
+    /**
+     * Tests that a cancelled or failed calculation of a Build for the shown network of one scaffold sets its minimum
+     * back, a number and "auto", consistently with {@link ScaffoldGraphState#restoreFocus()}, while the minimum of the
+     * whole network stays.
+     */
+    @Test
+    void testCancelledRequestRestoresFocusMinimum() {
+        ScaffoldNetwork tmpNetwork = ScaffoldGraphStateTest.createChainNetwork(5);
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, ScaffoldGraphStateTest.bits(0, 1, 2));
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.requestMinimum(tmpKey, 2, 3);
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        String tmpSmiles = tmpNetwork.getNodes().get(2).smiles();
+        tmpState.focus(tmpSmiles);
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        //a number for the network of one scaffold, in effect for the copy of the calculation, then set back
+        Assertions.assertEquals(3, tmpState.requestMinimum(tmpKey, 3, 3));
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(3, tmpState.copyFor(tmpKey).getMinimum(tmpKey, null, tmpNetwork));
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpKey));
+        tmpState.restoreFocus();
+        Assertions.assertEquals(tmpSmiles, tmpState.getFocusedSmiles());
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 3));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        //"auto" over a number of the network of one scaffold: the number comes back
+        tmpState.requestMinimum(tmpKey, 3, 3);
+        Assertions.assertEquals(3, tmpState.showGraph(tmpKey, null, tmpNetwork));
+        Assertions.assertEquals(1, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, 3));
+        Assertions.assertEquals(1, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        Assertions.assertTrue(tmpState.restoreRequestedMinimum(tmpKey));
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        tmpState.restoreFocus();
+        Assertions.assertEquals(3, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+        //the whole network keeps its own minimum
+        Assertions.assertTrue(tmpState.clearFocus());
+        Assertions.assertEquals(2, tmpState.getMinimum(tmpKey, null, tmpNetwork));
+    }
+    //
+    /**
      * Tests the limit of the number of rings of a molecule in the key of a graph: the default limit, its bounds; a key
      * with another limit is another graph, so that the shown graph is pending and Build is enabled; the minimum chosen
      * for a key is kept when only the limit changes.
@@ -593,8 +703,7 @@ class ScaffoldGraphStateTest {
      * Tests that reducing a graph with its effective minimum draws the same scaffolds with the same edges and numbers of
      * hidden children as reducing it with the requested minimum, for every requested minimum and node limit: of the
      * synthetic tree and network with ties at the limit and of the tree and network of the tutorial molecules in every
-     * scaffold mode; for the network also with a required node, the scaffold of a shown network of one scaffold, as long
-     * as the limit keeps the required node itself.
+     * scaffold mode; for the network also with a required node, the scaffold of a shown network of one scaffold.
      */
     @Test
     void testEffectiveMinimumDrawsSameScaffolds() {
@@ -637,8 +746,8 @@ class ScaffoldGraphStateTest {
     //
     /**
      * Asserts for every requested minimum and node limit, without and with every node as required node, that the network
-     * reduced with its effective minimum equals the network reduced with the requested minimum; with a required node only
-     * if the reduction keeps it (a limit shorter than its path to a root cuts the path and leaves it out).
+     * reduced with its effective minimum equals the network reduced with the requested minimum, and that a required node
+     * reaching the minimum is kept, also by a limit shorter than its path to a root.
      *
      * @param aWholeNetwork whole network
      */
@@ -649,9 +758,8 @@ class ScaffoldGraphStateTest {
             for (int tmpLimit = 1; tmpLimit <= aWholeNetwork.getNodes().size() + 1; tmpLimit++) {
                 for (int tmpMinimum = 1; tmpMinimum <= tmpLargestCount; tmpMinimum++) {
                     ScaffoldNetwork tmpReduced = aWholeNetwork.selectFrequent(tmpMinimum, tmpLimit, tmpRequired);
-                    if (tmpRequiredSmiles != null && aWholeNetwork.getNodes().get(tmpRequired).getNumberOfMolecules() >= tmpMinimum
-                            && tmpReduced.indexOf(tmpRequiredSmiles) < 0) {
-                        continue;
+                    if (tmpRequiredSmiles != null && aWholeNetwork.getNodes().get(tmpRequired).getNumberOfMolecules() >= tmpMinimum) {
+                        Assertions.assertTrue(tmpReduced.indexOf(tmpRequiredSmiles) >= 0, "required " + tmpRequired + ", limit " + tmpLimit);
                     }
                     int tmpEffective = ScaffoldGraphState.getEffectiveMinimum(null, tmpReduced, tmpMinimum);
                     Assertions.assertTrue(tmpEffective >= tmpMinimum);

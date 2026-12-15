@@ -829,7 +829,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Builds the graph of the choices, i.e. of the chosen graph type and scaffold type for the molecules selected in the
      * Molecules tab, and shows it with the minimum of the field: "auto" gives the default minimum of the graph, a number
      * is clamped to 1 to the number of selected molecules. The graph is shown from the kept graphs and drawings if
-     * possible, otherwise after a background calculation of what is missing; the shown graph stays until then. Does
+     * possible, otherwise after a background calculation of what is missing; the shown graph stays until then, and if the
+     * calculation is cancelled or fails, the requested minimum is set back (see {@link #handleCancelledCalculation}). Does
      * nothing while a calculation runs, without selected molecules, or if the choices are those of the shown graph.
      */
     private void build() {
@@ -1183,9 +1184,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Leaves the shown graph after a cancelled or failed calculation and says so: if the calculation was for the shown
-     * graph itself, e.g. for its network of one scaffold, the state is set back to the graph that is still shown (see
-     * {@link ScaffoldGraphState#restoreFocus()}); Build is enabled again.
+     * Leaves the shown graph after a cancelled or failed calculation and says so: a minimum requested by the Build that
+     * started the calculation is set back to the one before (see
+     * {@link ScaffoldGraphState#restoreRequestedMinimum(ScaffoldGraphState.GraphKey)}), so that later redraws of the shown
+     * graph do not use it; if the calculation was for the shown graph itself, e.g. for its network of one scaffold, the
+     * state is set back to the graph that is still shown (see {@link ScaffoldGraphState#restoreFocus()}); Build is
+     * enabled again if the choices differ from the shown graph.
      *
      * @param aKey graph type, scaffold type and selection of the calculation
      */
@@ -1193,6 +1197,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         if (!this.isWindowShowing()) {
             return;
         }
+        this.state.restoreRequestedMinimum(aKey);
         if (aKey != null && aKey.equals(this.state.getShownKey())) {
             //not from the graph area, where the scaffold whose network is shown may not be drawn
             this.state.restoreFocus();

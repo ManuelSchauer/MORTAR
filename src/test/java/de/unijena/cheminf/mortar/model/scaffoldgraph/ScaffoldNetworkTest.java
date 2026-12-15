@@ -42,7 +42,8 @@ import java.util.Random;
  * Tests the merged scaffold network (see {@link ScaffoldNetworkBuilder} and {@link ScaffoldNetwork}): the network of
  * hand-made molecules with known networks determined by the scaffold graph calculator, shared scaffolds and their
  * counts, the ring limit, invalid scaffolds, the order of the nodes, the minimum filter, the node
- * limit keeping every drawn scaffold connected to a drawn parent, and the number of rings of a SMILES.
+ * limit keeping every drawn scaffold connected to a drawn parent, a required node kept by the node limit, and the number
+ * of rings of a SMILES.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -277,6 +278,59 @@ class ScaffoldNetworkTest {
                 }
             }
         }
+    }
+    //
+    /**
+     * Tests that a required node is kept by a node limit shorter than its path to a root: on a chain of eight scaffolds,
+     * each in one molecule more than its child, the deepest scaffold is kept with its nearest ancestors, as many as the
+     * limit allows; a path within the limit is kept up to the root as before, and a required node below the minimum
+     * changes nothing.
+     */
+    @Test
+    void testRequiredNodeKeptByShortNodeLimit() {
+        int tmpLength = 8;
+        //molecule k contains the chain from k + 1 rings down to one ring, so that the root is the most frequent scaffold
+        ScaffoldNetworkBuilder.MoleculeNetwork[] tmpNetworks = new ScaffoldNetworkBuilder.MoleculeNetwork[tmpLength];
+        for (int k = 0; k < tmpLength; k++) {
+            String[] tmpChain = new String[k + 1];
+            for (int i = 0; i <= k; i++) {
+                tmpChain[i] = ScaffoldNetworkTest.createName(k + 1 - i, 0);
+            }
+            tmpNetworks[k] = ScaffoldNetworkBuilder.MoleculeNetwork.ofChain(tmpChain, ScaffoldNetworkBuilder.Reduction.NONE);
+        }
+        ScaffoldNetwork tmpNetwork = ScaffoldNetworkBuilder.build(tmpNetworks, aSmiles -> true);
+        Assertions.assertEquals(tmpLength, tmpNetwork.getNodes().size());
+        List<String> tmpWholeSmiles = ScaffoldNetworkTest.getSmiles(tmpNetwork);
+        //the nodes are ordered by their number of rings: the deepest scaffold, in one molecule, is the last node
+        int tmpDeepest = tmpLength - 1;
+        Assertions.assertEquals(ScaffoldNetworkTest.createName(tmpLength, 0), tmpWholeSmiles.get(tmpDeepest));
+        Assertions.assertEquals(1, tmpNetwork.getNodes().get(tmpDeepest).getNumberOfMolecules());
+        for (int tmpLimit = 1; tmpLimit < tmpLength; tmpLimit++) {
+            ScaffoldNetwork tmpShown = tmpNetwork.selectFrequent(1, tmpLimit, tmpDeepest);
+            //the required node and its nearest ancestors, i.e. the last nodes of the chain
+            Assertions.assertEquals(tmpWholeSmiles.subList(tmpLength - tmpLimit, tmpLength), ScaffoldNetworkTest.getSmiles(tmpShown), "limit " + tmpLimit);
+            Assertions.assertTrue(tmpShown.indexOf(tmpWholeSmiles.get(tmpDeepest)) >= 0);
+            Assertions.assertTrue(tmpShown.isNodeLimitApplied());
+            //the topmost kept scaffold has no kept parent, every other one its parent of the chain
+            Assertions.assertEquals(0, tmpShown.getNodes().getFirst().parentIndices().length);
+            for (int i = 1; i < tmpLimit; i++) {
+                Assertions.assertArrayEquals(new int[] {i - 1}, tmpShown.getNodes().get(i).parentIndices());
+                Assertions.assertEquals(0, tmpShown.getNumberOfHiddenChildren(i - 1));
+            }
+            Assertions.assertEquals(0, tmpShown.getNumberOfHiddenChildren(tmpLimit - 1));
+            //without the required node, the limit keeps the most frequent scaffolds at the root end
+            Assertions.assertEquals(tmpWholeSmiles.subList(0, tmpLimit), ScaffoldNetworkTest.getSmiles(tmpNetwork.selectFrequent(1, tmpLimit)));
+        }
+        //a path within the limit: the whole chain, as without required node
+        for (int tmpLimit : new int[] {tmpLength, tmpLength + 5}) {
+            ScaffoldNetwork tmpShown = tmpNetwork.selectFrequent(1, tmpLimit, tmpDeepest);
+            Assertions.assertEquals(tmpWholeSmiles, ScaffoldNetworkTest.getSmiles(tmpShown));
+            Assertions.assertFalse(tmpShown.isNodeLimitApplied());
+            Assertions.assertEquals(tmpNetwork.selectFrequent(1, tmpLimit).getNodes(), tmpShown.getNodes());
+        }
+        //a required node below the minimum is not kept and changes nothing
+        Assertions.assertEquals(tmpNetwork.selectFrequent(2, 3).getNodes(), tmpNetwork.selectFrequent(2, 3, tmpDeepest).getNodes());
+        Assertions.assertEquals(-1, tmpNetwork.selectFrequent(2, 3, tmpDeepest).indexOf(tmpWholeSmiles.get(tmpDeepest)));
     }
     //
     /**

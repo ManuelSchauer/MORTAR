@@ -1140,7 +1140,7 @@ public class OverviewViewController implements IViewToolController {
                                         OverviewViewController.OVERVIEW_VIEW_STRUCTURE_GRID_PANE_GRIDLINES_WIDTH / 4 + ")");
                             }
                             //highlighting the first structure of parent molecules and item overview view
-                            if (!this.withShowInMainViewOption && tmpIterator == 0) {
+                            if (this.withFirstStructureHighlight && tmpIterator == 0) {
                                 tmpContentNode.setStyle("-fx-alignment: CENTER; -fx-background-color: LIGHTGREY" +
                                         (tmpDrawImagesWithShadow
                                                 ? "; -fx-effect: dropshadow(three-pass-box, rgba(100, 100, 100, 0.6), " +

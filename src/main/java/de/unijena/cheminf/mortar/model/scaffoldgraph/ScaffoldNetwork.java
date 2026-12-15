@@ -250,8 +250,10 @@ public final class ScaffoldNetwork {
      * if these are more than the given limit, only the most frequent of them (ties: fewer rings, then the order of the
      * nodes), so that every kept scaffold that has a parent reaching the minimum keeps at least one of these parents.
      * A required node that reaches the minimum, e.g. the scaffold of a shown network of one scaffold, is kept first with
-     * one path of its most frequent parents reaching the minimum up to a root, so that the limit cannot leave it out.
-     * The other scaffolds are taken in the order above, each as soon as it has no parent reaching the minimum or one of
+     * one path of its most frequent parents reaching the minimum up to a root, so that the limit cannot leave it out: if
+     * this path has more nodes than the limit, only the required node and its nearest ancestors on the path are kept, as
+     * many as the limit allows, and nothing else; the topmost of them then has a parent reaching the minimum that is not
+     * kept. The other scaffolds are taken in the order above, each as soon as it has no parent reaching the minimum or one of
      * its parents is kept, until the limit is reached; below the limit, all scaffolds reaching the minimum are kept. All
      * edges between kept scaffolds are kept. To be called on the whole network or a lineage; the counts of the whole
      * network are kept. Every kept scaffold gets the number of its children in this network that are left out, i.e.
@@ -287,7 +289,8 @@ public final class ScaffoldNetwork {
         int tmpCount = 0;
         if (aRequiredIndex >= 0 && tmpIsEligible[aRequiredIndex]) {
             List<Integer> tmpPath = this.getMostFrequentPath(aRequiredIndex, tmpIsEligible, tmpOrder);
-            for (int k = tmpPath.size() - 1; k >= 0 && tmpCount < aNodeLimit; k--) {
+            //the required node first, then its nearest ancestors, so that a limit shorter than the path cuts it at the root end
+            for (int k = 0; k < tmpPath.size() && tmpCount < aNodeLimit; k++) {
                 tmpIsKept[tmpPath.get(k)] = true;
                 tmpCount++;
             }

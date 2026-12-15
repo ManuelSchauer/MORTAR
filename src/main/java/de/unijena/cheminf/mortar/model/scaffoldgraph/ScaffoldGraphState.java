@@ -54,7 +54,10 @@ import java.util.stream.IntStream;
  * differ from the shown graph (see {@link #isPending(GraphKey, int)}) and so whether Build is enabled (see
  * {@link #isBuildEnabled(GraphKey, int, boolean)}); and which minimum a Build uses (see
  * {@link #requestMinimum(GraphKey, int, int)} and {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}). The
- * network of one scaffold belongs to the shown graph: the graph of other choices is shown without it (see
+ * requested minimum is in effect at once, also for copies handed to a calculation; the state remembers the minimum it
+ * replaced until the graph is shown, so that a cancelled or failed calculation of the request can set it back (see
+ * {@link #restoreRequestedMinimum(GraphKey)}) and the state agrees with the graph that is still shown. The network of
+ * one scaffold belongs to the shown graph: the graph of other choices is shown without it (see
  * {@link #copyFor(GraphKey)}).
  * <p>
  * If the node limit leaves out scaffolds that reach the minimum of the shown graph, the drawn scaffolds have more
@@ -305,6 +308,20 @@ public final class ScaffoldGraphState {
      * {@link #focusedSmiles}, it does not change while the graph of another focus is calculated.
      */
     private String shownFocusedSmiles;
+    /**
+     * Key of the last request of a minimum by Build (see {@link #requestMinimum(GraphKey, int, int)}) whose graph has not
+     * been shown yet, null if there is none; the minima it replaced are {@link #chosenMinimumBeforeRequest} and
+     * {@link #focusMinimumBeforeRequest}.
+     */
+    private GraphKey requestedKey;
+    /**
+     * Minimum chosen for {@link #requestedKey} before its request, null if none was chosen, i.e. the default was used.
+     */
+    private Integer chosenMinimumBeforeRequest;
+    /**
+     * Minimum of the network of one scaffold before the request of {@link #requestedKey}.
+     */
+    private int focusMinimumBeforeRequest;
     //</editor-fold>
     //
     //<editor-fold desc="constructor" defaultstate="collapsed">
@@ -327,7 +344,7 @@ public final class ScaffoldGraphState {
     /**
      * Returns a copy of this state, e.g. for a calculation in a background thread.
      *
-     * @return new state with the same chosen minima, focus, node limit and shown graph
+     * @return new state with the same chosen minima, focus, node limit, shown graph and remembered request
      */
     public ScaffoldGraphState copy() {
         ScaffoldGraphState tmpCopy = new ScaffoldGraphState();
@@ -340,6 +357,9 @@ public final class ScaffoldGraphState {
         tmpCopy.shownEffectiveMinimum = this.shownEffectiveMinimum;
         tmpCopy.shownDefaultMinimum = this.shownDefaultMinimum;
         tmpCopy.shownFocusedSmiles = this.shownFocusedSmiles;
+        tmpCopy.requestedKey = this.requestedKey;
+        tmpCopy.chosenMinimumBeforeRequest = this.chosenMinimumBeforeRequest;
+        tmpCopy.focusMinimumBeforeRequest = this.focusMinimumBeforeRequest;
         return tmpCopy;
     }
     //
@@ -376,7 +396,8 @@ public final class ScaffoldGraphState {
      * one scaffold is left if the graph of another key was shown before or its scaffold is missing; then the minimum of
      * the network of one scaffold, the one chosen for the key, or the default of the whole graph (see
      * {@link #getMinimum(GraphKey, ScaffoldTree, ScaffoldNetwork)}). The effective minimum of the drawn scaffolds is
-     * determined as well (see {@link #getShownEffectiveMinimum()}).
+     * determined as well (see {@link #getShownEffectiveMinimum()}). The minimum replaced by the last request is
+     * forgotten, since a graph is shown with the requested one (see {@link #restoreRequestedMinimum(GraphKey)}).
      *
      * @param aKey graph type, scaffold mode and selection
      * @param aWholeTree whole tree of the key, null for a network
@@ -397,11 +418,14 @@ public final class ScaffoldGraphState {
         this.shownFocusedSmiles = aWholeNetwork != null ? this.focusedSmiles : null;
         this.shownEffectiveMinimum = ScaffoldGraphState.getEffectiveMinimum(aWholeTree == null ? null : this.selectShownTree(aWholeTree, this.shownMinimum),
                 aWholeNetwork == null ? null : this.selectShownNetwork(aWholeNetwork, this.shownMinimum), this.shownMinimum);
+        this.requestedKey = null;
         return this.shownMinimum;
     }
     //
     /**
-     * Forgets the shown graph and its network of one scaffold, e.g. when the window shows a message instead of a graph.
+     * Forgets the shown graph and its network of one scaffold, e.g. when the window shows a message instead of a graph,
+     * and the minimum replaced by the last request (see {@link #restoreRequestedMinimum(GraphKey)}), since there is no
+     * shown graph left to agree with.
      */
     public void clearShown() {
         this.shownKey = null;
@@ -410,6 +434,7 @@ public final class ScaffoldGraphState {
         this.shownDefaultMinimum = 0;
         this.shownFocusedSmiles = null;
         this.focusedSmiles = null;
+        this.requestedKey = null;
     }
     //
     /**
@@ -446,7 +471,7 @@ public final class ScaffoldGraphState {
      * agrees with what is still shown: the network of the scaffold with which the graph was last shown (see
      * {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}) with the minimum of the shown graph, or the whole
      * graph. It does not matter whether the scaffold itself is drawn, e.g. it is not if it has fewer molecules than the
-     * minimum.
+     * minimum. The minimum chosen for the whole graph is set back by {@link #restoreRequestedMinimum(GraphKey)}.
      */
     public void restoreFocus() {
         if (this.shownFocusedSmiles == null || this.shownKey == null) {
@@ -455,6 +480,34 @@ public final class ScaffoldGraphState {
         }
         this.focusedSmiles = this.shownFocusedSmiles;
         this.focusMinimum = Math.max(1, this.shownMinimum);
+    }
+    //
+    /**
+     * Sets the minima changed by the last request (see {@link #requestMinimum(GraphKey, int, int)}) back to what they
+     * were before it, after the calculation of the graph of the given key was cancelled or failed, so that the state
+     * agrees with the graph that is still shown: the minimum chosen for the key, i.e. the previous number or none for the
+     * default, and the minimum of the network of one scaffold. Does nothing if the graph of the last request has been
+     * shown since (see {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}), if there is no such request, or if
+     * it was for another key, e.g. after a cancelled calculation that was not started by Build, so that a minimum of an
+     * earlier request is never set back. The remembered minima are forgotten afterwards.
+     *
+     * @param aKey graph type, scaffold mode, selection and limit of the number of rings of the cancelled calculation,
+     *             may be null
+     * @return true if the minima were set back
+     */
+    public boolean restoreRequestedMinimum(GraphKey aKey) {
+        if (this.requestedKey == null || !this.requestedKey.equals(aKey)) {
+            return false;
+        }
+        GraphKey tmpMinimumKey = this.requestedKey.toMinimumKey();
+        if (this.chosenMinimumBeforeRequest == null) {
+            this.chosenMinimumMap.remove(tmpMinimumKey);
+        } else {
+            this.chosenMinimumMap.put(tmpMinimumKey, this.chosenMinimumBeforeRequest);
+        }
+        this.focusMinimum = this.focusMinimumBeforeRequest;
+        this.requestedKey = null;
+        return true;
     }
     //
     /**
@@ -516,7 +569,10 @@ public final class ScaffoldGraphState {
      * Stores the minimum of the field with which Build shows the graph of the given key: for the shown network of one
      * scaffold its minimum, 1 for {@link #AUTOMATIC_MINIMUM}; otherwise the minimum chosen for the key, forgotten for
      * {@link #AUTOMATIC_MINIMUM}, so that the default of the graph is used. A number is clamped to 1 to the given
-     * maximum. The minimum is used when the graph is shown (see {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}).
+     * maximum. The minimum is in effect at once, also for copies of the state, and is used when the graph is shown (see
+     * {@link #showGraph(GraphKey, ScaffoldTree, ScaffoldNetwork)}); until then, the minima it replaces are remembered, so
+     * that a cancelled or failed calculation can set them back (see {@link #restoreRequestedMinimum(GraphKey)}). A new
+     * request replaces the remembered one.
      *
      * @param aKey graph type, scaffold mode and selection to build
      * @param aFieldMinimum minimum of the field, {@link #AUTOMATIC_MINIMUM} or below for the default
@@ -526,6 +582,9 @@ public final class ScaffoldGraphState {
      */
     public int requestMinimum(GraphKey aKey, int aFieldMinimum, int aMaximum) throws NullPointerException {
         Objects.requireNonNull(aKey, "aKey is null");
+        this.requestedKey = aKey;
+        this.chosenMinimumBeforeRequest = this.chosenMinimumMap.get(aKey.toMinimumKey());
+        this.focusMinimumBeforeRequest = this.focusMinimum;
         boolean tmpIsFocusOfKey = this.focusedSmiles != null && aKey.equals(this.shownKey);
         if (aFieldMinimum <= ScaffoldGraphState.AUTOMATIC_MINIMUM) {
             if (tmpIsFocusOfKey) {
