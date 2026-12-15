@@ -174,7 +174,9 @@ import java.util.logging.Logger;
  *     <li>Each cleaved bond is replaced by two bonds of the same order to new link atoms. A link atom is a pseudo atom
  *     carrying the number of the bond type as mass number (resulting in SMILES like [5*]Oc1ccc(F)cc1, if the mass
  *     number is encoded) and as property {@link #BOND_TYPE_PROPERTY_KEY}. Alternatively, open valences can be
- *     saturated with hydrogen atoms.</li>
+ *     saturated with hydrogen atoms; then retained linking fragments that consist of a single atom (or carbonyl
+ *     group) become water (O), ammonia (N), formaldehyde (C=O) or methane (C), e.g. c1ccccc1CCOCCc1ccccc1 gives
+ *     CCc1ccccc1, O and CCc1ccccc1.</li>
  *     <li>Stereo elements are transferred to the fragments; ligands that were cleaved off are replaced by the link atom
  *     (or hydrogen atom) at their position, and stereo elements that lost their stereogenicity are removed.</li>
  * </ol>
@@ -254,7 +256,8 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
                 Message.get("RECAPFragmenter.SaturationOption.linkAtoms.tooltip")),
         /**
          * Every open valence is saturated with (implicit) hydrogen atoms, i.e. both atoms of a cleaved double bond
-         * (olefin) receive two hydrogen atoms.
+         * (olefin) receive two hydrogen atoms. Retained linking fragments that consist of a single atom (or carbonyl
+         * group) thereby become water (O), ammonia (N), formaldehyde (C=O) or methane (C).
          */
         HYDROGEN_SATURATION(Message.get("RECAPFragmenter.SaturationOption.hydrogenSaturation.displayName"),
                 Message.get("RECAPFragmenter.SaturationOption.hydrogenSaturation.tooltip"));
@@ -800,9 +803,10 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
     }
     //
     /**
-     * Returns whether molecules without cleavable bonds are returned as one unchanged fragment.
+     * Returns whether molecules without cleavable bonds are returned unfragmented, see
+     * {@link #setReturnUnfragmentedMoleculesSetting(boolean)}.
      *
-     * @return true if molecules without cleavable bonds are returned unchanged
+     * @return true if molecules without cleavable bonds are returned unfragmented
      */
     public boolean getReturnUnfragmentedMoleculesSetting() {
         return this.returnUnfragmentedMoleculesSetting.get();
@@ -916,10 +920,12 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
     }
     //
     /**
-     * Sets whether molecules without cleavable bonds are returned as one unchanged fragment. If false, no fragments
-     * are returned for such molecules.
+     * Sets whether molecules without cleavable bonds are returned unfragmented, i.e. as one fragment or, if the
+     * molecule is disconnected (e.g. a salt), as one fragment per part. If false, no fragments are returned for such
+     * molecules. Parts without cleavable bonds of a disconnected molecule in which another part is cleaved are always
+     * returned, independent of this setting.
      *
-     * @param aBoolean true if molecules without cleavable bonds should be returned unchanged
+     * @param aBoolean true if molecules without cleavable bonds should be returned unfragmented
      */
     public void setReturnUnfragmentedMoleculesSetting(boolean aBoolean) {
         this.returnUnfragmentedMoleculesSetting.set(aBoolean);
@@ -1147,30 +1153,36 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
     //<editor-fold desc="Package-private methods">
     /**
      * Prepares the given molecule (in place) for the matching of the RECAP rules: missing implicit hydrogen counts are
-     * set, a Kekulé structure is assigned if the order of a bond is unset (e.g. the aromatic bonds of a molecule
-     * parsed without kekulization or whose kekulization failed on import), explicit hydrogen atoms are suppressed, and
-     * ring membership and aromaticity (Daylight model) are perceived. The Kekulé structure is needed because the
-     * aromaticity perception clears the aromaticity flags of the input and determines the aromaticity from the bond
-     * orders, so aromatic rings with unset bond orders would otherwise be regarded as non-aromatic.
+     * set (to zero for pseudo atoms; for other atoms, they are determined from the atom types, and only for the atoms
+     * whose count is missing, so the given counts of all other atoms are kept), a Kekulé structure is assigned if the
+     * order of a bond is unset (e.g. the aromatic bonds of a molecule parsed without kekulization or whose
+     * kekulization failed on import), explicit hydrogen atoms are suppressed, and ring membership and aromaticity
+     * (Daylight model) are perceived. The Kekulé structure is needed because the aromaticity perception clears the
+     * aromaticity flags of the input and determines the aromaticity from the bond orders, so aromatic rings with unset
+     * bond orders would otherwise be regarded as non-aromatic.
      *
      * @param aMolecule the molecule to prepare, it is altered
      * @throws CDKException if implicit hydrogen counts are missing and cannot be determined, or if the order of a bond
      *                      is unset and no Kekulé structure can be assigned
      */
     void prepareMolecule(IAtomContainer aMolecule) throws CDKException {
-        boolean tmpIsHydrogenCountMissing = false;
+        List<IAtom> tmpAtomsWithoutHydrogenCount = new ArrayList<>();
         for (IAtom tmpAtom : aMolecule.atoms()) {
             if (Objects.isNull(tmpAtom.getImplicitHydrogenCount())) {
                 if (tmpAtom instanceof IPseudoAtom) {
                     tmpAtom.setImplicitHydrogenCount(0);
                 } else {
-                    tmpIsHydrogenCountMissing = true;
+                    tmpAtomsWithoutHydrogenCount.add(tmpAtom);
                 }
             }
         }
-        if (tmpIsHydrogenCountMissing) {
+        if (!tmpAtomsWithoutHydrogenCount.isEmpty()) {
             AtomContainerManipulator.percieveAtomTypesAndConfigureAtoms(aMolecule);
-            CDKHydrogenAdder.getInstance(aMolecule.getBuilder()).addImplicitHydrogens(aMolecule);
+            CDKHydrogenAdder tmpHydrogenAdder = CDKHydrogenAdder.getInstance(aMolecule.getBuilder());
+            //only the missing counts are determined, the given counts of the other atoms are kept
+            for (IAtom tmpAtom : tmpAtomsWithoutHydrogenCount) {
+                tmpHydrogenAdder.addImplicitHydrogens(aMolecule, tmpAtom);
+            }
         }
         boolean tmpIsBondOrderUnset = false;
         for (IBond tmpBond : aMolecule.bonds()) {
@@ -1377,8 +1389,9 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
         boolean tmpIsAminoNitrogen = Objects.equals(tmpCleavagePoint.getAtomicNumber(), 7)
                 && aBondType != 1 && aBondType != 4 && aBondType != 11;
         boolean tmpIsAlkylCarbon = Objects.equals(tmpCleavagePoint.getAtomicNumber(), 6) && tmpHeadAtoms.size() == 1;
-        //a small group has at most the head atoms and the carbon atoms of the alkyl group
-        int tmpMaximumPartSize = tmpHeadAtoms.size() + aMaximumCarbonAtoms;
+        //a small group has at most the head atoms and the carbon atoms of the alkyl group; long, since the sum
+        //overflows for maximum numbers of carbon atoms close to Integer.MAX_VALUE
+        long tmpMaximumPartSize = (long) tmpHeadAtoms.size() + aMaximumCarbonAtoms;
         boolean[] tmpIsVisited = new boolean[anAdjacencyList.length];
         Deque<Integer> tmpQueue = new ArrayDeque<>();
         tmpQueue.add(aCleavagePointIndex);

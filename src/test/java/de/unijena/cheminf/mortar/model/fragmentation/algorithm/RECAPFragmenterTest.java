@@ -415,6 +415,23 @@ public class RECAPFragmenterTest {
     }
     //
     /**
+     * Tests that maximum sizes of small terminal groups close to Integer.MAX_VALUE do not overflow in the size limit
+     * of the group (head atoms plus carbon atoms), which would cleave off every small terminal group.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void smallTerminalGroupMaximumSizeOverflowTest() throws Exception {
+        RECAPFragmenter tmpFragmenter = new RECAPFragmenter();
+        this.assertFragments(tmpFragmenter, "COc1ccccc1CCNC(C)=O", false, "COc1ccccc1CCNC(C)=O");
+        for (int tmpMaximumSize : new int[] {Integer.MAX_VALUE, Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 2}) {
+            tmpFragmenter.setSmallGroupMaximumCarbonAtomsSetting(tmpMaximumSize);
+            Assertions.assertEquals(tmpMaximumSize, tmpFragmenter.getSmallGroupMaximumCarbonAtomsSetting());
+            this.assertFragments(tmpFragmenter, "COc1ccccc1CCNC(C)=O", false, "COc1ccccc1CCNC(C)=O");
+        }
+    }
+    //
+    /**
      * Tests the saturation of the open valences with hydrogen atoms.
      *
      * @throws Exception if anything goes wrong
@@ -500,6 +517,54 @@ public class RECAPFragmenterTest {
         new RECAPFragmenter().fragmentMolecule(tmpInput);
         Assertions.assertEquals(11, tmpInput.getAtomCount());
         Assertions.assertEquals(10, tmpInput.getBondCount());
+    }
+    //
+    /**
+     * Tests the setting for molecules without cleavable bonds with disconnected molecules: without cleaved bond, the
+     * parts are returned separately or, if the setting is false, not at all; parts without cleavable bonds are always
+     * returned if another part of the same molecule is cleaved.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void returnUnfragmentedPartsTest() throws Exception {
+        RECAPFragmenter tmpFragmenter = new RECAPFragmenter();
+        this.assertFragments(tmpFragmenter, "CCCCCCN.Cl", false, "CCCCCCN", "Cl");
+        this.assertFragments(tmpFragmenter, "CCCCCC(=O)NC(Cc1ccccc1)C(=O)O.CCCCCCN", false, "[1*]C(=O)CCCCC",
+                "[1*]NC(Cc1ccccc1)C(=O)O", "CCCCCCN");
+        tmpFragmenter.setReturnUnfragmentedMoleculesSetting(false);
+        Assertions.assertTrue(tmpFragmenter.fragmentMolecule(RECAPFragmenterTest.parse("CCCCCCN.Cl")).isEmpty());
+        this.assertFragments(tmpFragmenter, "CCCCCC(=O)NC(Cc1ccccc1)C(=O)O.CCCCCCN", false, "[1*]C(=O)CCCCC",
+                "[1*]NC(Cc1ccccc1)C(=O)O", "CCCCCCN");
+    }
+    //
+    /**
+     * Tests molecules with missing (null) implicit hydrogen counts: the missing counts are determined from the atom
+     * types, whereas the given counts of the other atoms are kept.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void missingImplicitHydrogenCountTest() throws Exception {
+        RECAPFragmenter tmpFragmenter = new RECAPFragmenter();
+        //all counts missing
+        IAtomContainer tmpMolecule = RECAPFragmenterTest.parse("CCCCCOc1ccccc1");
+        for (IAtom tmpAtom : tmpMolecule.atoms()) {
+            tmpAtom.setImplicitHydrogenCount(null);
+        }
+        Assertions.assertEquals(RECAPFragmenterTest.canonical(List.of("[5*]CCCCC", "[5*]Oc1ccccc1"), false),
+                RECAPFragmenterTest.toCanonicalSmiles(tmpFragmenter.fragmentMolecule(tmpMolecule), false));
+        //one count missing, the hydrogen-free carbon atom keeps zero hydrogen atoms
+        this.assertFragments(tmpFragmenter, "C[C](C)CCNCCc1ccccc1", false, "C[C](C)CC[3*]", "[3*]N[3*]",
+                "[3*]CCc1ccccc1");
+        IAtomContainer tmpPartlyMissing = RECAPFragmenterTest.parse("C[C](C)CCNCCc1ccccc1");
+        tmpPartlyMissing.getAtom(0).setImplicitHydrogenCount(null);
+        Assertions.assertEquals(RECAPFragmenterTest.canonical(List.of("C[C](C)CC[3*]", "[3*]N[3*]", "[3*]CCc1ccccc1"),
+                        false),
+                RECAPFragmenterTest.toCanonicalSmiles(tmpFragmenter.fragmentMolecule(tmpPartlyMissing), false));
+        //the input molecule is not altered
+        Assertions.assertNull(tmpPartlyMissing.getAtom(0).getImplicitHydrogenCount());
+        Assertions.assertEquals(0, tmpPartlyMissing.getAtom(1).getImplicitHydrogenCount());
     }
     //
     /**
