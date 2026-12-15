@@ -25,6 +25,7 @@
 
 package de.unijena.cheminf.mortar.model.filter;
 
+import de.unijena.cheminf.mortar.model.io.Importer;
 import de.unijena.cheminf.mortar.model.util.ChemUtil;
 
 import org.openscience.cdk.CDKConstants;
@@ -33,6 +34,7 @@ import org.openscience.cdk.graph.ConnectivityChecker;
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
 import org.openscience.cdk.interfaces.IAtomContainerSet;
+import org.openscience.cdk.interfaces.IBond;
 import org.openscience.cdk.interfaces.IElement;
 import org.openscience.cdk.interfaces.IPseudoAtom;
 import org.openscience.cdk.smiles.SmiFlavor;
@@ -268,8 +270,14 @@ public final class MoleculeFilterUtil {
      * aromaticity flags (e.g. from an SD file) is written with the bond orders of the input.
      * <br>The given stored SMILES string (the one the importer generated for the data model) is returned as key without
      * generating a new one if it was generated without aromaticity encoding (import of aromatics as Kekule structures),
-     * and it is the fallback if the key cannot be generated (e.g. if the Kekule structure of the molecule could not be
-     * assigned in the preprocessing).
+     * and it is the fallback if the key cannot be generated. In particular, a molecule whose Kekule structure could not
+     * be assigned in the preprocessing (it has aromatic bonds without bond order, see
+     * {@link #hasAromaticBondWithoutOrder(IAtomContainer)}, e.g. cyclopentadienyl written as c1cccc1) has no SMILES
+     * string without aromaticity encoding, so it is compared by its stored SMILES string directly, without trying to
+     * generate the key (which would fail and log an error with stack trace in
+     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean, boolean)}); this is logged at level FINE only. Such a
+     * molecule is a duplicate only of a molecule with the same stored SMILES string (with aromatic symbols), never of a
+     * molecule with a Kekule structure.
      *
      * @param aMolecule the molecule, as passed to the SMILES generation of the importer
      * @param isRegardStereo whether stereochemistry is encoded, as in the stored SMILES string
@@ -292,12 +300,37 @@ public final class MoleculeFilterUtil {
         if (!isStoredSmilesAromaticityEncoded) {
             return aStoredUniqueSmiles;
         }
+        if (MoleculeFilterUtil.hasAromaticBondWithoutOrder(aMolecule)) {
+            MoleculeFilterUtil.LOGGER.log(Level.FINE, () -> String.format("Molecule %s has aromatic bonds without bond " +
+                    "order (no Kekule structure), its stored SMILES string is used as duplicate key.",
+                    (String) aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY)));
+            return aStoredUniqueSmiles;
+        }
         //returns null and logs the reason if no SMILES string could be created
         String tmpKey = ChemUtil.createUniqueSmiles(aMolecule, isRegardStereo, false);
         if (Objects.isNull(tmpKey) || tmpKey.isBlank()) {
             return aStoredUniqueSmiles;
         }
         return tmpKey;
+    }
+
+    /**
+     * Returns whether the given molecule has at least one aromatic bond without bond order (null or
+     * {@link IBond.Order#UNSET}). This is the case if no Kekule structure could be assigned to an aromatic molecule in
+     * the preprocessing of the importer; no SMILES string without aromaticity encoding can be generated for it.
+     *
+     * @param aMolecule the molecule
+     * @return true if an aromatic bond has no bond order
+     * @throws NullPointerException if the given molecule is null
+     */
+    public static boolean hasAromaticBondWithoutOrder(IAtomContainer aMolecule) throws NullPointerException {
+        Objects.requireNonNull(aMolecule, "Given molecule is null.");
+        for (IBond tmpBond : aMolecule.bonds()) {
+            if (tmpBond.isAromatic() && (Objects.isNull(tmpBond.getOrder()) || tmpBond.getOrder() == IBond.Order.UNSET)) {
+                return true;
+            }
+        }
+        return false;
     }
     //</editor-fold>
     //

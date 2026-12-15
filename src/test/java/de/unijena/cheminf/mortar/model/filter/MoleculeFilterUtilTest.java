@@ -60,6 +60,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 /**
  * Tests the structural filter functions of {@link MoleculeFilterUtil}: atomic numbers and heavy atom count, the element
@@ -628,6 +633,54 @@ public class MoleculeFilterUtilTest {
         Assertions.assertThrows(NullPointerException.class, () -> MoleculeFilterUtil.createDuplicateKey(tmpToluene, true, null, true));
         Assertions.assertThrows(IllegalArgumentException.class, () -> MoleculeFilterUtil.createDuplicateKey(tmpToluene, true, " ", true));
     }
+
+    /**
+     * Tests the duplicate key of a molecule whose Kekule structure cannot be assigned in the preprocessing, with
+     * ferrocene written with neutral aromatic cyclopentadienyl rings ("[Fe].c1cccc1.c1cccc1"), a notation found in
+     * real data sets: the molecule has aromatic bonds without bond order, its stored unique SMILES string with aromatic
+     * symbols can be generated, but no SMILES string without aromaticity encoding, for which ChemUtil logs an error
+     * with stack trace (pinned here as the reason for the check). The duplicate key is the stored SMILES string, without any log record of ChemUtil and without a
+     * log record above level FINE of MoleculeFilterUtil; the same molecule with another order of its components gets
+     * the same key.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void testDuplicateKeyWithoutKekuleStructure() throws Exception {
+        PreprocessingTestImporter tmpImporter = new PreprocessingTestImporter();
+        List<IAtomContainer> tmpFerrocenes = tmpImporter.parseAndPreprocess("[Fe].c1cccc1.c1cccc1", "c1cccc1.[Fe].c1cccc1");
+        IAtomContainer tmpToluene = tmpImporter.parseAndPreprocess("Cc1ccccc1").getFirst();
+        Assertions.assertFalse(MoleculeFilterUtil.hasAromaticBondWithoutOrder(tmpToluene));
+        Assertions.assertThrows(NullPointerException.class, () -> MoleculeFilterUtil.hasAromaticBondWithoutOrder(null));
+        List<String> tmpKeys = new ArrayList<>(2);
+        for (IAtomContainer tmpFerrocene : tmpFerrocenes) {
+            Assertions.assertTrue(MoleculeFilterUtil.hasAromaticBondWithoutOrder(tmpFerrocene));
+            for (boolean tmpIsRegardStereo : new boolean[] {true, false}) {
+                String tmpStoredSmiles = ChemUtil.createUniqueSmiles(tmpFerrocene, tmpIsRegardStereo, true);
+                Assertions.assertNotNull(tmpStoredSmiles);
+                //the reason for the check: ChemUtil fails and logs an error for the Kekule SMILES string
+                List<LogRecord> tmpChemUtilRecords = new ArrayList<>();
+                Assertions.assertNull(this.captureLog(ChemUtil.class, tmpChemUtilRecords,
+                        () -> ChemUtil.createUniqueSmiles(tmpFerrocene, tmpIsRegardStereo, false)));
+                Assertions.assertTrue(tmpChemUtilRecords.stream().anyMatch(aRecord -> aRecord.getLevel() == Level.SEVERE
+                        && aRecord.getThrown() != null), tmpChemUtilRecords.toString());
+                //the key is the stored SMILES string, nothing is logged above level FINE
+                tmpChemUtilRecords.clear();
+                List<LogRecord> tmpUtilRecords = new ArrayList<>();
+                String tmpKey = this.captureLog(MoleculeFilterUtil.class, tmpUtilRecords, () -> this.captureLog(
+                        ChemUtil.class, tmpChemUtilRecords, () -> MoleculeFilterUtil.createDuplicateKey(tmpFerrocene,
+                                tmpIsRegardStereo, tmpStoredSmiles, true)));
+                Assertions.assertSame(tmpStoredSmiles, tmpKey);
+                Assertions.assertEquals(List.of(), tmpChemUtilRecords);
+                Assertions.assertTrue(tmpUtilRecords.stream().allMatch(aRecord -> aRecord.getLevel().intValue()
+                        <= Level.FINE.intValue()), tmpUtilRecords.toString());
+                if (tmpIsRegardStereo) {
+                    tmpKeys.add(tmpKey);
+                }
+            }
+        }
+        Assertions.assertEquals(tmpKeys.get(0), tmpKeys.get(1));
+    }
     //</editor-fold>
     //
     //<editor-fold desc="Private methods">
@@ -667,6 +720,43 @@ public class MoleculeFilterUtilTest {
      */
     private String uniqueKekuleStereoSmiles(IAtomContainer aMolecule) {
         return ChemUtil.createUniqueSmiles(aMolecule, true, false);
+    }
+
+    /**
+     * Runs the given action and collects the records logged meanwhile by the logger of the given class, at all levels.
+     *
+     * @param aClass class whose logger to listen to
+     * @param aLogRecordsList list to add the log records to
+     * @param anAction action to run
+     * @param <T> return type of the action
+     * @return return value of the action
+     */
+    private <T> T captureLog(Class<?> aClass, List<LogRecord> aLogRecordsList, Supplier<T> anAction) {
+        Logger tmpLogger = Logger.getLogger(aClass.getName());
+        Level tmpOriginalLevel = tmpLogger.getLevel();
+        //records below the level of the logger are not passed to the handlers
+        tmpLogger.setLevel(Level.ALL);
+        Handler tmpHandler = new Handler() {
+            @Override
+            public void publish(LogRecord aRecord) {
+                aLogRecordsList.add(aRecord);
+            }
+            @Override
+            public void flush() {
+                //nothing to do
+            }
+            @Override
+            public void close() {
+                //nothing to do
+            }
+        };
+        tmpLogger.addHandler(tmpHandler);
+        try {
+            return anAction.get();
+        } finally {
+            tmpLogger.removeHandler(tmpHandler);
+            tmpLogger.setLevel(tmpOriginalLevel);
+        }
     }
 
     /**
