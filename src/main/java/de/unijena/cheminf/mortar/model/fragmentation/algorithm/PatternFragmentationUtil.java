@@ -531,7 +531,8 @@ final class PatternFragmentationUtil {
      * aromatic bonds with unset order (maximum matching). If this is possible for all of them, the aromatic part of
      * the fragment gets a Kekulé structure. Otherwise, e.g. for three atoms of a benzene ring, every atom that is left
      * without a double bond gets one more hydrogen atom instead, which is counted in the given array like the hydrogen
-     * atoms that saturate cut bonds; a pseudo atom (see {@link #isPseudoAtom(IAtom)}) keeps the open valence. Since several assignments with the same number of double bonds can exist, which
+     * atoms that saturate cut bonds; a pseudo atom (see {@link #isPseudoAtom(IAtom)}) keeps the open valence.
+     * Since several assignments with the same number of double bonds can exist, which
      * are different compounds (tautomers), the atoms left without a double bond are chosen by fixed rules: preferably
      * atoms at a cut aromatic bond, because their double bond partner can be outside the fragment, among these
      * preferably carbon atoms, so that double bonds stay at heteroatoms, and then by the canonical numbering of the
