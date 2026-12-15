@@ -160,6 +160,12 @@ public class DescriptorHistogramViewController {
      */
     private static final int NO_DESCRIPTOR_COLUMN = -2;
     /**
+     * Colour of the series "All molecules" when it is shown next to a cluster: a neutral dark grey, so that the
+     * cluster keeps the first default colour (orange-red) and stands out; the grey is darker than the orange-red, so that
+     * the two can also be told apart with a colour vision deficiency and in a greyscale print.
+     */
+    private static final String ALL_MOLECULES_SERIES_COLOR = "#666666";
+    /**
      * Suffix of the file name of the fragment table of the CSV export of the profile.
      */
     private static final String FRAGMENTS_CSV_FILE_NAME_SUFFIX = "_fragments";
@@ -997,7 +1003,8 @@ public class DescriptorHistogramViewController {
     /**
      * Creates the bar chart of the given histogram: one series per scope, the bins on the x axis with the labels of the
      * model, the relative frequency in percent on the y axis, a tooltip per bar, and a context menu that copies the chart
-     * as image.
+     * as image. With two series (a cluster and all molecules), the series of all molecules is grey (see
+     * {@link #ALL_MOLECULES_SERIES_COLOR}), the cluster keeps the first default colour.
      *
      * @param aHistogram histogram
      * @return new chart
@@ -1036,6 +1043,11 @@ public class DescriptorHistogramViewController {
                             aHistogram.getBins().get(k), tmpScope, k)));
                 }
             }
+        }
+        if (aHistogram.getScopeFrequencies().size() > 1) {
+            //the second series is all molecules: grey instead of the second default colour, for its bars and its legend
+            // symbol; the looked-up colour of the default style sheet (Modena) is overridden for this chart only
+            tmpChart.setStyle("CHART_COLOR_2: " + DescriptorHistogramViewController.ALL_MOLECULES_SERIES_COLOR + ";");
         }
         MenuItem tmpCopyMenuItem = new MenuItem(Message.get("DescriptorHistogramViewController.copyImage.text"));
         tmpCopyMenuItem.setOnAction(anEvent -> {
