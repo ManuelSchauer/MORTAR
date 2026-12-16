@@ -32,8 +32,12 @@ import de.unijena.cheminf.mortar.model.data.DataModelPropertiesForTableView;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
+import de.unijena.cheminf.mortar.model.util.CollectionUtil;
 
+import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.collections.FXCollections;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
@@ -49,6 +53,8 @@ import javafx.scene.image.ImageView;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
 import javafx.stage.Stage;
@@ -347,6 +353,88 @@ public class FragmentsDataTableView extends TableView implements IDataTableView{
         }
         return tmpMenuItems;
     }
+    //
+    /**
+     * Shows the display labels of the fragments in the given list, e.g. the names of the Biosynfoni substructure keys,
+     * as a header bar above their structure depictions, looking like the group header bars in the items tab (see
+     * {@link ItemizationDataTableView}). Display labels are only collected in single fragmentations with a fragmenter
+     * that provides them and never in pipeline fragmentations (see {@link FragmentDataModel#getDisplayLabelText()}).
+     * If no fragment of the list has a display label, the structure column is not changed at all, so that it keeps its
+     * property value factory and the default cell factory. Otherwise, a cell value factory that depicts the structures
+     * of labelled fragments lower by the height of the header bar, so that the row height does not change, and a cell
+     * factory that puts the header bar above these depictions are set. The cell values remain image views, so copying
+     * a structure cell works as before.
+     *
+     * @param aFragmentList fragments shown in this table view
+     */
+    private void showDisplayLabelsIfPresent(List<MoleculeDataModel> aFragmentList) {
+        if (!CollectionUtil.containsFragmentsWithDisplayLabels(aFragmentList)) {
+            return;
+        }
+        //note: the structure column is not sortable, so the global sorting does not need a property value factory here
+        this.structureColumn.setCellValueFactory(aCellData -> {
+            FragmentDataModel tmpFragment = aCellData.getValue();
+            if (tmpFragment.getDisplayLabelText() == null) {
+                return new ReadOnlyObjectWrapper<>(tmpFragment.getStructure());
+            }
+            double tmpImageHeight = Math.max(tmpFragment.getStructureImageHeight() - ItemizationDataTableView.GROUP_HEADER_HEIGHT, 1.0);
+            return new ReadOnlyObjectWrapper<>(tmpFragment.getStructure(tmpFragment.getStructureImageWidth(), tmpImageHeight));
+        });
+        this.structureColumn.setCellFactory(aColumn -> new TableCell<>() {
+            @Override
+            protected void updateItem(ImageView anImageView, boolean isEmpty) {
+                super.updateItem(anImageView, isEmpty);
+                this.setText(null);
+                String tmpLabelText = null;
+                if (!isEmpty && anImageView != null && this.getTableView() != null
+                        && this.getIndex() >= 0 && this.getIndex() < this.getTableView().getItems().size()) {
+                    tmpLabelText = this.getTableView().getItems().get(this.getIndex()).getDisplayLabelText();
+                }
+                //cells are reused for other rows, so the style of the column is restored for fragments without label
+                if (tmpLabelText == null) {
+                    this.setStyle(this.getTableColumn() == null ? null : this.getTableColumn().getStyle());
+                    this.setGraphic(isEmpty ? null : anImageView);
+                } else {
+                    this.setStyle(ItemizationDataTableView.LABELLED_FRAGMENT_CELL_STYLE);
+                    this.setGraphic(FragmentsDataTableView.this.createLabelledStructureBox(tmpLabelText, anImageView));
+                }
+            }
+        });
+    }
+    //
+    /**
+     * Creates the content of a structure cell for a fragment with a display label: a header bar with the label above the
+     * structure depiction, styled like a group of one cell in the items tab (see {@link ItemizationDataTableView}).
+     * Every labelled row shows its own label, because the table view can be sorted by any column and is paged, so that
+     * fragments with the same label are not always neighbours. A label that is wider than the column is shortened with
+     * an ellipsis and shown completely in a tooltip.
+     *
+     * @param aLabelText display label text of the fragment, i.e. all its labels separated by commas
+     * @param anImageView structure depiction, lower than the row by the height of the header bar
+     * @return box with the header bar and the structure depiction
+     */
+    private VBox createLabelledStructureBox(String aLabelText, ImageView anImageView) {
+        Label tmpHeader = new Label(aLabelText);
+        tmpHeader.setAlignment(Pos.CENTER_LEFT);
+        tmpHeader.setMaxWidth(Double.MAX_VALUE);
+        tmpHeader.setMinHeight(ItemizationDataTableView.GROUP_HEADER_HEIGHT);
+        tmpHeader.setPrefHeight(ItemizationDataTableView.GROUP_HEADER_HEIGHT);
+        tmpHeader.setStyle(ItemizationDataTableView.GROUP_HEADER_STYLE + " -fx-border-width: 1;");
+        tmpHeader.setTooltip(GuiUtil.createTooltip(aLabelText));
+        VBox.setMargin(tmpHeader, new Insets(0, ItemizationDataTableView.GROUP_HEADER_GAP, 0, ItemizationDataTableView.GROUP_HEADER_GAP));
+        VBox tmpCellBox = new VBox(tmpHeader, anImageView);
+        tmpCellBox.setAlignment(Pos.TOP_CENTER);
+        //the box has exactly the column width, so that a long label does not widen the column; an image wider than the
+        // column is centered and clipped
+        tmpCellBox.minWidthProperty().bind(this.structureColumn.widthProperty());
+        tmpCellBox.prefWidthProperty().bind(this.structureColumn.widthProperty());
+        tmpCellBox.maxWidthProperty().bind(this.structureColumn.widthProperty());
+        Rectangle tmpClip = new Rectangle();
+        tmpClip.widthProperty().bind(tmpCellBox.widthProperty());
+        tmpClip.heightProperty().bind(tmpCellBox.heightProperty());
+        tmpCellBox.setClip(tmpClip);
+        return tmpCellBox;
+    }
     //</editor-fold>
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
@@ -488,12 +576,14 @@ public class FragmentsDataTableView extends TableView implements IDataTableView{
     }
     //
     /**
-     * Sets the given list of {@link MoleculeDataModel} objects as items.
+     * Sets the given list of {@link MoleculeDataModel} objects as items. If fragments of the list have display labels,
+     * they are shown above the structures (see {@link #showDisplayLabelsIfPresent(List)}).
      *
      * @param aListOfFragments  list of fragments to set as items
      */
     public void setItemsList(List<MoleculeDataModel> aListOfFragments) {
         this.itemsList = aListOfFragments;
+        this.showDisplayLabelsIfPresent(aListOfFragments);
     }
     //</editor-fold>
 }
