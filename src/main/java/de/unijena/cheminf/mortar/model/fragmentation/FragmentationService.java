@@ -29,6 +29,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.AlkylStructureFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.CDKCircularFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.CDKExhaustiveFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ErtlFunctionalGroupsFinderFragmenter;
@@ -213,6 +214,11 @@ public class FragmentationService {
     private final IMoleculeFragmenter cdkEF;
     //
     /**
+     * Alkyl Structure Fragmenter.
+     */
+    private final IMoleculeFragmenter alkylSF;
+    //
+    /**
      * RECAP fragmenter.
      */
     private final IMoleculeFragmenter recapF;
@@ -229,7 +235,7 @@ public class FragmentationService {
      */
     public FragmentationService() {
         //Note: Every fragmenter class should only be added once to the array or there will be problems with setting persistence!
-        this.fragmenters = new IMoleculeFragmenter[7];
+        this.fragmenters = new IMoleculeFragmenter[8];
         this.ertlFGF = new ErtlFunctionalGroupsFinderFragmenter();
         this.fragmenters[0] = this.ertlFGF;
         this.sugarRUF = new SugarRemovalUtilityFragmenter();
@@ -242,8 +248,10 @@ public class FragmentationService {
         this.fragmenters[4] = this.cdkCircularF;
         this.cdkEF = new CDKExhaustiveFragmenter();
         this.fragmenters[5] = this.cdkEF;
+        this.alkylSF = new AlkylStructureFragmenter();
+        this.fragmenters[6] = this.alkylSF;
         this.recapF = new RECAPFragmenter();
-        this.fragmenters[6] = this.recapF;
+        this.fragmenters[7] = this.recapF;
         //
         this.selectedFragmenterDisplayNameProperty = new SimpleStringProperty();
         try {
@@ -337,12 +345,12 @@ public class FragmentationService {
             tmpMolsToFragment.clear();
             //iterate through all initial molecules
             for (MoleculeDataModel tmpMolecule : aListOfMolecules) {
-                Set<FragmentDataModel> tmpNewFragmentsOfMol = new HashSet<>();
-                HashMap<String, Integer> tmpNewFragmentFrequenciesOfMol = new HashMap<>(tmpMolecule.getFragmentsOfSpecificFragmentation(tmpPipelineFragmentationName).size() * 2);
-                //check if molecule has undergone fragmentation (redundant)
+                //check if molecule has undergone fragmentation; must be done before accessing its fragments, which are null otherwise
                 if (!tmpMolecule.hasMoleculeUndergoneSpecificFragmentation(tmpPipelineFragmentationName)) {
                     continue;
                 }
+                Set<FragmentDataModel> tmpNewFragmentsOfMol = new HashSet<>();
+                HashMap<String, Integer> tmpNewFragmentFrequenciesOfMol = new HashMap<>(tmpMolecule.getFragmentsOfSpecificFragmentation(tmpPipelineFragmentationName).size() * 2);
                 // get fragments of molecules in a new list
                 List<FragmentDataModel> tmpFragmentsOfMolList = new ArrayList<>(tmpMolecule.getFragmentsOfSpecificFragmentation(tmpPipelineFragmentationName));
                 //clear fragments in molecule, child fragments will be added later
@@ -1172,20 +1180,13 @@ public class FragmentationService {
                     "{0} fragments could not be parsed to SMILES codes.",
                     new Object[]{tmpFragmentFailedSmilesGenerationCounter});
         }
-        int tmpUnaccountedMoleculesNr = aListOfMolecules.size()
-                - tmpMoleculeProducedNoFragmentsCounter
-                - tmpMoleculeProducedFragmentsCounter
-                - tmpFilteredMoleculesCounter
-                - tmpExceptionsCounter
-                - tmpUnexpectedExceptionsCounter
-                - tmpMoleculeFailedGetAtomContainerCounter;
-        if (tmpUnaccountedMoleculesNr > 0) {
-            FragmentationService.LOGGER.log(Level.WARNING,
-                    "The relevant fragmentation counters do not sum up to " +
-                    "the total nr. of molecules that were submitted for fragmentation! " +
-                    "{0} molecules are unaccounted for!",
-                    new Object[]{tmpUnaccountedMoleculesNr});
-        }
+        FragmentationService.checkMoleculeCounters(aListOfMolecules.size(),
+                tmpMoleculeProducedNoFragmentsCounter
+                + tmpMoleculeProducedFragmentsCounter
+                + tmpFilteredMoleculesCounter
+                + tmpExceptionsCounter
+                + tmpUnexpectedExceptionsCounter
+                + tmpMoleculeFailedGetAtomContainerCounter);
         this.executorService.shutdown();
         tmpMemoryConsumption = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024*1024);
         long tmpEndTime = System.currentTimeMillis();
@@ -1194,6 +1195,36 @@ public class FragmentationService {
                 "Fragmentation \"{0}\" ({1}) of {2} molecules complete. It took {3} ms. Current memory consumption: {4} MB",
                 new Object[]{aFragmentationName, aFragmenter.getFragmentationAlgorithmDisplayName(), aListOfMolecules.size(), tmpDuration, tmpMemoryConsumption});
         return tmpFragmentMap;
+    }
+    //
+    /**
+     * Compares the number of molecules counted in the molecule counters of the fragmentation task results with the
+     * number of molecules submitted for fragmentation and logs a discrepancy. Fewer counted molecules are logged as a
+     * warning, since this can happen legitimately if a task failed as a whole, e.g. because of an OutOfMemoryError.
+     * More counted molecules are logged as severe, since every molecule should be counted exactly once, so this
+     * indicates a bug in the counting or in how the molecules are split between the tasks. Package-private for
+     * testing.
+     *
+     * @param aNumberOfMolecules number of molecules submitted for fragmentation
+     * @param aNumberOfCountedMolecules sum of all molecule counters of the fragmentation task results
+     * @return the number of molecules that were not counted; negative if molecules were counted more than once
+     */
+    static int checkMoleculeCounters(int aNumberOfMolecules, int aNumberOfCountedMolecules) {
+        int tmpUnaccountedMoleculesNr = aNumberOfMolecules - aNumberOfCountedMolecules;
+        if (tmpUnaccountedMoleculesNr > 0) {
+            FragmentationService.LOGGER.log(Level.WARNING,
+                    "The relevant fragmentation counters do not sum up to " +
+                    "the total nr. of molecules that were submitted for fragmentation! " +
+                    "{0} molecules are unaccounted for!",
+                    new Object[]{tmpUnaccountedMoleculesNr});
+        } else if (tmpUnaccountedMoleculesNr < 0) {
+            FragmentationService.LOGGER.log(Level.SEVERE,
+                    "The relevant fragmentation counters sum up to more than " +
+                    "the total nr. of molecules that were submitted for fragmentation! " +
+                    "{0} molecules were counted more than once, this indicates a bug!",
+                    new Object[]{-tmpUnaccountedMoleculesNr});
+        }
+        return tmpUnaccountedMoleculesNr;
     }
     //
     /**
