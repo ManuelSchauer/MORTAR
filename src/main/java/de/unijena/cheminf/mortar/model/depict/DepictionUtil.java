@@ -104,6 +104,18 @@ public class DepictionUtil {
      * Logger of this class.
      */
     private static final Logger LOGGER = Logger.getLogger(DepictionUtil.class.getName());
+    /**
+     * Fill colour of the bar below a structure that shows a fraction graphically (light blue).
+     */
+    private static final Color BAR_FILL_COLOR = new Color(173, 216, 230);
+    /**
+     * Outline colour of the bar below a structure, marking the full length (light grey).
+     */
+    private static final Color BAR_OUTLINE_COLOR = new Color(200, 200, 200);
+    /**
+     * Distance in pixels between the bar below a structure and the borders of the text label area.
+     */
+    private static final int BAR_INSET = 2;
     //
     /**
      * Standard font name for depicting structure images with text.
@@ -591,6 +603,110 @@ public class DepictionUtil {
                     aWidth > 0 ? (int) aWidth : (int) BasicDefinitions.DEFAULT_IMAGE_WIDTH_DEFAULT,
                     aHeight > 0 ? (int) aHeight : (int) BasicDefinitions.DEFAULT_IMAGE_HEIGHT_DEFAULT);
         }
+    }
+    //
+    /**
+     * Depicts and returns an image of the AtomContainer with the given text below it, centred in a bar whose filled
+     * part (light blue, from the left) shows the given fraction graphically and whose outline (light grey) marks the
+     * full length, e.g. the size of a cluster relative to the largest cluster. The background is white.
+     *
+     * @param anAtomContainer the molecule to depict
+     * @param aZoom double; the zoom is a scaling factor, specifying a zoom of 2 is double size, 0.5 half size, etc.
+     * @param aWidth double for image width
+     * @param aHeight double for image height
+     * @param aText text label below the structure, centred in the bar
+     * @param aBarFraction fraction in [0,1] of the bar that is filled; values outside are clamped, NaN gives an empty bar
+     * @return Image of 2D structure of IAtomContainer with the given text and bar below
+     */
+    public static Image depictImageWithTextAndBar(
+            IAtomContainer anAtomContainer,
+            double aZoom,
+            double aWidth,
+            double aHeight,
+            String aText,
+            double aBarFraction
+    ) {
+        if (aHeight < BasicDefinitions.DEFAULT_IMAGE_TEXT_LABEL_HEIGHT) {
+            DepictionUtil.LOGGER.log(Level.WARNING,
+                    "Given image height is smaller than the required text label height");
+            return DepictionUtil.depictErrorImage(
+                    "Image height < text label height!",
+                    aWidth > 0 ? (int) aWidth : (int) BasicDefinitions.DEFAULT_IMAGE_WIDTH_DEFAULT,
+                    aHeight > 0 ? (int) aHeight : (int) BasicDefinitions.DEFAULT_IMAGE_HEIGHT_DEFAULT);
+        }
+        try {
+            return SwingFXUtils.toFXImage(DepictionUtil.depictBufferedImageWithTextAndBar(anAtomContainer, aZoom, aWidth, aHeight,
+                    aText, aBarFraction), null);
+        } catch (CDKException anException) {
+            DepictionUtil.LOGGER.log(Level.SEVERE, anException.toString(), anException);
+            return DepictionUtil.depictErrorImage(
+                    anException.getMessage(),
+                    aWidth > 0 ? (int) aWidth : (int) BasicDefinitions.DEFAULT_IMAGE_WIDTH_DEFAULT,
+                    aHeight > 0 ? (int) aHeight : (int) BasicDefinitions.DEFAULT_IMAGE_HEIGHT_DEFAULT);
+        }
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="package-private static methods" defaultstate="collapsed">
+    /**
+     * Draws the image of {@link #depictImageWithTextAndBar(IAtomContainer, double, double, double, String, double)} as
+     * BufferedImage with a white background, which can also be checked without a running JavaFX toolkit.
+     *
+     * @param anAtomContainer the molecule to depict
+     * @param aZoom double; the zoom is a scaling factor, specifying a zoom of 2 is double size, 0.5 half size, etc.
+     * @param aWidth double for image width
+     * @param aHeight double for image height, at least the text label height
+     * @param aText text label below the structure
+     * @param aBarFraction fraction of the bar to fill; values outside [0,1] are clamped, NaN gives an empty bar
+     * @return BufferedImage of 2D structure of IAtomContainer with the given text and bar below
+     * @throws CDKException if a depiction cannot be generated
+     */
+    static BufferedImage depictBufferedImageWithTextAndBar(
+            IAtomContainer anAtomContainer,
+            double aZoom,
+            double aWidth,
+            double aHeight,
+            String aText,
+            double aBarFraction
+    ) throws CDKException {
+        BufferedImage tmpMolBufferedImage = DepictionUtil.depictBufferedImage(
+                anAtomContainer,
+                aZoom,
+                aWidth,
+                aHeight - BasicDefinitions.DEFAULT_IMAGE_TEXT_LABEL_HEIGHT,
+                false,
+                true);
+        BufferedImage tmpBufferedImage = new BufferedImage(
+                tmpMolBufferedImage.getWidth(),
+                tmpMolBufferedImage.getHeight() + BasicDefinitions.DEFAULT_IMAGE_TEXT_LABEL_HEIGHT,
+                BufferedImage.TYPE_INT_RGB);
+        Graphics2D tmpGraphics2d = tmpBufferedImage.createGraphics();
+        DepictionUtil.configureGraphics2D(tmpGraphics2d);
+        tmpGraphics2d.setColor(Color.WHITE);
+        tmpGraphics2d.fillRect(0, 0, tmpBufferedImage.getWidth(), tmpBufferedImage.getHeight());
+        tmpGraphics2d.drawImage(tmpMolBufferedImage, 0, 0, null);
+        //bar in the text label area: light grey outline for the full length, light blue fill for the fraction
+        double tmpFraction = Double.isNaN(aBarFraction) ? 0.0 : Math.min(1.0, Math.max(0.0, aBarFraction));
+        int tmpBarX = DepictionUtil.BAR_INSET;
+        int tmpBarY = tmpMolBufferedImage.getHeight() + DepictionUtil.BAR_INSET;
+        int tmpBarWidth = tmpBufferedImage.getWidth() - 2 * DepictionUtil.BAR_INSET;
+        int tmpBarHeight = BasicDefinitions.DEFAULT_IMAGE_TEXT_LABEL_HEIGHT - 2 * DepictionUtil.BAR_INSET;
+        tmpGraphics2d.setColor(DepictionUtil.BAR_FILL_COLOR);
+        tmpGraphics2d.fillRect(tmpBarX, tmpBarY, (int) Math.round(tmpBarWidth * tmpFraction), tmpBarHeight);
+        tmpGraphics2d.setColor(DepictionUtil.BAR_OUTLINE_COLOR);
+        tmpGraphics2d.drawRect(tmpBarX, tmpBarY, tmpBarWidth - 1, tmpBarHeight - 1);
+        tmpGraphics2d.setColor(Color.BLACK);
+        tmpGraphics2d.setFont(new Font(DepictionUtil.FONT_NAME_FOR_IMAGE_WITH_TEXT,
+                DepictionUtil.FONT_STYLE_FOR_IMAGE_WITH_TEXT,
+                DepictionUtil.FONT_SIZE_FOR_IMAGE_WITH_TEXT));
+        FontMetrics tmpFontMetric = tmpGraphics2d.getFontMetrics();
+        int tmpTextWidth = tmpFontMetric.stringWidth(aText);
+        tmpGraphics2d.drawString(
+                aText,
+                (tmpBufferedImage.getWidth() / 2) - tmpTextWidth / 2,
+                tmpBufferedImage.getHeight() - tmpFontMetric.getDescent());
+        tmpGraphics2d.dispose();
+        return tmpBufferedImage;
     }
     //</editor-fold>
     //

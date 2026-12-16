@@ -97,6 +97,18 @@ public class MainMenuBar extends MenuBar {
      */
     private final MenuItem itemsExportToPDFMenuItem;
     /**
+     * MenuItem to open the dialog of the export of clustering data.
+     */
+    private final MenuItem clusteringDataExportMenuItem;
+    /**
+     * MenuItem to open the dialog of the export of a diverse subset.
+     */
+    private final MenuItem diverseSubsetExportMenuItem;
+    /**
+     * MenuItem to open the dialog of the export of a training/test split.
+     */
+    private final MenuItem trainTestSplitExportMenuItem;
+    /**
      * MenuItem to exit app.
      */
     private final MenuItem exitMenuItem;
@@ -116,6 +128,10 @@ public class MainMenuBar extends MenuBar {
      * MenuItem to open fragmentation settings.
      */
     private final MenuItem fragmentationSettingsMenuItem;
+    /**
+     * MenuItem to open clustering settings.
+     */
+    private final MenuItem clusteringSettingsMenuItem;
     /**
      * MenuItem to open global settings.
      */
@@ -179,12 +195,17 @@ public class MainMenuBar extends MenuBar {
         //components
         this.itemsExportToCSVMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.CSV.text"));
         this.itemsExportToPDFMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.PDF.text"));
+        //clusteringDataExportMenuItem
+        this.clusteringDataExportMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.clusteringDataMenuItem.text"));
+        this.diverseSubsetExportMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.diverseSubsetMenuItem.text"));
+        this.trainTestSplitExportMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exportMenu.trainTestSplitMenuItem.text"));
         //</editor-fold>
         this.exitMenuItem = new MenuItem(Message.get("MainView.menuBar.fileMenu.exitMenuItem.text"));
         //settingsMenu
         this.settingsMenu = new Menu(Message.get("MainView.menuBar.settingsMenu.text"));
         this.globalSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.settingsMenu.globalSettingsMenuItem.text"));
         this.fragmentationSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.settingsMenu.fragmentationSettingsMenuItem.text"));
+        this.clusteringSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.settingsMenu.clusteringSettingsMenuItem.text"));
         //pipelineMenu
         this.pipelineMenu = new Menu(Message.get("MainView.menuBar.pipelineMenu.text"));
         this.pipelineSettingsMenuItem = new MenuItem(Message.get("MainView.menuBar.pipelineMenu.pipelineSettingsMenuItem.text"));
@@ -233,6 +254,8 @@ public class MainMenuBar extends MenuBar {
         this.settingsMenu.getItems().add(new SeparatorMenuItem());
         //fragmentationSettingsMenuItem
         this.settingsMenu.getItems().add(this.fragmentationSettingsMenuItem);
+        //clusteringSettingsMenuItem
+        this.settingsMenu.getItems().add(this.clusteringSettingsMenuItem);
         //</editor-fold>
         //<editor-fold desc="pipelineMenu" defaultstate="collapsed">
         this.getMenus().add(this.pipelineMenu);
@@ -274,6 +297,10 @@ public class MainMenuBar extends MenuBar {
         this.itemsExportMenu.getItems().add(this.itemsExportToCSVMenuItem);
         this.itemsExportMenu.getItems().add(this.itemsExportToPDFMenuItem);
         //</editor-fold>
+        //clusteringDataExportMenuItem
+        this.exportMenu.getItems().add(this.clusteringDataExportMenuItem);
+        this.exportMenu.getItems().add(this.diverseSubsetExportMenuItem);
+        this.exportMenu.getItems().add(this.trainTestSplitExportMenuItem);
     }
     //</editor-fold>
     //</editor-fold>
@@ -427,6 +454,46 @@ public class MainMenuBar extends MenuBar {
      */
     public MenuItem getFragmentationSettingsMenuItem() {
         return this.fragmentationSettingsMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getClusteringDataExportMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the dialog of the export of clustering data.
+     *
+     * @return the menu item that should open the dialog of the export of clustering data
+     */
+    public MenuItem getClusteringDataExportMenuItem() {
+        return this.clusteringDataExportMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getDiverseSubsetExportMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the dialog of the export of a diverse subset.
+     *
+     * @return the menu item that should open the dialog of the export of a diverse subset
+     */
+    public MenuItem getDiverseSubsetExportMenuItem() {
+        return this.diverseSubsetExportMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getTrainTestSplitExportMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the dialog of the export of a training/test split.
+     *
+     * @return the menu item that should open the dialog of the export of a training/test split
+     */
+    public MenuItem getTrainTestSplitExportMenuItem() {
+        return this.trainTestSplitExportMenuItem;
+    }
+    //</editor-fold>
+    //<editor-fold desc="getClusteringSettingsMenuItem" defaultstate="collapsed">
+    /**
+     * Returns the menu item that is supposed to open the clustering settings window.
+     *
+     * @return the menu item that should open the clustering settings window
+     */
+    public MenuItem getClusteringSettingsMenuItem() {
+        return this.clusteringSettingsMenuItem;
     }
     //</editor-fold>
     //<editor-fold desc="getPipelineSettingsMenuItem" defaultstate="collapsed">

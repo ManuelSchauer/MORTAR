@@ -43,5 +43,17 @@ public enum TabNames {
     /**
      * enum value for items tab.
      */
-    ITEMIZATION;
+    ITEMIZATION,
+    /**
+     * enum value for descriptors tab.
+     */
+    DESCRIPTORS,
+    /**
+     * enum value for clustering tabs.
+     */
+    CLUSTERING,
+    /**
+     * enum value for the tabs with the molecules of selected clusters.
+     */
+    CLUSTER_MOLECULES;
 }

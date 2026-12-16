@@ -30,6 +30,7 @@ import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 
 import javafx.collections.ListChangeListener;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -41,6 +42,9 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.control.skin.PaginationSkin;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
+
+import java.util.Objects;
 
 /**
  * Customized pagination skin to add first and last page button and a text field to jump to a page specified by the user.
@@ -72,6 +76,19 @@ public class CustomPaginationSkin extends PaginationSkin {
      * TextField to jump to a page specified by the user.
      */
     private TextField jumpToTextField;
+    /**
+     * Navigation area of the pagination below the page content; holds the control box and the page information.
+     */
+    private Region navigationRegion;
+    /**
+     * Page information of the navigation area (e.g. "1/117"), shown below the control box.
+     */
+    private Node pageInformationNode;
+    /**
+     * Fixed height of the navigation area, or Region.USE_COMPUTED_SIZE if the navigation area keeps its computed
+     * height.
+     */
+    private double navigationHeight = Region.USE_COMPUTED_SIZE;
     //</editor-fold>
     //
     /**
@@ -87,6 +104,40 @@ public class CustomPaginationSkin extends PaginationSkin {
     }
     //
     /**
+     * Fixes the height of the navigation area below the page content to the given value, so that the page content
+     * ends exactly where the navigation area begins, and centres the visible navigation (buttons and page information
+     * below them) vertically in it. Without a call of this method, the navigation area keeps its computed height.
+     *
+     * @param aHeight height of the navigation area, must be positive
+     * @throws IllegalArgumentException if the given height is not positive
+     */
+    public void setNavigationHeight(double aHeight) throws IllegalArgumentException {
+        if (!(aHeight > 0.0)) {
+            throw new IllegalArgumentException("aHeight must be positive but is " + aHeight);
+        }
+        this.navigationHeight = aHeight;
+        if (Objects.nonNull(this.navigationRegion)) {
+            this.navigationRegion.setMinHeight(aHeight);
+            this.navigationRegion.setPrefHeight(aHeight);
+            this.navigationRegion.setMaxHeight(aHeight);
+        }
+        this.getSkinnable().requestLayout();
+    }
+    //
+    /**
+     * {@inheritDoc}
+     * <br>If a fixed navigation height is set, the navigation area gets a top padding beforehand that centres its
+     * visible content vertically.
+     */
+    @Override
+    protected void layoutChildren(double x, double y, double w, double h) {
+        if (this.navigationHeight > 0.0 && Objects.nonNull(this.navigationRegion)) {
+            this.centreNavigationVertically();
+        }
+        super.layoutChildren(x, y, w, h);
+    }
+    //
+    /**
      * Adds new control elements and their functionality.
      */
     private void patchNavigation() {
@@ -96,6 +147,10 @@ public class CustomPaginationSkin extends PaginationSkin {
             return;
         }
         this.controlHBox = (HBox) tmpControl;
+        if (this.controlHBox.getParent() instanceof Region tmpNavigationRegion) {
+            this.navigationRegion = tmpNavigationRegion;
+        }
+        this.pageInformationNode = tmpPagination.lookup(".page-information");
 //        prev = (Button) controlBox.getChildren().get(0);
         this.nextButton = (Button) this.controlHBox.getChildren().getLast();
         this.firstButton = new Button(Message.get("CustomPaginationSkin.controlBox.firstButton.text"));
@@ -159,5 +214,27 @@ public class CustomPaginationSkin extends PaginationSkin {
         this.controlHBox.getChildren().addFirst(this.firstButton);
         this.controlHBox.getChildren().add(this.lastButton);
         this.controlHBox.getChildren().add(this.jumpToTextField);
+    }
+    //
+    /**
+     * Sets the top padding of the navigation area so that its visible content is centred vertically in the fixed
+     * navigation height. The navigation area places the control box at its top padding and the page information
+     * directly below the control box (default page information alignment). The visible content starts below the top
+     * padding of the control box (empty space above the buttons set by the default stylesheet) and ends with the
+     * page information, if it is visible.
+     */
+    private void centreNavigationVertically() {
+        double tmpControlBoxHeight = this.controlHBox.prefHeight(-1);
+        double tmpControlBoxTopInset = this.controlHBox.getInsets().getTop();
+        double tmpPageInformationHeight = 0.0;
+        if (Objects.nonNull(this.pageInformationNode) && this.pageInformationNode.isVisible()) {
+            tmpPageInformationHeight = this.pageInformationNode.prefHeight(-1);
+        }
+        double tmpVisibleContentHeight = tmpControlBoxHeight - tmpControlBoxTopInset + tmpPageInformationHeight;
+        double tmpTopPadding = Math.max(0.0, (this.navigationHeight - tmpVisibleContentHeight) / 2.0 - tmpControlBoxTopInset);
+        Insets tmpPadding = new Insets(tmpTopPadding, 0.0, 0.0, 0.0);
+        if (!tmpPadding.equals(this.navigationRegion.getPadding())) {
+            this.navigationRegion.setPadding(tmpPadding);
+        }
     }
 }

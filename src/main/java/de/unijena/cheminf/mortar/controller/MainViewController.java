@@ -36,6 +36,7 @@ import de.unijena.cheminf.mortar.gui.views.ItemizationDataTableView;
 import de.unijena.cheminf.mortar.gui.views.MainView;
 import de.unijena.cheminf.mortar.gui.views.MoleculesDataTableView;
 import de.unijena.cheminf.mortar.message.Message;
+import de.unijena.cheminf.mortar.model.clustering.ClusteringService;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.fragmentation.FragmentationService;
@@ -60,8 +61,6 @@ import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
 import javafx.event.EventHandler;
 import javafx.event.EventType;
-import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -142,6 +141,14 @@ public class MainViewController {
      * ViewToolsManager.
      */
     private final ViewToolsManager viewToolsManager;
+    /**
+     * ClusteringService.
+     */
+    private final ClusteringService clusteringService;
+    /**
+     * Controller of the clustering part of the main view (descriptor calculation and descriptors tab).
+     */
+    private final ClusteringViewController clusteringViewController;
     /**
      * Button to start single algorithm fragmentation.
      */
@@ -248,6 +255,8 @@ public class MainViewController {
         this.fragmentationService.reloadActiveFragmenterAndPipeline();
         this.viewToolsManager = new ViewToolsManager(this.configuration, this.settingsContainer);
         this.viewToolsManager.reloadViewToolsSettings();
+        this.clusteringService = new ClusteringService();
+        this.clusteringService.reloadSettings();
         //<editor-fold desc="show MainView inside primaryStage" defaultstate="collapsed">
         this.mainTabPane = new TabPane();
         this.mainView.getMainCenterPane().getChildren().add(this.mainTabPane);
@@ -269,6 +278,9 @@ public class MainViewController {
         this.isExportRunningProperty = new SimpleBooleanProperty(false);
         this.mapOfFragmentDataModelLists = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(5));
         this.threadList = new CopyOnWriteArrayList<>();
+        this.clusteringViewController = new ClusteringViewController(this.primaryStage, this.mainTabPane, this.settingsContainer,
+                this.clusteringService, this.configuration, this::updateStatusBar,
+                aText -> this.mainView.getStatusBar().getStatusLabel().setText(aText), this.viewToolsManager);
         this.addListener();
         this.primaryStage.show();
     }
@@ -325,10 +337,36 @@ public class MainViewController {
         this.mainView.getMainMenuBar().getItemsExportToPDFMenuItem().addEventHandler(
                 EventType.ROOT,
                 anEvent -> this.exportFile(Exporter.ExportTypes.ITEM_PDF_FILE));
+        //clustering data: enabled while there is a descriptors or clustering tab, which also enables the export menu
+        this.mainView.getMainMenuBar().getClusteringDataExportMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openClusteringDataExportView());
+        this.mainView.getMainMenuBar().getClusteringDataExportMenuItem().disableProperty().bind(
+                this.clusteringViewController.hasExportableDataProperty().not());
+        //diverse subset and train/test split: enabled while there is a clustering tab
+        this.mainView.getMainMenuBar().getDiverseSubsetExportMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openDiverseSubsetExportView());
+        this.mainView.getMainMenuBar().getDiverseSubsetExportMenuItem().disableProperty().bind(
+                this.clusteringViewController.hasClusteringDataProperty().not());
+        this.mainView.getMainMenuBar().getTrainTestSplitExportMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openTrainTestSplitExportView());
+        this.mainView.getMainMenuBar().getTrainTestSplitExportMenuItem().disableProperty().bind(
+                this.clusteringViewController.hasClusteringDataProperty().not());
+        this.clusteringViewController.hasExportableDataProperty().addListener((anObservable, anOldValue, aNewValue) -> {
+            if (aNewValue) {
+                this.mainView.getMainMenuBar().getExportMenu().setDisable(false);
+            }
+        });
         //</editor-fold>
         this.mainView.getMainMenuBar().getFragmentationSettingsMenuItem().addEventHandler(
                 EventType.ROOT,
                 anEvent -> this.openFragmentationSettingsView()
+        );
+        this.mainView.getMainMenuBar().getClusteringSettingsMenuItem().addEventHandler(
+                EventType.ROOT,
+                anEvent -> this.clusteringViewController.openClusteringSettingsView()
         );
         this.mainView.getMainMenuBar().getGlobalSettingsMenuItem().addEventHandler(
                 EventType.ROOT,
@@ -352,6 +390,9 @@ public class MainViewController {
                     } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.ITEMIZATION.toString())) {
                         //should not happen, since menu item should be disabled if items tab is active
                         throw new IllegalStateException();
+                    } else if (this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.CLUSTERING.toString())
+                            || this.mainTabPane.getSelectionModel().getSelectedItem().getId().equals(TabNames.CLUSTER_MOLECULES.toString())) {
+                        this.clusteringViewController.openRepresentativesOverviewOfSelectedTab();
                     }
                 }
         );
@@ -384,8 +425,11 @@ public class MainViewController {
             if (newValue == null) {
                 return;
             }
-            this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(newValue.getId().equals(TabNames.MOLECULES.toString()));
-            this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(newValue.getId().equals(TabNames.ITEMIZATION.toString()));
+            this.mainView.getMainMenuBar().getHistogramViewerMenuItem().setDisable(newValue.getId().equals(TabNames.MOLECULES.toString())
+                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()) || newValue.getId().equals(TabNames.CLUSTERING.toString())
+                    || newValue.getId().equals(TabNames.CLUSTER_MOLECULES.toString()));
+            this.mainView.getMainMenuBar().getOverviewViewMenuItem().setDisable(newValue.getId().equals(TabNames.ITEMIZATION.toString())
+                    || newValue.getId().equals(TabNames.DESCRIPTORS.toString()));
         }));
         this.mainView.getMainCenterPane().setOnDragOver(aDragEvent -> {
             if (aDragEvent.getGestureSource() != this.mainView.getMainCenterPane() && aDragEvent.getDragboard().hasFiles()){
@@ -425,9 +469,12 @@ public class MainViewController {
         this.viewToolsManager.persistViewToolsSettings();
         this.fragmentationService.persistFragmenterSettings();
         this.fragmentationService.persistSelectedFragmenterAndPipeline();
+        this.clusteringService.persistSettings();
         if (this.isFragmentationRunning) {
             this.interruptFragmentation();
         }
+        this.clusteringViewController.cancelJob();
+        this.clusteringViewController.cancelExportsAndWait();
         MainViewController.LOGGER.info(BasicDefinitions.MORTAR_SESSION_END);
         Platform.exit();
         System.exit(aStatus);
@@ -447,6 +494,11 @@ public class MainViewController {
                     Message.get("MainViewController.Warning.FragmentationRunning.Title"),
                     Message.get("MainViewController.Warning.FragmentationRunning.Header"),
                     Message.get("MainViewController.Warning.FragmentationRunning.Content"));
+        } else if (this.clusteringViewController.isJobRunning()) {
+            tmpConfirmationResult = GuiUtil.guiConfirmationAlert(
+                    Message.get("MainViewController.Warning.ClusteringJobRunning.Title"),
+                    Message.get("MainViewController.Warning.ClusteringJobRunning.Header"),
+                    Message.get("MainViewController.Warning.ClusteringJobRunning.Content"));
         } else {
             tmpConfirmationResult = GuiUtil.guiConfirmationAlert(
                     Message.get("MainViewController.Warning.DataLoss.Title"),
@@ -818,7 +870,7 @@ public class MainViewController {
      */
     private void openPipelineSettingsView() {
         PipelineSettingsViewController tmpPipelineSettingsViewController =
-                new PipelineSettingsViewController(this.primaryStage, this.fragmentationService, !this.moleculeDataModelList.isEmpty(), this.isFragmentationRunning, this.configuration);
+                new PipelineSettingsViewController(this.primaryStage, this.fragmentationService, !this.moleculeDataModelList.isEmpty(), this.isFragmentationRunning || this.clusteringViewController.isJobRunning(), this.configuration);
         if (tmpPipelineSettingsViewController.isFragmentationStarted()) {
             this.startFragmentation(tmpPipelineSettingsViewController.isFragmentationStarted());
         }
@@ -1016,10 +1068,6 @@ public class MainViewController {
         Pagination tmpPagination = this.createPaginationWithSuitablePageCount(this.moleculeDataModelList.size());
         tmpPagination.setPageFactory(pageIndex -> this.moleculesDataTableView.createMoleculeTableViewPage(pageIndex, this.settingsContainer));
         tmpMoleculesTab.addPaginationToGridPane(tmpPagination);
-        HBox tmpFragmentationButtonsHBox = new HBox();
-        tmpFragmentationButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE));
-        tmpFragmentationButtonsHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpFragmentationButtonsHBox.setAlignment(Pos.CENTER_LEFT);
         ComboBox<String> tmpFragmentationAlgorithmComboBox = new ComboBox<>();
         for (IMoleculeFragmenter tmpFragmenter : this.fragmentationService.getFragmenters()) {
             tmpFragmentationAlgorithmComboBox.getItems().add(tmpFragmenter.getFragmentationAlgorithmDisplayName());
@@ -1041,7 +1089,7 @@ public class MainViewController {
                 this.fragmentationService.setSelectedFragmenter(aNewValue);
             }
         });
-        tmpFragmentationButtonsHBox.getChildren().add(tmpFragmentationAlgorithmComboBox);
+        tmpMoleculesTab.addNodeToFirstActionRow(tmpFragmentationAlgorithmComboBox);
         this.fragmentationButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.fragmentButton.text"));
         Tooltip tmpTooltip = GuiUtil.createTooltip("");
         tmpTooltip.textProperty().bind(Bindings.format(Message.get("MainTabPane.moleculesTab.fragmentButton.tooltip"), this.fragmentationService.selectedFragmenterDisplayNameProperty()));
@@ -1050,7 +1098,7 @@ public class MainViewController {
         this.fragmentationButton.setDisable(this.isFragmentationRunning);
         //the algorithm must not be changed while a fragmentation is running, the box would name the wrong algorithm
         tmpFragmentationAlgorithmComboBox.disableProperty().bind(this.fragmentationButton.disableProperty());
-        tmpFragmentationButtonsHBox.getChildren().add(this.fragmentationButton);
+        tmpMoleculesTab.addNodeToFirstActionRow(this.fragmentationButton);
         this.cancelFragmentationButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.moleculesTab.cancelFragmentationButton.text"));
         this.cancelFragmentationButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.moleculesTab.cancelFragmentationButton.tooltip")));
         this.cancelFragmentationButton.setVisible(false);
@@ -1059,19 +1107,14 @@ public class MainViewController {
         this.cancelFragmentationButton.managedProperty().bind(this.cancelFragmentationButton.visibleProperty());
         this.fragmentationButton.visibleProperty().bind(this.cancelFragmentationButton.visibleProperty().not());
         this.fragmentationButton.managedProperty().bind(this.fragmentationButton.visibleProperty());
-        tmpFragmentationButtonsHBox.getChildren().add(this.cancelFragmentationButton);
-        tmpMoleculesTab.addNodeToGridPane(tmpFragmentationButtonsHBox, 0, 1, 1, 1);
+        tmpMoleculesTab.addNodeToFirstActionRow(this.cancelFragmentationButton);
+        this.clusteringViewController.addMoleculesTabButtons(tmpMoleculesTab, this.moleculeDataModelList, this.fragmentationButton,
+                this.cancelFragmentationButton, aMoleculeList -> this.startFragmentation(false, aMoleculeList));
         this.fragmentationButton.setOnAction(event -> this.startFragmentation());
         this.cancelFragmentationButton.setOnAction(event -> this.interruptFragmentation());
-        HBox tmpViewButtonsHBox = new HBox();
-        tmpViewButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE));
-        tmpViewButtonsHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpViewButtonsHBox.setAlignment(Pos.CENTER_RIGHT);
-        tmpViewButtonsHBox.setMaxWidth(GuiDefinitions.GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH);
         Button tmpOpenOverviewViewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showOverviewViewButton.text"));
         tmpOpenOverviewViewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainView.showOverviewViewButton.tooltip")));
-        tmpViewButtonsHBox.getChildren().add(tmpOpenOverviewViewButton);
-        tmpMoleculesTab.addNodeToGridPane(tmpViewButtonsHBox, 2, 1, 1, 1);
+        tmpMoleculesTab.addNodeToViewButtonRow(tmpOpenOverviewViewButton);
         tmpOpenOverviewViewButton.setOnAction(event -> this.openOverviewView(OverviewViewController.DataSources.MOLECULES_TAB));
         this.moleculesDataTableView.addTableViewHeightListener(this.settingsContainer);
         this.moleculesDataTableView.getCopyMenuItem().setOnAction(event -> GuiUtil.copySelectedTableViewCellsToClipboard(this.moleculesDataTableView));
@@ -1195,9 +1238,19 @@ public class MainViewController {
      * Starts fragmentation task and opens fragment and itemization tabs.
      */
     private void startFragmentation(boolean isPipelining) {
+        this.startFragmentation(isPipelining, this.moleculeDataModelList);
+    }
+    //
+    /**
+     * Starts fragmentation task for the selected molecules of the given list and opens fragment and itemization tabs.
+     *
+     * @param isPipelining true for the pipeline fragmentation
+     * @param aMoleculeList molecules whose selected ones are fragmented, e.g. all molecules or those of selected clusters
+     */
+    private void startFragmentation(boolean isPipelining, List<MoleculeDataModel> aMoleculeList) {
         long tmpStartTime = System.nanoTime();
         MainViewController.LOGGER.info("Start of method startFragmentation");
-        List<MoleculeDataModel> tmpSelectedMolecules = this.moleculeDataModelList.stream().filter(MoleculeDataModel::isSelected).toList();
+        List<MoleculeDataModel> tmpSelectedMolecules = aMoleculeList.stream().filter(MoleculeDataModel::isSelected).toList();
         int tmpNumberOfCores = this.settingsContainer.getNumberOfTasksForFragmentationSetting();
         boolean tmpIsKeepLastFragmentSetting = this.settingsContainer.isKeepLastFragmentSetting();
         boolean tmpIsStereoChemRegarded = this.settingsContainer.getRegardStereochemistrySetting();
@@ -1337,28 +1390,21 @@ public class MainViewController {
         Button tmpCancelExportButton = GuiUtil.getButtonOfStandardSize(Message.get("MainTabPane.fragments.buttonCancelExport.txt"));
         tmpCancelExportButton.setTooltip(GuiUtil.createTooltip(Message.get("MainTabPane.fragments.buttonCancelExport.tooltip")));
         tmpCancelExportButton.visibleProperty().bind(this.isExportRunningProperty);
-        HBox tmpExportButtonsHBox = new HBox();
-        tmpExportButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE));
-        tmpExportButtonsHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpExportButtonsHBox.setAlignment(Pos.CENTER_LEFT);
-        tmpExportButtonsHBox.getChildren().addAll(tmpExportCsvButton, tmpExportPdfButton, tmpCancelExportButton);
-        tmpFragmentsTab.addNodeToGridPane(tmpExportButtonsHBox, 0, 1, 1, 1);
+        tmpFragmentsTab.addNodeToFirstActionRow(tmpExportCsvButton);
+        tmpFragmentsTab.addNodeToFirstActionRow(tmpExportPdfButton);
+        tmpFragmentsTab.addNodeToFirstActionRow(tmpCancelExportButton);
         tmpExportPdfButton.setOnAction(event -> this.exportFile(Exporter.ExportTypes.FRAGMENT_PDF_FILE));
         tmpExportCsvButton.setOnAction(event -> this.exportFile(Exporter.ExportTypes.FRAGMENT_CSV_FILE));
         tmpCancelExportButton.setOnAction(event -> this.interruptExport());
-        HBox tmpViewButtonsHBox = new HBox();
-        tmpViewButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE));
-        tmpViewButtonsHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpViewButtonsHBox.setAlignment(Pos.CENTER_RIGHT);
-        tmpViewButtonsHBox.setMaxWidth(GuiDefinitions.GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH);
         Button tmpOpenOverviewViewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showOverviewViewButton.text"));
         tmpOpenOverviewViewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainView.showOverviewViewButton.tooltip")));
         Button tmpOpenHistogramViewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showHistogramViewButton.text"));
         tmpOpenHistogramViewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainView.showHistogramViewButton.tooltip")));
-        tmpViewButtonsHBox.getChildren().addAll(tmpOpenOverviewViewButton, tmpOpenHistogramViewButton);
-        tmpFragmentsTab.addNodeToGridPane(tmpViewButtonsHBox, 2, 1, 1, 1);
+        tmpFragmentsTab.addNodeToViewButtonRow(tmpOpenOverviewViewButton);
+        tmpFragmentsTab.addNodeToViewButtonRow(tmpOpenHistogramViewButton);
         tmpOpenOverviewViewButton.setOnAction(event -> this.openOverviewView(OverviewViewController.DataSources.FRAGMENTS_TAB));
         tmpOpenHistogramViewButton.setOnAction(event -> this.openHistogramView());
+        this.clusteringViewController.addFragmentationTabButtons(tmpFragmentsTab, aFragmentationName, this.moleculeDataModelList);
         if (tmpList.isEmpty()) {
             tmpOpenOverviewViewButton.setDisable(true);
             tmpOpenHistogramViewButton.setDisable(true);
@@ -1409,22 +1455,14 @@ public class MainViewController {
         tmpItemizationExportCsvButton.setOnAction(event -> this.exportFile(Exporter.ExportTypes.ITEM_CSV_FILE));
         tmpItemizationTabExportPDfButton.setOnAction(event -> this.exportFile(Exporter.ExportTypes.ITEM_PDF_FILE));
         tmpCancelExportButton.setOnAction(event -> this.interruptExport());
-        HBox tmpExportButtonsHBox = new HBox();
-        tmpExportButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE));
-        tmpExportButtonsHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpExportButtonsHBox.setAlignment(Pos.CENTER_LEFT);
-        tmpExportButtonsHBox.getChildren().addAll(tmpItemizationExportCsvButton, tmpItemizationTabExportPDfButton, tmpCancelExportButton);
-        tmpItemizationTab.addNodeToGridPane(tmpExportButtonsHBox, 0, 1, 1, 1);
-        HBox tmpViewButtonsHBox = new HBox();
-        tmpViewButtonsHBox.setPadding(new Insets(GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE, GuiDefinitions.GUI_INSETS_VALUE));
-        tmpViewButtonsHBox.setSpacing(GuiDefinitions.GUI_SPACING_VALUE);
-        tmpViewButtonsHBox.setAlignment(Pos.CENTER_RIGHT);
-        tmpViewButtonsHBox.setMaxWidth(GuiDefinitions.GUI_GRIDPANE_FOR_NODE_ALIGNMENT_THIRD_COL_WIDTH);
+        tmpItemizationTab.addNodeToFirstActionRow(tmpItemizationExportCsvButton);
+        tmpItemizationTab.addNodeToFirstActionRow(tmpItemizationTabExportPDfButton);
+        tmpItemizationTab.addNodeToFirstActionRow(tmpCancelExportButton);
         Button tmpOpenHistogramViewButton = GuiUtil.getButtonOfStandardSize(Message.get("MainView.showHistogramViewButton.text"));
         tmpOpenHistogramViewButton.setTooltip(GuiUtil.createTooltip(Message.get("MainView.showHistogramViewButton.tooltip")));
-        tmpViewButtonsHBox.getChildren().add(tmpOpenHistogramViewButton);
-        tmpItemizationTab.addNodeToGridPane(tmpViewButtonsHBox, 2, 1, 1, 1);
+        tmpItemizationTab.addNodeToViewButtonRow(tmpOpenHistogramViewButton);
         tmpOpenHistogramViewButton.setOnAction(event -> this.openHistogramView());
+        this.clusteringViewController.addFragmentationTabButtons(tmpItemizationTab, aFragmentationName, this.moleculeDataModelList);
         int tmpRowsPerPage = this.settingsContainer.getRowsPerPageSetting();
         tmpItemizationDataTableView.setOnSort((EventHandler<SortEvent<TableView>>) event -> GuiUtil.sortTableViewGlobally(event, tmpPagination, tmpRowsPerPage));
         tmpItemizationDataTableView.widthProperty().addListener((observable, oldValue, newValue) -> {
@@ -1453,6 +1491,7 @@ public class MainViewController {
      * start-up, since it would otherwise still name the previously imported file.
      */
     private void clearGuiAndCollections() {
+        this.clusteringViewController.reset();
         this.moleculeDataModelList.clear();
         this.mapOfFragmentDataModelLists.clear();
         this.moleculesDataTableView = null;
@@ -1523,6 +1562,8 @@ public class MainViewController {
             case FRAGMENTATION_THREAD -> Message.get("Status.running");
             case IMPORT_THREAD -> Message.get("Status.importing");
             case EXPORT_THREAD -> Message.get("Status.exporting");
+            case FEATURE_CALCULATION_THREAD -> Message.get("Status.calculatingDescriptors");
+            case CLUSTERING_THREAD -> Message.get("Status.clustering");
             default -> "Could not find message";
         };
     }
@@ -1544,7 +1585,15 @@ public class MainViewController {
         /**
          * enum value for export thread
          */
-        EXPORT_THREAD("Export_Thread");
+        EXPORT_THREAD("Export_Thread"),
+        /**
+         * enum value for the thread of the feature (descriptor) calculation
+         */
+        FEATURE_CALCULATION_THREAD("Feature_Calculation_Thread"),
+        /**
+         * enum value for the thread of a clustering or of a step of a clustering
+         */
+        CLUSTERING_THREAD("Clustering_Thread");
 
         private final String threadName;
 
