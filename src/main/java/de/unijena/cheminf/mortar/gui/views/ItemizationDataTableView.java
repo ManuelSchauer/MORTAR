@@ -75,28 +75,30 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
     //<editor-fold desc="private static final class constants" defaultstate="collapsed">
     /**
      * Height of the header bar above fragments with a display label that marks the group of the fragment, e.g. the
-     * substructures matched by the same SMARTS pattern.
+     * substructures matched by the same SMARTS pattern. Also used by {@link FragmentsDataTableView}.
      */
-    private static final double GROUP_HEADER_HEIGHT = 20.0;
+    static final double GROUP_HEADER_HEIGHT = 20.0;
     /**
      * Style of the header bar marking a fragment group, similar to a table column header. The border widths are
-     * appended depending on the position of the cell in the group.
+     * appended depending on the position of the cell in the group. Also used by {@link FragmentsDataTableView}.
      */
-    private static final String GROUP_HEADER_STYLE = "-fx-background-color: linear-gradient(#f4f4f4, #e2e2e2);"
+    static final String GROUP_HEADER_STYLE = "-fx-background-color: linear-gradient(#f4f4f4, #e2e2e2);"
             + " -fx-border-color: #c8c8c8; -fx-font-size: 11px; -fx-padding: 0 0 0 6;"
             //the text fill is set explicitly because selected table cells would otherwise turn the label text white
             + " -fx-text-fill: black;";
     /**
-     * Horizontal distance between the header bars of two neighbouring fragment groups.
+     * Horizontal distance between the header bars of two neighbouring fragment groups. Also used by
+     * {@link FragmentsDataTableView}.
      */
-    private static final double GROUP_HEADER_GAP = 3.0;
+    static final double GROUP_HEADER_GAP = 3.0;
     /**
      * Style of the fragment cells if fragments with display labels are shown. The cell padding is removed and only the
      * right border (the vertical grid line) is kept, so the cell content starts directly at the left cell border. The
      * content is as wide as the whole cell and covers the grid line in the header area, so that the header bar of a
-     * group is continuous over all its cells while the grid lines remain visible below it.
+     * group is continuous over all its cells while the grid lines remain visible below it. Also used by
+     * {@link FragmentsDataTableView}.
      */
-    private static final String LABELLED_FRAGMENT_CELL_STYLE = "-fx-alignment: TOP_LEFT; -fx-padding: 0;"
+    static final String LABELLED_FRAGMENT_CELL_STYLE = "-fx-alignment: TOP_LEFT; -fx-padding: 0;"
             + " -fx-border-width: 0 1 0 0;";
     //</editor-fold>
     //

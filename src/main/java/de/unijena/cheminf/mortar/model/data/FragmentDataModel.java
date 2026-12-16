@@ -330,6 +330,25 @@ public class FragmentDataModel extends MoleculeDataModel {
             return new ImageView(DepictionUtil.depictErrorImage(aCDKException.getMessage(), (int) aWidth, (int) aHeight));
         }
     }
+    //
+    /**
+     * Creates and returns an ImageView of this fragment as 2D structure of the given size, depicted like
+     * {@link #getStructure()}. Mainly used for fragments in the fragments tab that are displayed below a header bar with
+     * their display label.
+     *
+     * @param aWidth image width
+     * @param aHeight image height
+     * @return ImageView of the structure
+     */
+    public ImageView getStructure(double aWidth, double aHeight) {
+        try {
+            IAtomContainer tmpAtomContainer = this.getAtomContainer();
+            return new ImageView(DepictionUtil.depictImageWithTransparentBackground(tmpAtomContainer, 1, aWidth, aHeight, false));
+        } catch (CDKException aCDKException) {
+            FragmentDataModel.LOGGER.log(Level.SEVERE, aCDKException.toString(), aCDKException);
+            return new ImageView(DepictionUtil.depictErrorImage(aCDKException.getMessage(), (int) aWidth, (int) aHeight));
+        }
+    }
     //</editor-fold>
     //
     //<editor-fold desc="public properties get" defaultstate="collapsed">

@@ -28,12 +28,15 @@ package de.unijena.cheminf.mortar.model.fragmentation;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.BiosynfoniFragmenter;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ErtlFunctionalGroupsFinderFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.IMoleculeFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.SugarRemovalUtilityFragmenter;
+import de.unijena.cheminf.mortar.model.util.CollectionUtil;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -41,7 +44,7 @@ import java.util.Map;
 
 /**
  * Class to test the correct working of {@link FragmentationService}, currently the collection of the fragment display
- * labels in single fragmentations.
+ * labels in single fragmentations and that they are not collected in pipeline fragmentations.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -86,6 +89,72 @@ class FragmentationServiceTest {
         for (FragmentDataModel tmpFragment : tmpFragments.values()) {
             Assertions.assertNotNull(tmpFragment.getDisplayLabelText(), tmpFragment.getUniqueSmiles());
         }
+        //the fragments tab shows the display labels of these fragments
+        Assertions.assertTrue(CollectionUtil.containsFragmentsWithDisplayLabels(new ArrayList<>(tmpFragments.values())));
+    }
+    //
+    /**
+     * Tests that a single fragmentation with a fragmenter that does not provide display labels, here the Ertl
+     * fragmenter, results in fragments without display labels, so that the fragments tab shows no labels.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    void noDisplayLabelsWithoutLabellingFragmenterTest() throws Exception {
+        Map<String, FragmentDataModel> tmpFragments = FragmentationServiceTest.fragment(
+                new ErtlFunctionalGroupsFinderFragmenter().getFragmentationAlgorithmDisplayName(), new HashMap<>());
+        Assertions.assertFalse(tmpFragments.isEmpty());
+        for (FragmentDataModel tmpFragment : tmpFragments.values()) {
+            Assertions.assertNull(tmpFragment.getDisplayLabelText(), tmpFragment.getUniqueSmiles());
+        }
+        Assertions.assertFalse(CollectionUtil.containsFragmentsWithDisplayLabels(new ArrayList<>(tmpFragments.values())));
+    }
+    //
+    /**
+     * Tests that pipeline fragmentations do not collect display labels, also if the pipeline contains the Biosynfoni
+     * fragmenter, at its start or its end, in both pipeline modes, so that the fragments tab of a pipeline shows no
+     * labels. The intermediate fragments of the molecules are checked as well.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    void noDisplayLabelsInPipelinesTest() throws Exception {
+        FragmentationService tmpService = new FragmentationService();
+        String[][] tmpPipelines = {
+                {BiosynfoniFragmenter.ALGORITHM_NAME},
+                {BiosynfoniFragmenter.ALGORITHM_NAME, ErtlFunctionalGroupsFinderFragmenter.ALGORITHM_NAME},
+                {ErtlFunctionalGroupsFinderFragmenter.ALGORITHM_NAME, BiosynfoniFragmenter.ALGORITHM_NAME}};
+        int tmpPipelineCounter = 0;
+        for (String[] tmpAlgorithmNames : tmpPipelines) {
+            for (boolean tmpIsMolByMol : new boolean[] {false, true}) {
+                IMoleculeFragmenter[] tmpFragmenters = new IMoleculeFragmenter[tmpAlgorithmNames.length];
+                for (int i = 0; i < tmpAlgorithmNames.length; i++) {
+                    tmpFragmenters[i] = FragmentationServiceTest.fragmenterCopy(tmpService, tmpAlgorithmNames[i]);
+                }
+                tmpService.setPipelineFragmenter(tmpFragmenters);
+                tmpService.setPipeliningFragmentationName("LabelPipeline" + tmpPipelineCounter++);
+                MoleculeDataModel tmpMolecule = new MoleculeDataModel(FragmentationServiceTest.TEST_MOLECULE_SMILES,
+                        "CNP0151033", new HashMap<>());
+                if (tmpIsMolByMol) {
+                    tmpService.startPipelineFragmentationMolByMol(List.of(tmpMolecule), 1, false);
+                } else {
+                    tmpService.startPipelineFragmentation(List.of(tmpMolecule), 1, false, false);
+                }
+                String tmpMessage = String.join(" -> ", tmpAlgorithmNames) + (tmpIsMolByMol ? " (mol by mol)" : "");
+                Assertions.assertFalse(tmpService.getFragments().isEmpty(), tmpMessage);
+                for (FragmentDataModel tmpFragment : tmpService.getFragments().values()) {
+                    Assertions.assertNull(tmpFragment.getDisplayLabelText(), tmpMessage + ": " + tmpFragment.getUniqueSmiles());
+                }
+                for (List<FragmentDataModel> tmpFragmentList : tmpMolecule.getAllFragments().values()) {
+                    for (FragmentDataModel tmpFragment : tmpFragmentList) {
+                        Assertions.assertNull(tmpFragment.getDisplayLabelText(), tmpMessage + ": " + tmpFragment.getUniqueSmiles());
+                        Assertions.assertNull(tmpFragment.getDisplayLabelText(tmpMolecule), tmpMessage + ": " + tmpFragment.getUniqueSmiles());
+                    }
+                }
+                Assertions.assertFalse(CollectionUtil.containsFragmentsWithDisplayLabels(
+                        new ArrayList<>(tmpService.getFragments().values())), tmpMessage);
+            }
+        }
     }
     //
     /**
@@ -127,5 +196,21 @@ class FragmentationServiceTest {
         MoleculeDataModel tmpMolecule = new MoleculeDataModel(FragmentationServiceTest.TEST_MOLECULE_SMILES, "CNP0151033", aPropertyMap);
         tmpService.startSingleFragmentation(List.of(tmpMolecule), 1, false);
         return tmpService.getFragments();
+    }
+    //
+    /**
+     * Returns a copy of the registered fragmenter with the given algorithm name.
+     *
+     * @param aService service whose registered fragmenters are searched
+     * @param anAlgorithmName algorithm name of the fragmenter
+     * @return copy of the fragmenter
+     */
+    private static IMoleculeFragmenter fragmenterCopy(FragmentationService aService, String anAlgorithmName) {
+        for (IMoleculeFragmenter tmpFragmenter : aService.getFragmenters()) {
+            if (tmpFragmenter.getFragmentationAlgorithmName().equals(anAlgorithmName)) {
+                return tmpFragmenter.copy();
+            }
+        }
+        throw new IllegalStateException("No fragmenter is registered under the algorithm name " + anAlgorithmName);
     }
 }

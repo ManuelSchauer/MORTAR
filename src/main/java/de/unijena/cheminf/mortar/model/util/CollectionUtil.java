@@ -84,6 +84,23 @@ public final class CollectionUtil {
     }
     //
     /**
+     * Returns true if at least one element of the given list is a fragment with a display label (see
+     * {@link FragmentDataModel#getDisplayLabelText()}). Display labels are only collected in single fragmentations with
+     * a fragmenter that provides them, e.g. Biosynfoni, and never in pipeline fragmentations.
+     *
+     * @param aList list of fragments, given as molecule data models as in the fragments tab
+     * @return true if a fragment of the list has a display label
+     */
+    public static boolean containsFragmentsWithDisplayLabels(List<? extends MoleculeDataModel> aList) {
+        for (MoleculeDataModel tmpMolecule : aList) {
+            if (tmpMolecule instanceof FragmentDataModel tmpFragment && tmpFragment.getDisplayLabelText() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+    //
+    /**
      * Sorts a given list of Molecule-/FragmentDataModel objects according to the specified property and
      * the sort type specified by a Boolean. If true, the list is sorted in ascending order,
      * otherwise in descending order.

@@ -82,4 +82,21 @@ public class CollectionUtilTest {
         Assertions.assertEquals(List.of("C=C", "CC", "CCO", "CC=O", "C", "N"),
                 tmpList.stream().map(FragmentDataModel::getUniqueSmiles).toList());
     }
+    //
+    /**
+     * Tests that a list is only found to contain fragments with display labels if one of its fragments has a display
+     * label, and that molecules that are no fragments are ignored.
+     */
+    @Test
+    public void containsFragmentsWithDisplayLabelsTest() {
+        List<MoleculeDataModel> tmpList = new ArrayList<>();
+        Assertions.assertFalse(CollectionUtil.containsFragmentsWithDisplayLabels(tmpList));
+        tmpList.add(new MoleculeDataModel("CCCO", "Molecule", new HashMap<>()));
+        tmpList.add(new FragmentDataModel("CC", null, new HashMap<>()));
+        Assertions.assertFalse(CollectionUtil.containsFragmentsWithDisplayLabels(tmpList));
+        FragmentDataModel tmpLabelledFragment = new FragmentDataModel("CCO", null, new HashMap<>());
+        tmpLabelledFragment.addDisplayLabels(new MoleculeDataModel("CCCO", "Parent", new HashMap<>()), Map.of("Ethyl", 1));
+        tmpList.add(tmpLabelledFragment);
+        Assertions.assertTrue(CollectionUtil.containsFragmentsWithDisplayLabels(tmpList));
+    }
 }
