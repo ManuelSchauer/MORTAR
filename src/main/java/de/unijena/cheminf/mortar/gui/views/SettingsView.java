@@ -101,6 +101,15 @@ public class SettingsView extends AnchorPane {
      * The height of the header bar above a section of settings.
      */
     public static final double SECTION_HEADER_HEIGHT = 36.0;
+    /**
+     * Extent of every tab head along the side of the tab pane (on screen: height), enough for a one-line tab title.
+     */
+    public static final double TAB_HEAD_LENGTH = 40.0;
+    /**
+     * Extent of every tab head perpendicular to the side of the tab pane (on screen: width), enough for the tab titles;
+     * longer titles are shortened with an ellipsis.
+     */
+    public static final double TAB_HEAD_THICKNESS = 150.0;
     //</editor-fold>
     //
     //<editor-fold desc="private class variables" defaultstate="collapsed">
@@ -130,6 +139,12 @@ public class SettingsView extends AnchorPane {
         this.tabPane =  new TabPane();
         this.selectionModel = this.tabPane.getSelectionModel();
         this.tabPane.setSide(Side.LEFT);
+        //all tab heads get the same size, just large enough for a one-line tab title (for tabs on the left side, the tab
+        // width is the extent along the side, i.e. the height on screen, and the tab height is the width on screen)
+        this.tabPane.setTabMinWidth(SettingsView.TAB_HEAD_LENGTH);
+        this.tabPane.setTabMaxWidth(SettingsView.TAB_HEAD_LENGTH);
+        this.tabPane.setTabMinHeight(SettingsView.TAB_HEAD_THICKNESS);
+        this.tabPane.setTabMaxHeight(SettingsView.TAB_HEAD_THICKNESS);
         this.borderPane.setCenter(this.tabPane);
         //buttons
         this.hBoxButtonsHBox = new HBox();
@@ -201,9 +216,11 @@ public class SettingsView extends AnchorPane {
         tmpTab.setClosable(false);
         tmpTab.setId(aLabel);
         Label tmpTabTitle = new Label(aLabel);
+        //a title that does not fit into the tab head is shortened with an ellipsis, the tooltip shows the full title
+        tmpTabTitle.setMaxWidth(SettingsView.TAB_HEAD_THICKNESS - 2 * GuiDefinitions.GUI_INSETS_VALUE);
+        tmpTab.setTooltip(GuiUtil.createTooltip(aLabel));
         StackPane tmpStackPane = new StackPane(new Group(tmpTabTitle));
         tmpTab.setGraphic(tmpStackPane);
-        tmpTab.setStyle("-fx-pref-height: 150");
         ScrollPane tmpScrollPane = new ScrollPane();
         tmpScrollPane.setFitToWidth(true);
         tmpScrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);

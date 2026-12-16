@@ -44,14 +44,17 @@ import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TableColumn;
+import javafx.scene.control.TablePosition;
 import javafx.scene.control.TableView;
 import javafx.scene.control.cell.PropertyValueFactory;
 import javafx.scene.control.cell.TextFieldTableCell;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Rectangle;
+import javafx.stage.Stage;
 
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -199,19 +202,11 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
         this.getColumns().addAll(this.nameColumn, this.moleculeStructureColumn, this.fragmentStructureColumn);
         //context menu
         this.contextMenu = new ContextMenu();
-        this.setContextMenu(this.contextMenu);
+        this.setOnContextMenuRequested(this::showContextMenuForTableCell);
         //-copyMenuItem
-        this.copyMenuItem = new MenuItem(Message.get("TableView.contextMenu.copyMenuItem"));
-        String tmpCopyIconURL = this.getClass().getClassLoader().getResource(
-                this.configuration.getProperty("mortar.imagesFolder")
-                        + this.configuration.getProperty("mortar.icon.copy.name")).toExternalForm();
-        this.copyMenuItem.setGraphic(new ImageView(new Image(tmpCopyIconURL)));
-        this.contextMenu.getItems().add(this.copyMenuItem);
-        //-separatorMenuItem
-        this.contextMenu.getItems().add(new SeparatorMenuItem());
-        //-overviewViewMenuItem
+        this.copyMenuItem = GuiUtil.createCopyMenuItem();
+        //overviewViewMenuItem
         this.overviewViewMenuItem = new MenuItem(Message.get("TableView.contextMenu.itemsTab.overviewViewMenuItem"));
-        this.contextMenu.getItems().add(this.overviewViewMenuItem);
     }
     //
     //<editor-fold desc="public methods" defaultstate="collapsed">
@@ -354,6 +349,52 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
             }
         }
         return tmpLargestNumber;
+    }
+    //
+    /**
+     * Shows the context menu for the table cell the context menu was requested for (right-clicked or focused).
+     *
+     * @param aContextMenuEvent the context menu request event
+     */
+    private void showContextMenuForTableCell(ContextMenuEvent aContextMenuEvent) {
+        GuiUtil.showCellContextMenu(this, this.contextMenu, aContextMenuEvent, this::createContextMenuItems);
+    }
+    //
+    /**
+     * Returns the context menu items matching the column of the given table position: a simple copy menu item for the
+     * name column, and the harmonised structure context menu plus the item overview item for the molecule structure
+     * column and (for the respective fragment) the fragment columns.
+     *
+     * @param aTablePosition the table position the context menu was requested for
+     * @param anOwnerStage the stage of the table view
+     * @return list of the context menu items, empty if no context menu should be shown
+     */
+    private List<MenuItem> createContextMenuItems(TablePosition aTablePosition, Stage anOwnerStage) {
+        MoleculeDataModel tmpMolecule = (MoleculeDataModel) this.getItems().get(aTablePosition.getRow());
+        TableColumn tmpColumn = aTablePosition.getTableColumn();
+        List<MenuItem> tmpMenuItems = new ArrayList<>();
+        if (tmpColumn == this.nameColumn) {
+            tmpMenuItems.add(this.copyMenuItem);
+        } else if (tmpColumn == this.moleculeStructureColumn) {
+            tmpMenuItems.addAll(GuiUtil.createStructureMenuItems(tmpMolecule, anOwnerStage));
+            tmpMenuItems.add(new SeparatorMenuItem());
+            tmpMenuItems.add(this.overviewViewMenuItem);
+        } else if (tmpColumn.getParentColumn() == this.fragmentStructureColumn) {
+            //fragment columns: use the fragment shown in the requested sub-column
+            int tmpFragmentIndex = this.fragmentStructureColumn.getColumns().indexOf(tmpColumn);
+            if (tmpFragmentIndex < 0 || !tmpMolecule.hasMoleculeUndergoneSpecificFragmentation(this.fragmentationName)) {
+                return tmpMenuItems;
+            }
+            //the fragment columns can differ from the fragment list if a fragment is shown once per display label
+            List<FragmentCell> tmpFragmentCells = this.getFragmentCells(tmpMolecule);
+            if (tmpFragmentIndex >= tmpFragmentCells.size()) {
+                return tmpMenuItems;
+            }
+            tmpMenuItems.addAll(GuiUtil.createStructureMenuItems(tmpFragmentCells.get(tmpFragmentIndex).fragment(), anOwnerStage));
+            tmpMenuItems.add(new SeparatorMenuItem());
+            tmpMenuItems.add(this.overviewViewMenuItem);
+        }
+        return tmpMenuItems;
     }
     //
     /**

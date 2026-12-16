@@ -39,12 +39,13 @@
 MORTAR ('MOlecule fRagmenTation fRamework') is a free and open-source graphical desktop application that supports 
 molecular <i>in silico</i> fragmentation and substructure analysis. The Java/JavaFX rich client offers extensive graphical 
 functions for visualizing the fragmentation results of individual compounds or entire compound sets. 
-In addition to seven currently integrated methods for fragmentation and substructure analysis -
+In addition to eight currently integrated methods for fragmentation and substructure analysis -
 <a href="https://github.com/JonasSchaub/ErtlFunctionalGroupsFinder">ErtlFunctionalGroupsFinder</a>, 
 <a href="https://github.com/JonasSchaub/SugarRemoval">Sugar Removal Utility</a> (with the <a href="https://github.com/cdk/cdk/pull/1225">Sugar Detection Utility</a> extension), 
 <a href="https://github.com/cdk/cdk-scaffold">CDK-Scaffold</a>, <a href="https://gitlab.com/glycoinfo/molwurcs">MolWURCS</a>,
  Circular Fragmentation analogous to HOSE codes or Morgan Fingerprints, 
-<a href="https://github.com/cdk/cdk/blob/main/tool/fragment/src/main/java/org/openscience/cdk/fragment/ExhaustiveFragmenter.java">Exhaustive Fragmentation</a>, and 
+<a href="https://github.com/cdk/cdk/blob/main/tool/fragment/src/main/java/org/openscience/cdk/fragment/ExhaustiveFragmenter.java">Exhaustive Fragmentation</a>, 
+the Alkyl Fragmenter for pure hydrocarbon (alkyl) structures, e.g. the alkane remnants of the Ertl fragmentation, and 
 the biosynthetic building blocks of natural products defined by <a href="https://github.com/lucinamay/biosynfoni">Biosynfoni</a> - 
 MORTAR allows straightforward integration of
 additional fragmentation algorithms to support the development of new methods at an early stage. 
@@ -135,11 +136,14 @@ command line:
 </p>
 
 ```shell
-sudo dpkg -i <path to>MORTAR-1.7.0.deb
+sudo apt install ./MORTAR-1.7.0.deb
 ```
 
-Execute the command in the directory where the package is situated or use its explicit 
-path instead of ```<path to>```.
+Execute the command in the directory where the package is situated or replace ```./``` 
+with the path to the package. Unlike ```dpkg -i```, ```apt install``` also installs the 
+packages MORTAR depends on (e.g., ```xdg-utils``` for the apps menu entry). Keep the 
+```./``` or another path before the file name, otherwise ```apt``` looks for a package 
+with this name in the package sources instead of installing the file.
 The package is configured to allocate up to 4 gigabytes of RAM to MORTAR. Should 
 you want to assign more memory to analyse bigger data sets or should this 
 installation not work for you, you can run MORTAR directly from the command line 
@@ -155,11 +159,12 @@ command line:
 </p>
 
 ```shell
-sudo rpm -i <path to>MORTAR-1.7.0.rpm
+sudo dnf install ./MORTAR-1.7.0.rpm
 ```
 
-Execute the command in the directory where the package is situated or use its explicit
-path instead of ```<path to>```.
+Execute the command in the directory where the package is situated or replace ```./```
+with the path to the package. Unlike ```rpm -i```, ```dnf install``` also installs the
+packages MORTAR depends on (e.g., ```xdg-utils``` for the apps menu entry).
 The package is configured to allocate up to 4 gigabytes of RAM to MORTAR. Should
 you want to assign more memory to analyse bigger data sets or should this
 installation not work for you, you can run MORTAR directly from the command line
@@ -220,6 +225,9 @@ If you are not sure about the contribution process, please contact us via email,
   * GNU General Public License (GPL) Version 2
 * Chemistry Development Kit (CDK) version 2.14.1
     * [Chemistry Development Kit on GitHub](https://cdk.github.io/)
+    * License: GNU Lesser General Public License 2.1
+* CDK-Scaffold version 2.14
+    * [CDK-Scaffold on GitHub](https://github.com/cdk/cdk-scaffold)
     * License: GNU Lesser General Public License 2.1
 * MolWURCS version 0.12.1
   * [MolWURCS GitLab repository](https://gitlab.com/glycoinfo/molwurcs)
