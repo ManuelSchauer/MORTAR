@@ -28,6 +28,12 @@ package de.unijena.cheminf.mortar.model.io;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+import de.unijena.cheminf.mortar.model.filter.MoleculeFilterReason;
+import de.unijena.cheminf.mortar.model.filter.MoleculeFilterResult;
+import de.unijena.cheminf.mortar.model.filter.MoleculeFilterRun;
+import de.unijena.cheminf.mortar.model.filter.MoleculeFilterSettingsSnapshot;
+import de.unijena.cheminf.mortar.model.filter.MoleculeFilterSummary;
+import de.unijena.cheminf.mortar.model.filter.MoleculeFilterUtil;
 import de.unijena.cheminf.mortar.model.settings.SettingsContainer;
 import de.unijena.cheminf.mortar.model.util.BasicDefinitions;
 import de.unijena.cheminf.mortar.model.util.ChemUtil;
@@ -224,6 +230,12 @@ public class Importer {
          * Number of molecules for which no SMILES code could be created, i.e. that are missing in the import result.
          */
         private int failedSmilesCount = 0;
+        /**
+         * Number of molecules to be logged individually, i.e. removed by the molecule filters (or, if a filter is
+         * active, without SMILES code) or reduced to their largest component and imported; only the first
+         * {@link Importer#MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} of them are logged.
+         */
+        private int moleculesToLogIndividuallyCount = 0;
     }
     //</editor-fold>
     //
@@ -232,6 +244,14 @@ public class Importer {
      * Property key that is used to store the detected molecule names on the imported atom containers.
      */
     public static final String MOLECULE_NAME_PROPERTY_KEY = "MORTAR_IMPORTER_NAME";
+    /**
+     * Maximum number of molecules that are logged individually per import, counted together for the molecules removed
+     * at import (by the molecule filters, or without SMILES string if a filter is active) and the molecules reduced to
+     * their largest component and imported; further ones are only counted in one log line and in the filter summary,
+     * so that large imports do not exceed the space limit of the log files
+     * ({@link BasicDefinitions#LIMIT_OF_BYTES_USED_BY_LOG_FILES}).
+     */
+    public static final int MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES = 1000;
     /**
      * Unmodifiable Set of valid files extensions for file import.
      */
@@ -257,6 +277,10 @@ public class Importer {
      * Name of the last imported file.
      */
     private String fileName;
+    /**
+     * Summary of the molecule filters of the last import.
+     */
+    private MoleculeFilterSummary moleculeFilterSummary;
     /**
      * Container of general MORTAR settings, providing the recent directory path and other import-related settings.
      */
@@ -284,6 +308,7 @@ public class Importer {
             Importer.LOGGER.log(Level.INFO, "Recent directory could not be read, resetting to default.");
         }
         this.fileName = null;
+        this.moleculeFilterSummary = null;
     }
     //</editor-fold>
     //
@@ -294,6 +319,8 @@ public class Importer {
      * as a SMILES file. If the respective setting is activated, incomplete valences of the imported atoms are filled
      * with implicit hydrogen atoms. If no molecule name or ID is given in the input file, the file name with an appended
      * counter is used as such and added to the returned atom containers as a property.
+     * <br>No molecule filters are applied, i.e. the default (inactive) molecule filter settings are used, see
+     * {@link #importMoleculeFile(File, boolean, boolean, boolean, MoleculeFilterSettingsSnapshot)}.
      *
      * @param aFile File to import
      * @param isRegardStereo whether stereochemistry should be encoded in the SMILES strings
@@ -308,7 +335,50 @@ public class Importer {
      */
     public List<MoleculeDataModel> importMoleculeFile(File aFile, boolean isRegardStereo, boolean isFillOpenValencesWithImplH, boolean isKekulizationEnforced)
             throws NullPointerException, IOException, CDKException {
+        return this.importMoleculeFile(aFile, isRegardStereo, isFillOpenValencesWithImplH, isKekulizationEnforced,
+                MoleculeFilterSettingsSnapshot.createDefault());
+    }
+    //
+    /**
+     * Imports a molecule file, user can choose between three types - mol, sdf, and smi. A text file (.txt) and a
+     * CSV/TSV/DSV file will be treated
+     * as a SMILES file. If the respective setting is activated, incomplete valences of the imported atoms are filled
+     * with implicit hydrogen atoms. If no molecule name or ID is given in the input file, the file name with an appended
+     * counter is used as such and added to the returned atom containers as a property.
+     * <br>After the preprocessing of each molecule, the molecule filters described by the given settings snapshot are
+     * applied in the order disconnected structures, elements, heavy atom count, (SMILES generation), duplicates (see
+     * {@link MoleculeFilterRun}); molecules removed by them are not part of the returned list, and a molecule reduced to
+     * its largest component is taken over in its reduced form, keeping its name and properties. The duplicate filter
+     * compares the structures independently of the atom order and of the aromatic or Kekule notation (see
+     * {@link MoleculeFilterUtil#createDuplicateKey(IAtomContainer, boolean, String, boolean)}); the SMILES strings
+     * stored in the returned data models are not affected by this. Removed molecules are logged at level INFO with
+     * their name, their position among the successfully read molecules, and the reason (for duplicates also name and
+     * position of the first occurrence); imported molecules that were reduced to their largest component are logged with
+     * name and position as well. At most {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} such lines are logged
+     * per import. The position counts only the molecules that the file reader delivered, i.e. entries of an SD file and
+     * lines of a SMILES file that could not be read (and the header line) are not counted, so it can differ from the
+     * index of the entry or line in the file. A summary of the filters is logged after the import and can be retrieved
+     * via {@link #getMoleculeFilterSummary()}. With the default snapshot
+     * ({@link MoleculeFilterSettingsSnapshot#createDefault()}), the result is the same as without molecule filters.
+     *
+     * @param aFile File to import
+     * @param isRegardStereo whether stereochemistry should be encoded in the SMILES strings
+     * @param isFillOpenValencesWithImplH whether open valences in the imported molecules should be filled with implicit hydrogen atoms
+     * @param isKekulizationEnforced whether imported molecules should always be kekulized, which means aromaticity
+     *                               will not(!) be encoded in the internal SMILES strings
+     * @param aFilterSettingsSnapshot settings of the molecule filters to apply, taken before the import started
+     * @return List of MoleculeDataModels which contains the imported molecules or null if the file chooser was
+     * closed by the user or a not importable file type was chosen
+     * @throws CDKException if the given file cannot be parsed
+     * @throws IOException if the given file cannot be found or read
+     * @throws NullPointerException if the given file or settings snapshot is null
+     */
+    public List<MoleculeDataModel> importMoleculeFile(File aFile, boolean isRegardStereo, boolean isFillOpenValencesWithImplH, boolean isKekulizationEnforced,
+                                                      MoleculeFilterSettingsSnapshot aFilterSettingsSnapshot)
+            throws NullPointerException, IOException, CDKException {
         Objects.requireNonNull(aFile, "aFile is null");
+        Objects.requireNonNull(aFilterSettingsSnapshot, "aFilterSettingsSnapshot is null");
+        this.moleculeFilterSummary = null;
         String tmpRecentDirFromContainer = this.settingsContainer.getRecentDirectoryPathSetting();
         if (tmpRecentDirFromContainer == null || tmpRecentDirFromContainer.isEmpty()) {
             this.settingsContainer.setRecentDirectoryPathSetting(SettingsContainer.RECENT_DIRECTORY_PATH_SETTING_DEFAULT);
@@ -327,16 +397,51 @@ public class Importer {
         }
         List<MoleculeDataModel> tmpReturnList = new ArrayList<>();
         Importer.ImportStatistics tmpStatistics = new Importer.ImportStatistics();
-        //every molecule is preprocessed and turned into a data model right after it was read, so that its atom container
-        // can be garbage-collected immediately instead of keeping all atom containers in memory until the end of the file
+        MoleculeFilterRun tmpFilterRun = new MoleculeFilterRun(aFilterSettingsSnapshot);
+        boolean tmpIsAnyFilterActive = aFilterSettingsSnapshot.isAnyFilterActive();
+        boolean tmpIsDuplicateFilterActive = aFilterSettingsSnapshot.isDuplicateFilterActive();
+        //every molecule is preprocessed, filtered, and turned into a data model right after it was read, so that its atom
+        // container can be garbage-collected immediately instead of keeping all atom containers in memory until the end
+        // of the file
         Consumer<IAtomContainer> tmpMoleculeProcessor = aMolecule -> {
             tmpStatistics.processedMoleculesCount++;
+            //1-based position of the molecule among the successfully read molecules, unreadable entries are not counted
+            int tmpPosition = tmpStatistics.processedMoleculesCount;
             this.preprocessMolecule(aMolecule, isFillOpenValencesWithImplH, tmpStatistics);
-            MoleculeDataModel tmpMoleculeDataModel = this.createMoleculeDataModel(aMolecule, isRegardStereo, isKekulizationEnforced);
-            if (tmpMoleculeDataModel == null) {
+            String tmpName = aMolecule.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY);
+            MoleculeFilterResult tmpFilterResult = tmpFilterRun.applyStructuralFilters(aMolecule);
+            if (!tmpFilterResult.isKept()) {
+                this.logRemovedMolecule(tmpStatistics, tmpName, tmpPosition, tmpFilterResult.getRejectionReason(), null,
+                        tmpFilterResult.isReducedToLargestComponent());
+                return;
+            }
+            //the original container or, if it was reduced to its largest component, a new one with the same name and properties
+            IAtomContainer tmpMolecule = tmpFilterResult.getMolecule();
+            //returns null if no SMILES code could be created
+            String tmpSmiles = ChemUtil.createUniqueSmiles(tmpMolecule, isRegardStereo, !isKekulizationEnforced);
+            if (tmpSmiles == null || tmpSmiles.isBlank()) {
                 tmpStatistics.failedSmilesCount++;
-            } else {
-                tmpReturnList.add(tmpMoleculeDataModel);
+                tmpFilterRun.registerSmilesGenerationFailure();
+                if (tmpIsAnyFilterActive) {
+                    this.logRemovedMolecule(tmpStatistics, tmpName, tmpPosition, MoleculeFilterReason.SMILES_GENERATION_FAILED,
+                            null, tmpFilterResult.isReducedToLargestComponent());
+                }
+                return;
+            }
+            //the stored SMILES string depends on the notation of the input if aromaticity is encoded, the key does not;
+            // no additional SMILES string is generated if the duplicate filter is inactive
+            String tmpDuplicateKey = tmpIsDuplicateFilterActive
+                    ? MoleculeFilterUtil.createDuplicateKey(tmpMolecule, isRegardStereo, tmpSmiles, !isKekulizationEnforced)
+                    : tmpSmiles;
+            MoleculeFilterRun.FirstOccurrence tmpFirstOccurrence = tmpFilterRun.checkDuplicate(tmpDuplicateKey, tmpName, tmpPosition);
+            if (tmpFirstOccurrence != null) {
+                this.logRemovedMolecule(tmpStatistics, tmpName, tmpPosition, MoleculeFilterReason.DUPLICATE,
+                        tmpFirstOccurrence, tmpFilterResult.isReducedToLargestComponent());
+                return;
+            }
+            tmpReturnList.add(this.createMoleculeDataModel(tmpMolecule, isRegardStereo, tmpSmiles));
+            if (tmpFilterResult.isReducedToLargestComponent()) {
+                this.logReducedMolecule(tmpStatistics, tmpName, tmpPosition);
             }
         };
         switch (tmpInputFileType) {
@@ -361,12 +466,21 @@ public class Importer {
                         "in Importer.importMoleculeFile() yet.", tmpInputFileType.toString()));
         }
         this.fileName = aFile.getName();
+        MoleculeFilterSummary tmpFilterSummary = tmpFilterRun.getSummary();
+        this.moleculeFilterSummary = tmpFilterSummary;
         if (tmpStatistics.processedMoleculesCount > 0) {
             this.logPreprocessingSummary(tmpStatistics, isFillOpenValencesWithImplH);
+            if (tmpStatistics.moleculesToLogIndividuallyCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) {
+                int tmpNotLoggedCount = tmpStatistics.moleculesToLogIndividuallyCount - Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES;
+                Importer.LOGGER.log(Level.INFO, () -> String.format("%d further removed or reduced molecules are not " +
+                        "listed individually (at most %d per import); see the summary of the molecule filters below.",
+                        tmpNotLoggedCount, Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES));
+            }
             Importer.LOGGER.log(Level.INFO, () -> String.format("Successfully imported %d molecules from file: %s; " +
                     "%d molecules could not be parsed into the internal data model (SMILES code generation failed). " +
                     "See above how many molecules could not be read from the input file at all or produced exceptions while preprocessing.",
                     tmpReturnList.size(), this.getFileName(), tmpStatistics.failedSmilesCount));
+            Importer.LOGGER.log(Level.INFO, tmpFilterSummary::toString);
         }
         return tmpReturnList;
     }
@@ -378,6 +492,18 @@ public class Importer {
      */
     public String getFileName(){
         return this.fileName;
+    }
+    //
+    /**
+     * Returns the summary of the molecule filters of the last import, i.e. the numbers of read, imported, reduced, and
+     * removed (per reason) molecules. It is reset at the start of every import and might be null if no file was
+     * imported yet or the last import did not reach the reading of the molecules (e.g. because of an exception or an
+     * unknown file type).
+     *
+     * @return summary of the molecule filters of the last import or null
+     */
+    public MoleculeFilterSummary getMoleculeFilterSummary() {
+        return this.moleculeFilterSummary;
     }
     //
     /**
@@ -701,6 +827,60 @@ public class Importer {
     }
     //
     /**
+     * Logs at level INFO that the given molecule was not imported for the given reason, with its name and its position
+     * among the successfully read molecules (names are not necessarily unique; unreadable entries of the file are not
+     * counted) and, for duplicates, name and position of the first occurrence, e.g. "Molecule nan (no. 17 of the
+     * successfully read molecules) was not imported, reason: DUPLICATE of molecule foo (no. 3)." If the molecule was
+     * reduced to its largest component before, ", after its reduction to the largest component" is appended. Counts the molecule for the cap of individually logged
+     * molecules; only the first {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} removed or reduced molecules of
+     * an import are logged.
+     *
+     * @param aStatistics statistics of the import holding the number of molecules to log individually
+     * @param aName name of the removed molecule
+     * @param aPosition 1-based position of the removed molecule among the successfully read molecules
+     * @param aReason the reason of the removal
+     * @param aFirstOccurrence first occurrence of the structure for a duplicate, null otherwise
+     * @param isReducedToLargestComponent whether the molecule was reduced to its largest component before its removal
+     */
+    private void logRemovedMolecule(Importer.ImportStatistics aStatistics, String aName, int aPosition,
+                                    MoleculeFilterReason aReason, MoleculeFilterRun.FirstOccurrence aFirstOccurrence,
+                                    boolean isReducedToLargestComponent) {
+        if (++aStatistics.moleculesToLogIndividuallyCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) {
+            return;
+        }
+        Importer.LOGGER.log(Level.INFO, () -> {
+            String tmpLine = String.format("Molecule %s (no. %d of the successfully read molecules) was not imported, " +
+                    "reason: %s", aName, aPosition, aReason.name());
+            if (aFirstOccurrence != null) {
+                tmpLine += String.format(" of molecule %s (no. %d)", aFirstOccurrence.moleculeName(), aFirstOccurrence.position());
+            }
+            if (isReducedToLargestComponent) {
+                tmpLine += ", after its reduction to the largest component";
+            }
+            return tmpLine + ".";
+        });
+    }
+    //
+    /**
+     * Logs at level INFO that the given molecule was reduced to its largest component and imported in this form, with
+     * its name and its position among the successfully read molecules, e.g. "Molecule nan (no. 17 of the successfully
+     * read molecules) was reduced to its largest component and imported." Counts the molecule for the cap of
+     * individually logged molecules, which removed and reduced molecules share; only the first
+     * {@link #MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES} removed or reduced molecules of an import are logged.
+     *
+     * @param aStatistics statistics of the import holding the number of molecules to log individually
+     * @param aName name of the reduced molecule
+     * @param aPosition 1-based position of the reduced molecule among the successfully read molecules
+     */
+    private void logReducedMolecule(Importer.ImportStatistics aStatistics, String aName, int aPosition) {
+        if (++aStatistics.moleculesToLogIndividuallyCount > Importer.MAXIMUM_NUMBER_OF_INDIVIDUALLY_LOGGED_MOLECULES) {
+            return;
+        }
+        Importer.LOGGER.log(Level.INFO, () -> String.format("Molecule %s (no. %d of the successfully read molecules) " +
+                "was reduced to its largest component and imported.", aName, aPosition));
+    }
+    //
+    /**
      * Iterates over the given molecule set once to do general preprocessing, i.e. assigning atom types and bond orders
      * (kekulization) and suppressing explicit hydrogen atoms that can also be represented as an implicit hydrogen count
      * on the respective atom. If the respective setting is activated, empty valences on the atom are completed with implicit
@@ -788,27 +968,22 @@ public class Importer {
     }
     //
     /**
-     * Creates the MORTAR-internal data model of the given preprocessed molecule. The most time-consuming step of the
-     * import is the SMILES generation done here, especially if stereochemistry is regarded because then, the InChI
-     * numbering algorithm is used.
+     * Creates the MORTAR-internal data model of the given preprocessed molecule from its unique SMILES string. The most
+     * time-consuming step of the import is the SMILES generation done before by the caller via
+     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean, boolean)}, especially if stereochemistry is regarded
+     * because then, the InChI numbering algorithm is used.
      *
      * @param anAtomContainer the preprocessed molecule
-     * @param isRegardStereo whether stereochemistry should be encoded in the SMILES string
-     * @param isKekulizationEnforced whether the molecule should always be kekulized, which means aromaticity
-     *                               will not(!) be encoded in the internal SMILES string (if false, aromaticity will be(!) encoded)
-     * @return the data model or null if no SMILES code could be created for the molecule
+     * @param isRegardStereo whether stereochemistry is encoded in the SMILES string
+     * @param aUniqueSmiles the unique SMILES string created for the molecule, not null or blank
+     * @return the data model
      */
-    private MoleculeDataModel createMoleculeDataModel(IAtomContainer anAtomContainer, boolean isRegardStereo, boolean isKekulizationEnforced) {
-        //returns null if no SMILES code could be created
-        String tmpSmiles = ChemUtil.createUniqueSmiles(anAtomContainer, isRegardStereo, !isKekulizationEnforced);
-        if (tmpSmiles == null || tmpSmiles.isBlank()) {
-            return null;
-        }
+    private MoleculeDataModel createMoleculeDataModel(IAtomContainer anAtomContainer, boolean isRegardStereo, String aUniqueSmiles) {
         MoleculeDataModel tmpMoleculeDataModel;
         if (this.settingsContainer.getKeepAtomContainerInDataModelSetting()) {
             tmpMoleculeDataModel = new MoleculeDataModel(anAtomContainer, isRegardStereo);
         } else {
-            tmpMoleculeDataModel = new MoleculeDataModel(tmpSmiles, anAtomContainer.getTitle(), anAtomContainer.getProperties());
+            tmpMoleculeDataModel = new MoleculeDataModel(aUniqueSmiles, anAtomContainer.getTitle(), anAtomContainer.getProperties());
         }
         tmpMoleculeDataModel.setName(anAtomContainer.getProperty(Importer.MOLECULE_NAME_PROPERTY_KEY));
         return tmpMoleculeDataModel;
