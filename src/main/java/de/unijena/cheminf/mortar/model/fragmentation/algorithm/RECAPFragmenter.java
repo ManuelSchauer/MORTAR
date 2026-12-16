@@ -1656,6 +1656,10 @@ public class RECAPFragmenter implements IMoleculeFragmenter {
                 tmpBoundaryBonds.add(new RECAPBond(tmpBond, aBondTypes[tmpBond.getIndex()]));
             }
         }
+        //the bonds are cleaved in the same order as in the single pass, so that the link atoms of an atom are added in
+        //the same order: their order can change the unique SMILES code of the fragment (if they have different bond
+        //orders), and with it the key of the fragment in MORTAR, e.g. *=C* versus *C=*
+        tmpBoundaryBonds.sort(RECAPFragmenter.BOND_PROCESSING_ORDER);
         //the clone has the atom order of the prepared molecule; only the atoms of the fragment are needed
         Set<IAtom> tmpNonStereogenicAtoms = null;
         if (aNonStereogenicAtomIndices != null) {

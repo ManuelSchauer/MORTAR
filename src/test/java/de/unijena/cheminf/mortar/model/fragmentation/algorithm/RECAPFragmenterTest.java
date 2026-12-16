@@ -821,6 +821,41 @@ public class RECAPFragmenterTest {
     }
     //
     /**
+     * Tests that the hierarchy fragments get the same keys in MORTAR, i.e. unique SMILES codes created by
+     * {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean)}, for every atom order of the input, and that the keys
+     * of the leaves are those of the single-pass fragments. In both molecules, the cleavage of the olefin bond and of
+     * the bond to the pyrrole nitrogen atom yields a carbon atom with a double-bonded and a single-bonded link atom,
+     * whose unique SMILES code depends on the order of the two link atoms (*=C* or *C=*).
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    public void hierarchyAtomOrderTest() throws Exception {
+        RECAPFragmenter tmpFragmenter = new RECAPFragmenter();
+        RECAPFragmenter tmpHierarchyFragmenter = new RECAPFragmenter();
+        tmpHierarchyFragmenter.setFragmentOutputSetting(RECAPFragmenter.FragmentOutputOption.ALL_HIERARCHY_FRAGMENTS);
+        String[][] tmpReorderedSmilesArrays = {
+                {"c1ccn(c1)C=Cc1ccccc1", "c1ccccc1C=Cn1cccc1", "C(=Cc1ccccc1)n1cccc1", "C(n1cccc1)=Cc1ccccc1"},
+                {"c1ccn(c1)C(C(F)(F)F)=Cc1ccccc1", "c1ccccc1C=C(C(F)(F)F)n1cccc1", "C(=Cc1ccccc1)(C(F)(F)F)n1cccc1",
+                        "FC(F)(F)C(n1cccc1)=Cc1ccccc1"}};
+        for (String[] tmpReorderedSmilesArray : tmpReorderedSmilesArrays) {
+            List<String> tmpExpectedHierarchyKeys = null;
+            for (String tmpSmiles : tmpReorderedSmilesArray) {
+                IAtomContainer tmpMolecule = RECAPFragmenterTest.parse(tmpSmiles);
+                List<String> tmpHierarchyKeys = this.createUniqueSmilesList(
+                        tmpHierarchyFragmenter.fragmentMolecule(tmpMolecule));
+                if (tmpExpectedHierarchyKeys == null) {
+                    tmpExpectedHierarchyKeys = tmpHierarchyKeys;
+                }
+                Assertions.assertEquals(tmpExpectedHierarchyKeys, tmpHierarchyKeys, tmpSmiles);
+                Assertions.assertEquals(this.createUniqueSmilesList(tmpFragmenter.fragmentMolecule(tmpMolecule)),
+                        this.createUniqueSmilesList(RECAPFragmenterTest.fragmentsOf(
+                                tmpFragmenter.buildHierarchy(tmpMolecule).getLeaves())), tmpSmiles);
+            }
+        }
+    }
+    //
+    /**
      * Tests the rules in SMIRKS notation: there are eleven SMIRKS for the default and for the strict rules, each with
      * the two mapped atoms of the cleaved bond on the left side and the two link atoms with the bond type number on the
      * right side; the rules for amines, ethers and biaryls have no strict functional group exclusions, all others have.

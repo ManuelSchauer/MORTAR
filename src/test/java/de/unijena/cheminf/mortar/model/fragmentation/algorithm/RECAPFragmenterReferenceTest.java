@@ -25,6 +25,8 @@
 
 package de.unijena.cheminf.mortar.model.fragmentation.algorithm;
 
+import de.unijena.cheminf.mortar.model.util.ChemUtil;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -46,6 +48,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -194,7 +197,9 @@ public class RECAPFragmenterReferenceTest {
      * Checks for all molecules of the BIOFACQUIM data set that the fragments do not depend on the order of the atoms
      * and bonds of the input, with default and with strict functional group rules: every molecule is fragmented once as
      * parsed from the input SMILES and once as parsed from its unique SMILES created by the CDK, whose atom order
-     * differs, and the fragments are compared with bond types and without stereochemistry.
+     * differs, and the fragments are compared with bond types and without stereochemistry. In addition, the keys of
+     * the fragments in MORTAR (unique SMILES codes created by {@link ChemUtil#createUniqueSmiles(IAtomContainer,
+     * boolean)}) are compared, for the single-pass fragments and for all hierarchy fragments.
      *
      * @throws Exception if anything goes wrong
      */
@@ -203,6 +208,11 @@ public class RECAPFragmenterReferenceTest {
         RECAPFragmenter tmpFragmenter = new RECAPFragmenter();
         RECAPFragmenter tmpStrictFragmenter = new RECAPFragmenter();
         tmpStrictFragmenter.setStrictFunctionalGroupsSetting(true);
+        RECAPFragmenter tmpHierarchyFragmenter = new RECAPFragmenter();
+        tmpHierarchyFragmenter.setFragmentOutputSetting(RECAPFragmenter.FragmentOutputOption.ALL_HIERARCHY_FRAGMENTS);
+        RECAPFragmenter tmpStrictHierarchyFragmenter = new RECAPFragmenter();
+        tmpStrictHierarchyFragmenter.setStrictFunctionalGroupsSetting(true);
+        tmpStrictHierarchyFragmenter.setFragmentOutputSetting(RECAPFragmenter.FragmentOutputOption.ALL_HIERARCHY_FRAGMENTS);
         int tmpMolecules = 0;
         int tmpReorderedMolecules = 0;
         StringBuilder tmpMismatches = new StringBuilder();
@@ -239,6 +249,20 @@ public class RECAPFragmenterReferenceTest {
                                 "%s %s (strict %s)%n  input order: %s%n  reordered %s: %s%n", tmpColumns[0],
                                 tmpColumns[1], tmpCurrent.getStrictFunctionalGroupsSetting(), tmpFragments,
                                 tmpReorderedSmiles, tmpReorderedFragments));
+                    }
+                }
+                //the hierarchies of all molecules of the data set are within the size limits, see biofacquimHierarchyTest()
+                for (RECAPFragmenter tmpCurrent : new RECAPFragmenter[] {tmpFragmenter, tmpStrictFragmenter,
+                        tmpHierarchyFragmenter, tmpStrictHierarchyFragmenter}) {
+                    List<String> tmpKeys = RECAPFragmenterReferenceTest.createUniqueSmilesList(
+                            tmpCurrent.fragmentMolecule(tmpMolecule));
+                    List<String> tmpReorderedKeys = RECAPFragmenterReferenceTest.createUniqueSmilesList(
+                            tmpCurrent.fragmentMolecule(tmpReorderedMolecule));
+                    if (!tmpKeys.equals(tmpReorderedKeys)) {
+                        tmpMismatches.append(String.format(
+                                "%s %s (strict %s, %s, MORTAR keys)%n  input order: %s%n  reordered %s: %s%n",
+                                tmpColumns[0], tmpColumns[1], tmpCurrent.getStrictFunctionalGroupsSetting(),
+                                tmpCurrent.getFragmentOutputSetting(), tmpKeys, tmpReorderedSmiles, tmpReorderedKeys));
                     }
                 }
             }
@@ -510,6 +534,23 @@ public class RECAPFragmenterReferenceTest {
         } catch (CDKException anException) {
             return anException.toString();
         }
+    }
+    //
+    /**
+     * Returns the sorted keys of the given fragments in MORTAR, i.e. their unique SMILES codes without stereochemistry
+     * created by {@link ChemUtil#createUniqueSmiles(IAtomContainer, boolean)}, with null for fragments whose SMILES code
+     * cannot be created.
+     *
+     * @param aFragmentList fragments
+     * @return sorted list of unique SMILES codes, null values first
+     */
+    private static List<String> createUniqueSmilesList(List<IAtomContainer> aFragmentList) {
+        List<String> tmpSmilesList = new ArrayList<>(aFragmentList.size());
+        for (IAtomContainer tmpFragment : aFragmentList) {
+            tmpSmilesList.add(ChemUtil.createUniqueSmiles(tmpFragment, false));
+        }
+        tmpSmilesList.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
+        return tmpSmilesList;
     }
     //
     /**
