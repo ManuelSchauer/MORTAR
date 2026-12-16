@@ -150,6 +150,11 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
      * so that they are determined only once per molecule and not for every cell; cleared when a page is created.
      */
     private final Map<MoleculeDataModel, List<FragmentCell>> fragmentCellsCache = new HashMap<>();
+    /**
+     * Whether the current fragment structure columns were created for fragments with display labels, see
+     * {@link #resetFragmentStructureColumns(int, boolean)}.
+     */
+    private boolean areFragmentColumnsLabelled;
     //</editor-fold>
     //
     /**
@@ -238,6 +243,32 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
         this.setItems(FXCollections.observableArrayList(tmpList));
         this.scrollTo(0);
         return new BorderPane(this);
+    }
+    //
+    /**
+     * Fits the fragment structure columns to the molecules that are currently displayed. It has to be called if the
+     * displayed molecules were replaced without creating a new page, i.e. after the table view was sorted globally
+     * (see {@link GuiUtil#sortTableViewGlobally(javafx.scene.control.SortEvent, javafx.scene.control.Pagination, int)}),
+     * which can move molecules with more fragments onto the current page than there are fragment structure columns.
+     * The columns are only replaced if their number or their kind (see
+     * {@link #resetFragmentStructureColumns(int, boolean)}) does not fit the displayed molecules. The method must not
+     * be called while a sort event of the table view is processed, because changing the columns then triggers the
+     * sort again; it should be invoked after the event, e.g. via {@link javafx.application.Platform#runLater(Runnable)}.
+     */
+    public void updateFragmentStructureColumns() {
+        List<MoleculeDataModel> tmpDisplayedMolecules = new ArrayList<>(this.getItems().size());
+        for (Object tmpItem : this.getItems()) {
+            tmpDisplayedMolecules.add((MoleculeDataModel) tmpItem);
+        }
+        //only the cells of the displayed molecules are cached
+        this.fragmentCellsCache.clear();
+        boolean tmpHasLabelledFragments = this.hasLabelledFragments(tmpDisplayedMolecules);
+        int tmpItemAmount = tmpHasLabelledFragments ? this.getLargestNumberOfFragmentCells(tmpDisplayedMolecules)
+                : GuiUtil.getLargestNumberOfFragmentsForGivenMoleculeListAndFragmentationName(tmpDisplayedMolecules, this.fragmentationName);
+        if (tmpItemAmount != this.fragmentStructureColumn.getColumns().size()
+                || tmpHasLabelledFragments != this.areFragmentColumnsLabelled) {
+            this.resetFragmentStructureColumns(tmpItemAmount, tmpHasLabelledFragments);
+        }
     }
     //
     /**
@@ -407,6 +438,7 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
      */
     private void resetFragmentStructureColumns(int anItemAmount, boolean aHasLabelledFragments) {
         this.fragmentStructureColumn.getColumns().clear();
+        this.areFragmentColumnsLabelled = aHasLabelledFragments;
         for (int i = 0; i < anItemAmount; i++) {
             int tmpIndex = i;
             TableColumn<MoleculeDataModel, Node> tmpColumn = new TableColumn<>("Fragment " + (i + 1)); //+1 to avoid 0 in GUI

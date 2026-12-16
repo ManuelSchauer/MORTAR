@@ -1429,7 +1429,12 @@ public class MainViewController {
         tmpItemizationTab.addNodeToGridPane(tmpViewButtonsHBox, 2, 1, 1, 1);
         tmpOpenHistogramViewButton.setOnAction(event -> this.openHistogramView());
         int tmpRowsPerPage = this.settingsContainer.getRowsPerPageSetting();
-        tmpItemizationDataTableView.setOnSort((EventHandler<SortEvent<TableView>>) event -> GuiUtil.sortTableViewGlobally(event, tmpPagination, tmpRowsPerPage));
+        tmpItemizationDataTableView.setOnSort((EventHandler<SortEvent<TableView>>) event -> {
+            GuiUtil.sortTableViewGlobally(event, tmpPagination, tmpRowsPerPage);
+            //sorting can move other molecules onto the current page, so the fragment columns have to fit them; this is
+            // done after the sort event because changing the columns while it is processed triggers the sort again
+            Platform.runLater(tmpItemizationDataTableView::updateFragmentStructureColumns);
+        });
         tmpItemizationDataTableView.widthProperty().addListener((observable, oldValue, newValue) -> {
             for (Object tmpObject : tmpItemizationDataTableView.getItems()) {
                 ((MoleculeDataModel) tmpObject).setStructureImageWidth(tmpItemizationDataTableView.getMoleculeStructureColumn().getWidth());
