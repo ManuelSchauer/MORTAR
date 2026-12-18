@@ -89,6 +89,14 @@ public final class ChemUtil {
      * Logger of this class.
      */
     private static final Logger LOGGER = Logger.getLogger(ChemUtil.class.getName());
+
+    /**
+     * Common type of the single and double bonds in rings that are not written with an aromatic symbol, in the
+     * comparison of the bonds between classes of atoms in
+     * {@link #hasEquivalentAtomsWithDifferentBonds(IAtomContainer, int)}. It differs from the numbers of all written
+     * bond types of {@link #getWrittenBondType(IBond, boolean)}.
+     */
+    private static final int RING_SINGLE_OR_DOUBLE_BOND_TYPE = 7;
     //</editor-fold>
     //
     //<editor-fold desc="Private constructor" defaultstate="collapsed">
@@ -656,9 +664,11 @@ public final class ChemUtil {
      * regarded bond types and the aromaticity flags are determined by the classes of the atoms, and every way of
      * breaking the ties leads to the same SMILES code in this respect.
      * <br>In the comparison of the bonds between two classes, single and double bonds in rings that are not written
-     * with an aromatic symbol are not regarded, i.e. ties that only concern the placement of the double bonds in rings,
-     * as in Kekulé structures (e.g. the two ortho carbon atoms of toluene with double bonds but without aromaticity
-     * flags, which both have one single and one double bond in the ring). Without aromatic symbols, the SmilesGenerator
+     * with an aromatic symbol get one common type ({@link #RING_SINGLE_OR_DOUBLE_BOND_TYPE}), i.e. ties that only
+     * concern the placement of the double bonds in rings are not regarded, as in Kekulé structures (e.g. the two ortho
+     * carbon atoms of toluene with double bonds but without aromaticity flags, which both have one single and one double
+     * bond in the ring). Ring bonds of this common type and bonds of another written type between the same two classes
+     * are still regarded, e.g. in a ring of alternating aromatic and single bonds between aromatic atoms. Without aromatic symbols, the SmilesGenerator
      * places the double bonds of conjugated rings itself after the canonical permutation. With aromatic symbols, the
      * placement depends on the Kekulé structure of the given atom container anyway, so that it is a matter of a
      * normalisation of the double bond placement and not of the atom order. Atoms that differ in the numbers of their
@@ -714,14 +724,14 @@ public final class ChemUtil {
         if (!ChemUtil.hasClassesWithDifferentBonds(aMolecule, tmpInvariants, tmpAtomSignatures, tmpBondTypes)) {
             return false;
         }
-        //single and double bonds in rings without aromatic symbol are not regarded in the comparison of bonds (type 0)
+        //single and double bonds in rings without aromatic symbol get one common type in the comparison of bonds
         int[][] tmpAdjacencyList = GraphUtil.toAdjList(aMolecule);
         RingSearch tmpRingSearch = new RingSearch(aMolecule, tmpAdjacencyList);
         for (int i = 0; i < tmpBondTypes.length; i++) {
             IBond tmpBond = aMolecule.getBond(i);
             if ((tmpBondTypes[i] == 1 || tmpBondTypes[i] == 2)
                     && tmpRingSearch.cyclic(aMolecule.indexOf(tmpBond.getBegin()), aMolecule.indexOf(tmpBond.getEnd()))) {
-                tmpBondTypes[i] = 0;
+                tmpBondTypes[i] = ChemUtil.RING_SINGLE_OR_DOUBLE_BOND_TYPE;
             }
         }
         if (!ChemUtil.hasClassesWithDifferentBonds(aMolecule, tmpInvariants, tmpAtomSignatures, tmpBondTypes)) {
@@ -747,8 +757,8 @@ public final class ChemUtil {
      * @param aClassArray class of each atom, by atom index; atoms with the same value belong to the same class
      * @param anAtomSignatureArray signature of each atom (numbers of its bonds of each written type and aromaticity
      *                             flag), by atom index
-     * @param aBondTypeArray written type of each bond (see {@link #getWrittenBondType(IBond, boolean)}), by bond
-     *                       index, or 0 for bonds that are not regarded
+     * @param aBondTypeArray written type of each bond (see {@link #getWrittenBondType(IBond, boolean)}) or
+     *                       {@link #RING_SINGLE_OR_DOUBLE_BOND_TYPE}, by bond index
      * @return true if such atoms or bonds are present
      */
     private static boolean hasClassesWithDifferentBonds(IAtomContainer aMolecule, long[] aClassArray, long[] anAtomSignatureArray,
@@ -773,9 +783,6 @@ public final class ChemUtil {
         Map<Long, Integer> tmpBondTypeOfClassPairMap = new HashMap<>(CollectionUtil.calculateInitialHashCollectionCapacity(aMolecule.getBondCount()));
         for (int i = 0; i < aBondTypeArray.length; i++) {
             int tmpBondType = aBondTypeArray[i];
-            if (tmpBondType == 0) {
-                continue;
-            }
             IBond tmpBond = aMolecule.getBond(i);
             int tmpBeginClassNumber = tmpClassNumbers[aMolecule.indexOf(tmpBond.getBegin())];
             int tmpEndClassNumber = tmpClassNumbers[aMolecule.indexOf(tmpBond.getEnd())];

@@ -251,6 +251,23 @@ class ChemUtilAtomOrderSmilesTest {
     }
     //
     /**
+     * Aromatic atoms in a ring of alternating aromatic bonds and explicit single bonds, i.e. ring bonds of two written
+     * types between atoms of one class: one SMILES code in all four modes, also with randomly permuted atoms and bonds.
+     * Before the fix, the comparison of the bonds between classes did not regard single and double ring bonds at all,
+     * so the tie between the aromatic and the single bond neighbours of an atom was not detected, and the code was
+     * "c-1c-cc-cc-cc1" or "c1-cc-cc-cc-c1" depending on the atom order.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    void testRingOfAlternatingAromaticAndSingleBonds() throws Exception {
+        Map<String[], String[]> tmpCompounds = new LinkedHashMap<>();
+        tmpCompounds.put(new String[] {"c1c-cc-cc-cc-1", "c-1c-cc-cc-cc1"},
+                new String[] {"c-1c-cc-cc-cc1", "c-1c-cc-cc-cc1", "C=1C=CC=CC=CC1", "C=1C=CC=CC=CC1"});
+        ChemUtilAtomOrderSmilesTest.assertOneSmilesCodePerCompound(tmpCompounds);
+    }
+    //
+    /**
      * SMILES codes of molecules without atoms that differ only in the orders of their bonds are unchanged, also if
      * they have equivalent atoms (e.g. the methyl groups of a tert-butyl group or the pseudo atoms of "*C(*)=O") or
      * double bonds. The expected codes were created before the fix.
