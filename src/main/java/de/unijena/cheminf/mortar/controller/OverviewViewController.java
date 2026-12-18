@@ -807,6 +807,30 @@ public class OverviewViewController implements IViewToolController {
     }
     //
     /**
+     * Builds and returns a configured, <em>unstarted</em> daemon {@link Thread} that writes the given snapshot as PNG
+     * file, with the titles and headers of the alerts of the screenshot of the overview, see
+     * {@link #createSnapshotWriteThread(File, WritableImage, ButtonBase, Stage, String, String, String, String,
+     * String)}.
+     *
+     * @param aDestinationPNGFile     the destination {@link File} to write the PNG image to
+     * @param aWritableImageSnapshot the {@link WritableImage} snapshot to encode
+     * @param aScreenshotButton       the screenshot button to re-enable in the callbacks
+     * @param aCapturedStage          the {@link Stage} of the overview window at the time the screenshot was triggered
+     * @return a configured, unstarted daemon {@link Thread}
+     */
+    static Thread createSnapshotWriteThread(
+            File aDestinationPNGFile,
+            WritableImage aWritableImageSnapshot,
+            ButtonBase aScreenshotButton,
+            Stage aCapturedStage
+    ) {
+        return OverviewViewController.createSnapshotWriteThread(aDestinationPNGFile, aWritableImageSnapshot, aScreenshotButton, aCapturedStage,
+                Message.get("OverviewView.screenshotButton.success.title"), Message.get("OverviewView.screenshotButton.success.header"),
+                Message.get("OverviewView.screenshotButton.error.title"), Message.get("OverviewView.screenshotButton.error.header"),
+                Message.get("OverviewView.screenshotButton.error.text"));
+    }
+    //
+    /**
      * Builds and returns a configured, <em>unstarted</em> daemon {@link Thread} that encodes the given
      * JavaFX {@link WritableImage} as a PNG file and writes it to disk.
      *
@@ -864,6 +888,11 @@ public class OverviewViewController implements IViewToolController {
      *                                {@code this.overviewViewStage}; the callbacks check
      *                                {@link Stage#isShowing()} on this reference before touching
      *                                any UI element
+     * @param aSuccessTitle           title of the alert after the file was written
+     * @param aSuccessHeader          header of the alert after the file was written
+     * @param anErrorTitle            title of the exception alert if the file could not be written
+     * @param anErrorHeader           header of the exception alert if the file could not be written
+     * @param anErrorText             text of the exception alert if the file could not be written
      * @return a configured, unstarted daemon {@link Thread} whose {@link Thread#start()} will
      *         trigger the background PNG write
      */
@@ -871,7 +900,12 @@ public class OverviewViewController implements IViewToolController {
             File aDestinationPNGFile,
             WritableImage aWritableImageSnapshot,
             ButtonBase aScreenshotButton,
-            Stage aCapturedStage
+            Stage aCapturedStage,
+            String aSuccessTitle,
+            String aSuccessHeader,
+            String anErrorTitle,
+            String anErrorHeader,
+            String anErrorText
     ) {
         Task<Void> tmpWriteTask = new Task<>() {
             @Override
@@ -890,8 +924,8 @@ public class OverviewViewController implements IViewToolController {
             //note: we cannot report this via the status bar because the MainViewController alone can update it
             GuiUtil.guiMessageAlert(
                     Alert.AlertType.INFORMATION,
-                    Message.get("OverviewView.screenshotButton.success.title"),
-                    Message.get("OverviewView.screenshotButton.success.header"),
+                    aSuccessTitle,
+                    aSuccessHeader,
                     aDestinationPNGFile.getAbsolutePath()
             );
         });
@@ -907,9 +941,9 @@ public class OverviewViewController implements IViewToolController {
                     ? anException : new RuntimeException(tmpCause);
             // this can run on the main stage if the overview window is closed
             GuiUtil.guiExceptionAlert(
-                    Message.get("OverviewView.screenshotButton.error.title"),
-                    Message.get("OverviewView.screenshotButton.error.header"),
-                    Message.get("OverviewView.screenshotButton.error.text"),
+                    anErrorTitle,
+                    anErrorHeader,
+                    anErrorText,
                     tmpException
             );
         });

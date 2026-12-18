@@ -33,6 +33,7 @@ import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldNetwork;
 import de.unijena.cheminf.mortar.model.scaffoldgraph.ScaffoldTree;
 import de.unijena.cheminf.mortar.model.scaffoldgraph.TileGridLayout;
 
+import javafx.event.EventHandler;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
@@ -78,6 +79,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 
 /**
@@ -91,15 +93,20 @@ import java.util.stream.IntStream;
  * its larger scaffolds that the reduction of the graph left out (see {@link ScaffoldTree#getNumberOfHiddenChildren(int)}
  * and {@link ScaffoldNetwork#getNumberOfHiddenChildren(int)}). Hovering a node shows its unique SMILES and counts, a
  * click selects it, a double click or the context menu opens its molecules; in the network, hovering or selecting a node
- * emphasises its edges, parents and children and dims the rest, and the context menu of a node shows the network of
- * this scaffold only (its ancestors and descendants, the chosen scaffold with an orange frame) or the whole network
- * again, as does the context menu of the background. A section is collapsed to its caption line, with a triangle in
- * front that points to the right, or expanded, with the triangle pointing down and the tiles below the caption; a click
- * on the caption asks to expand or collapse it, which lays out the sections again without moving the graph or changing
- * zoom and position. A tile shows a molecule and its name; a double click or its context menu opens the molecule, the
- * note tile on the molecules without tile and the context menu of the caption open all molecules of the section. The
- * scroll wheel zooms around the mouse position, dragging moves the graph, a double click on the background fits it into
- * the area. What happens on these requests is set by the actions of the owner.
+ * emphasises its edges, parents and children and dims the rest. The context menu of a node shows the graph of this
+ * scaffold only, in the tree the one tree that contains it and in the network its ancestors and descendants, with the
+ * chosen scaffold in an orange frame, or the whole graph again, as does the context menu of the background. A section
+ * is collapsed to its caption line, with a triangle in front that points to the right, or expanded, with the triangle
+ * pointing down and the tiles below the caption; a click on the caption asks to expand or collapse it, which lays out
+ * the sections again without moving the graph or changing zoom and position. A tile shows a molecule and its name; a
+ * double click or its context menu opens the molecule, the note tile on the molecules without tile and the context menu
+ * of the caption open all molecules of the section. The context menus of a node and of the tile of a molecule start
+ * with the structure entries supplied by the owner, e.g. those of
+ * {@link GuiUtil#createStructureMenuItems(de.unijena.cheminf.mortar.model.data.MoleculeDataModel, javafx.stage.Stage)},
+ * followed by a separator and the entries of the graph; all context menus are shown by
+ * {@link GuiUtil#showContextMenu(ContextMenu, Node, javafx.scene.input.ContextMenuEvent)}. The scroll
+ * wheel zooms around the mouse position, dragging moves the graph, a double click on the background fits it into the
+ * area. What happens on these requests is set by the actions of the owner.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -162,6 +169,23 @@ public final class ScaffoldGraphPane extends Pane {
          * @param aTileIndex index of the tile in the section, -1 for all molecules of the section
          */
         void accept(int aSectionIndex, int aTileIndex);
+    }
+    //</editor-fold>
+    //
+    //<editor-fold desc="public interface TileMenuItemsFunction" defaultstate="collapsed">
+    /**
+     * Supplier of the structure entries of the context menu of a tile of a section below the graph.
+     */
+    @FunctionalInterface
+    public interface TileMenuItemsFunction {
+        /**
+         * Returns the structure entries of the context menu of a tile.
+         *
+         * @param aSectionIndex index of the section in the shown sections
+         * @param aTileIndex index of the tile of a molecule in the section
+         * @return new menu items, empty for none
+         */
+        List<MenuItem> apply(int aSectionIndex, int aTileIndex);
     }
     //</editor-fold>
     //
@@ -286,7 +310,7 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private static final double THICKEST_BORDER = 3.0;
     /**
-     * Border of the selected node and of the scaffold whose network is shown.
+     * Border of the selected node and of the scaffold whose tree or network is shown.
      */
     private static final double SELECTED_BORDER = 3.5;
     /**
@@ -298,7 +322,7 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private static final Color SELECTED_COLOR = Color.web("#1565c0");
     /**
-     * Colour of the border of the scaffold whose network is shown, unless it is selected.
+     * Colour of the border of the scaffold whose tree or network is shown, unless it is selected.
      */
     private static final Color FOCUS_COLOR = Color.web("#e65100");
     /**
@@ -373,9 +397,21 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private final Scale scale;
     /**
-     * Context menu of a node.
+     * Context menu of a node: the structure entries of the owner and the entries of the graph.
      */
     private final ContextMenu nodeContextMenu;
+    /**
+     * Entries of the graph in the context menu of a node, after the structure entries of the owner.
+     */
+    private final List<MenuItem> nodeGraphMenuItems;
+    /**
+     * Entry of the context menu of a node of the tree that shows the tree of its scaffold only.
+     */
+    private final MenuItem showScaffoldTreeMenuItem;
+    /**
+     * Entry of the context menu of a node that shows all trees again, visible in the tree of one scaffold.
+     */
+    private final MenuItem showAllTreesMenuItem;
     /**
      * Entry of the context menu of a node of the network that shows the network of its scaffold only.
      */
@@ -385,17 +421,18 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private final MenuItem showWholeNetworkMenuItem;
     /**
-     * Separator before {@link #showScaffoldNetworkMenuItem}, visible in the network.
-     */
-    private final SeparatorMenuItem networkSeparatorMenuItem;
-    /**
-     * Context menu of the background, shown in the network of one scaffold.
+     * Context menu of the background, shown in the tree or network of one scaffold.
      */
     private final ContextMenu backgroundContextMenu;
     /**
-     * Context menu of a tile of a section.
+     * Context menu of a tile of a section: for the tile of a molecule the structure entries of the owner and the entry
+     * of the graph, for the note tile only the entry of the graph.
      */
     private final ContextMenu tileContextMenu;
+    /**
+     * Entry of the context menu of a tile that opens its molecule or, for the note tile, all molecules of the section.
+     */
+    private final MenuItem showTileMoleculesMenuItem;
     /**
      * Context menu of the caption of a section.
      */
@@ -452,30 +489,40 @@ public final class ScaffoldGraphPane extends Pane {
      */
     private int contextMenuTileIndex;
     /**
-     * Index of the node of the scaffold whose network is shown, -1 if none is shown or the whole network is shown.
+     * Index of the node of the scaffold whose tree or network is shown, -1 if it is not drawn or the whole graph is
+     * shown.
      */
     private int focusedIndex;
     /**
-     * Whether the network of one scaffold is shown instead of the whole network.
+     * Whether the tree or network of one scaffold is shown instead of the whole graph.
      */
     private boolean isFocused;
     /**
-     * Whether the context menu entries that show the network of one scaffold or the whole network are disabled, e.g.
-     * while the window calculates another graph.
+     * Whether the context menu entries that show the tree or network of one scaffold or the whole graph again are
+     * disabled, e.g. while the window calculates another graph.
      */
-    private boolean areNetworkChangesDisabled;
+    private boolean areFocusChangesDisabled;
     /**
      * Action that opens the molecules of a node, given its index.
      */
     private IntConsumer showMoleculesAction;
     /**
-     * Action that shows the network of the scaffold of a node, given its index in the shown network.
+     * Action that shows the tree or network of the scaffold of a node, given its index in the shown graph.
      */
-    private IntConsumer showScaffoldNetworkAction;
+    private IntConsumer showGraphOfScaffoldAction;
     /**
-     * Action that shows the whole network again.
+     * Action that shows the whole graph again.
      */
-    private Runnable showWholeNetworkAction;
+    private Runnable showWholeGraphAction;
+    /**
+     * Supplier of the structure entries of the context menu of a node, given its index in the shown graph; null for
+     * none.
+     */
+    private IntFunction<List<MenuItem>> nodeMenuItemsFunction;
+    /**
+     * Supplier of the structure entries of the context menu of the tile of a molecule; null for none.
+     */
+    private TileMenuItemsFunction tileMenuItemsFunction;
     /**
      * Action that opens the molecule of a tile or all molecules of a section.
      */
@@ -557,31 +604,36 @@ public final class ScaffoldGraphPane extends Pane {
                 this.showMoleculesAction.accept(this.contextMenuIndex);
             }
         });
+        this.showScaffoldTreeMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showScaffoldTreeMenuItem");
+        this.showScaffoldTreeMenuItem.setOnAction(anEvent -> this.fireShowGraphOfScaffoldAction());
+        this.showAllTreesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showAllTreesMenuItem");
+        this.showAllTreesMenuItem.setOnAction(anEvent -> this.fireShowWholeGraphAction());
         this.showScaffoldNetworkMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showScaffoldNetworkMenuItem");
-        this.showScaffoldNetworkMenuItem.setOnAction(anEvent -> {
-            if (this.contextMenuIndex >= 0 && this.showScaffoldNetworkAction != null) {
-                this.showScaffoldNetworkAction.accept(this.contextMenuIndex);
-            }
-        });
+        this.showScaffoldNetworkMenuItem.setOnAction(anEvent -> this.fireShowGraphOfScaffoldAction());
         this.showWholeNetworkMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showWholeNetworkMenuItem");
-        this.showWholeNetworkMenuItem.setOnAction(anEvent -> this.fireShowWholeNetworkAction());
-        this.networkSeparatorMenuItem = new SeparatorMenuItem();
-        this.nodeContextMenu = new ContextMenu(tmpShowMoleculesMenuItem, this.networkSeparatorMenuItem, this.showScaffoldNetworkMenuItem,
-                this.showWholeNetworkMenuItem);
+        this.showWholeNetworkMenuItem.setOnAction(anEvent -> this.fireShowWholeGraphAction());
+        this.nodeGraphMenuItems = List.of(tmpShowMoleculesMenuItem, new SeparatorMenuItem(), this.showScaffoldTreeMenuItem, this.showAllTreesMenuItem,
+                this.showScaffoldNetworkMenuItem, this.showWholeNetworkMenuItem);
+        this.nodeContextMenu = new ContextMenu();
+        MenuItem tmpBackgroundShowAllTreesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showAllTreesMenuItem");
+        tmpBackgroundShowAllTreesMenuItem.setOnAction(anEvent -> this.fireShowWholeGraphAction());
         MenuItem tmpBackgroundShowWholeNetworkMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showWholeNetworkMenuItem");
-        tmpBackgroundShowWholeNetworkMenuItem.setOnAction(anEvent -> this.fireShowWholeNetworkAction());
-        this.backgroundContextMenu = new ContextMenu(tmpBackgroundShowWholeNetworkMenuItem);
+        tmpBackgroundShowWholeNetworkMenuItem.setOnAction(anEvent -> this.fireShowWholeGraphAction());
+        this.backgroundContextMenu = new ContextMenu(tmpBackgroundShowAllTreesMenuItem, tmpBackgroundShowWholeNetworkMenuItem);
         this.setOnContextMenuRequested(anEvent -> {
             //the nodes and tiles consume their own requests
-            if (this.network != null && this.isFocused) {
-                tmpBackgroundShowWholeNetworkMenuItem.setDisable(this.areNetworkChangesDisabled);
-                this.backgroundContextMenu.show(this, anEvent.getScreenX(), anEvent.getScreenY());
+            if (this.isGraphOfScaffoldShown()) {
+                tmpBackgroundShowAllTreesMenuItem.setVisible(this.tree != null);
+                tmpBackgroundShowWholeNetworkMenuItem.setVisible(this.network != null);
+                tmpBackgroundShowAllTreesMenuItem.setDisable(this.areFocusChangesDisabled);
+                tmpBackgroundShowWholeNetworkMenuItem.setDisable(this.areFocusChangesDisabled);
+                GuiUtil.showContextMenu(this.backgroundContextMenu, this, anEvent);
                 anEvent.consume();
             }
         });
-        MenuItem tmpShowTileMoleculesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showTileMoleculesMenuItem");
-        tmpShowTileMoleculesMenuItem.setOnAction(anEvent -> this.fireShowTileMoleculesAction(this.contextMenuSectionIndex, this.contextMenuTileIndex));
-        this.tileContextMenu = new ContextMenu(tmpShowTileMoleculesMenuItem);
+        this.showTileMoleculesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showTileMoleculesMenuItem");
+        this.showTileMoleculesMenuItem.setOnAction(anEvent -> this.fireShowTileMoleculesAction(this.contextMenuSectionIndex, this.contextMenuTileIndex));
+        this.tileContextMenu = new ContextMenu();
         MenuItem tmpShowSectionMoleculesMenuItem = ScaffoldGraphPane.createMenuItem("ScaffoldGraphView.showSectionMoleculesMenuItem");
         tmpShowSectionMoleculesMenuItem.setOnAction(anEvent -> this.fireShowTileMoleculesAction(this.contextMenuSectionIndex, -1));
         this.captionContextMenu = new ContextMenu(tmpShowSectionMoleculesMenuItem);
@@ -595,16 +647,21 @@ public final class ScaffoldGraphPane extends Pane {
      *
      * @param aTree tree to show, already reduced to the shown scaffolds; null for the sections only
      * @param anImageFunction returns the drawn scaffold of a unique SMILES
+     * @param anIsFocused true if the tree is the tree of one scaffold (see {@link ScaffoldTree#selectTreeOf(int)}),
+     *                    false for the whole tree
+     * @param aFocusedIndex index of the node of the scaffold whose tree is shown, marked with an orange frame; -1 if
+     *                      none or if it is not shown
      * @param aTileAreas sections below the graph, from top to bottom; empty for none
      * @throws NullPointerException if the image function or the sections are null
      */
-    public void showTree(ScaffoldTree aTree, Function<String, Image> anImageFunction, List<TileArea> aTileAreas) throws NullPointerException {
+    public void showTree(ScaffoldTree aTree, Function<String, Image> anImageFunction, boolean anIsFocused, int aFocusedIndex, List<TileArea> aTileAreas)
+            throws NullPointerException {
         Objects.requireNonNull(anImageFunction, "anImageFunction is null");
         Objects.requireNonNull(aTileAreas, "aTileAreas is null");
         this.tree = aTree;
         this.network = null;
-        this.isFocused = false;
-        this.focusedIndex = -1;
+        this.isFocused = aTree != null && anIsFocused;
+        this.focusedIndex = this.isFocused && aFocusedIndex >= 0 && aFocusedIndex < aTree.getNodes().size() ? aFocusedIndex : -1;
         List<ScaffoldTree.Node> tmpNodes = aTree == null ? List.of() : aTree.getNodes();
         this.parentIndices = tmpNodes.stream().map(aNode -> aNode.parentIndex() < 0 ? new int[0] : new int[] {aNode.parentIndex()})
                 .toArray(int[][]::new);
@@ -771,18 +828,19 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Returns whether the shown network is the network of one scaffold.
+     * Returns whether the shown graph is the graph of one scaffold: the tree of one scaffold or the network of one
+     * scaffold.
      *
-     * @return true if the network of one scaffold is shown
+     * @return true if the tree or network of one scaffold is shown
      */
-    public boolean isScaffoldNetworkShown() {
-        return this.network != null && this.isFocused;
+    public boolean isGraphOfScaffoldShown() {
+        return (this.tree != null || this.network != null) && this.isFocused;
     }
     //
     /**
-     * Returns the index of the node of the scaffold whose network is shown, marked with an orange frame.
+     * Returns the index of the node of the scaffold whose tree or network is shown, marked with an orange frame.
      *
-     * @return index in the shown network, -1 if none
+     * @return index in the shown graph, -1 if none
      */
     public int getFocusedIndex() {
         return this.focusedIndex;
@@ -799,32 +857,55 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Sets the action that shows the network of the scaffold of a node, called with the index of the node in the shown
-     * network by the context menu of the node in the network.
+     * Sets the action that shows the graph of the scaffold of a node, its tree in the tree and its network in the
+     * network, called with the index of the node in the shown graph by the context menu of the node.
      *
      * @param anAction action, null for none
      */
-    public void setShowScaffoldNetworkAction(IntConsumer anAction) {
-        this.showScaffoldNetworkAction = anAction;
+    public void setShowGraphOfScaffoldAction(IntConsumer anAction) {
+        this.showGraphOfScaffoldAction = anAction;
     }
     //
     /**
-     * Sets the action that shows the whole network again, called by the context menus in the network of one scaffold.
+     * Sets the action that shows the whole graph again, called by the context menus in the tree or network of one
+     * scaffold.
      *
      * @param anAction action, null for none
      */
-    public void setShowWholeNetworkAction(Runnable anAction) {
-        this.showWholeNetworkAction = anAction;
+    public void setShowWholeGraphAction(Runnable anAction) {
+        this.showWholeGraphAction = anAction;
     }
     //
     /**
-     * Disables or enables the context menu entries that show the network of one scaffold or the whole network again, e.g.
-     * while the window calculates another graph; the other entries stay enabled.
+     * Disables or enables the context menu entries that show the tree or network of one scaffold or the whole graph
+     * again, e.g. while the window calculates another graph; the other entries stay enabled.
      *
      * @param anAreDisabled true to disable the entries
      */
-    public void setNetworkChangesDisabled(boolean anAreDisabled) {
-        this.areNetworkChangesDisabled = anAreDisabled;
+    public void setFocusChangesDisabled(boolean anAreDisabled) {
+        this.areFocusChangesDisabled = anAreDisabled;
+    }
+    //
+    /**
+     * Sets the supplier of the structure entries of the context menu of a node, called with the index of the node in
+     * the shown graph whenever its context menu is requested; the entries are shown before those of the graph,
+     * separated from them.
+     *
+     * @param aFunction supplier of new menu items, null for none
+     */
+    public void setNodeMenuItemsFunction(IntFunction<List<MenuItem>> aFunction) {
+        this.nodeMenuItemsFunction = aFunction;
+    }
+    //
+    /**
+     * Sets the supplier of the structure entries of the context menu of the tile of a molecule, called with the index
+     * of the section and of the tile whenever its context menu is requested; the entries are shown before the one of
+     * the graph, separated from it. The note tile on the molecules without tile gets none.
+     *
+     * @param aFunction supplier of new menu items, null for none
+     */
+    public void setTileMenuItemsFunction(TileMenuItemsFunction aFunction) {
+        this.tileMenuItemsFunction = aFunction;
     }
     //
     /**
@@ -939,11 +1020,20 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
-     * Calls the action that shows the whole network again.
+     * Calls the action that shows the tree or network of the scaffold of the node whose context menu is open.
      */
-    private void fireShowWholeNetworkAction() {
-        if (this.showWholeNetworkAction != null) {
-            this.showWholeNetworkAction.run();
+    private void fireShowGraphOfScaffoldAction() {
+        if (this.contextMenuIndex >= 0 && this.showGraphOfScaffoldAction != null) {
+            this.showGraphOfScaffoldAction.accept(this.contextMenuIndex);
+        }
+    }
+    //
+    /**
+     * Calls the action that shows the whole graph again.
+     */
+    private void fireShowWholeGraphAction() {
+        if (this.showWholeGraphAction != null) {
+            this.showWholeGraphAction.run();
         }
     }
     //
@@ -987,9 +1077,15 @@ public final class ScaffoldGraphPane extends Pane {
         tmpNodePane.getProperties().put(ScaffoldGraphPane.FREQUENCY_KEY, tmpFrequency);
         if (aNumberOfHiddenChildren > 0) {
             tmpNodePane.getChildren().add(ScaffoldGraphPane.createHiddenChildrenLabel(aNumberOfHiddenChildren, tmpFrequency));
-            //in the whole network, the network of the scaffold shows them; in the tree and the network of one scaffold, a lower minimum or limit
-            String tmpKey = (this.network != null && !this.isFocused ? "ScaffoldGraphView.hiddenChildren.network" : "ScaffoldGraphView.hiddenChildren.minimum")
-                    + (aNumberOfHiddenChildren == 1 ? ".one" : ".other");
+            //in the whole graph, the tree or network of the scaffold shows them; in the graph of one scaffold, a lower minimum
+            // or a higher limit
+            String tmpKey;
+            if (this.isFocused) {
+                tmpKey = "ScaffoldGraphView.hiddenChildren.minimum";
+            } else {
+                tmpKey = this.network != null ? "ScaffoldGraphView.hiddenChildren.network" : "ScaffoldGraphView.hiddenChildren.tree";
+            }
+            tmpKey += aNumberOfHiddenChildren == 1 ? ".one" : ".other";
             tmpTooltipText += "\n" + String.format(Locale.getDefault(), Message.get(tmpKey), aNumberOfHiddenChildren);
         }
         Tooltip.install(tmpNodePane, GuiUtil.createTooltip(tmpTooltipText));
@@ -1006,14 +1102,21 @@ public final class ScaffoldGraphPane extends Pane {
         tmpNodePane.setOnContextMenuRequested(anEvent -> {
             this.selectNode(anIndex);
             this.contextMenuIndex = anIndex;
-            //the network of one scaffold only in the network; the way back only in the network of one scaffold
+            //the entries of the graph type; the way back only in the graph of one scaffold
             boolean tmpIsNetwork = this.network != null;
-            this.networkSeparatorMenuItem.setVisible(tmpIsNetwork);
+            boolean tmpIsShownScaffold = this.isFocused && anIndex == this.focusedIndex;
+            this.showScaffoldTreeMenuItem.setVisible(!tmpIsNetwork);
             this.showScaffoldNetworkMenuItem.setVisible(tmpIsNetwork);
-            this.showScaffoldNetworkMenuItem.setDisable(this.areNetworkChangesDisabled || (tmpIsNetwork && this.isFocused && anIndex == this.focusedIndex));
+            this.showAllTreesMenuItem.setVisible(!tmpIsNetwork && this.isFocused);
             this.showWholeNetworkMenuItem.setVisible(tmpIsNetwork && this.isFocused);
-            this.showWholeNetworkMenuItem.setDisable(this.areNetworkChangesDisabled);
-            this.nodeContextMenu.show(tmpNodePane, anEvent.getScreenX(), anEvent.getScreenY());
+            for (MenuItem tmpMenuItem : List.of(this.showScaffoldTreeMenuItem, this.showScaffoldNetworkMenuItem)) {
+                tmpMenuItem.setDisable(this.areFocusChangesDisabled || tmpIsShownScaffold);
+            }
+            this.showAllTreesMenuItem.setDisable(this.areFocusChangesDisabled);
+            this.showWholeNetworkMenuItem.setDisable(this.areFocusChangesDisabled);
+            this.nodeContextMenu.getItems().setAll(ScaffoldGraphPane.combineMenuItems(this.nodeMenuItemsFunction == null ? List.of()
+                    : this.nodeMenuItemsFunction.apply(anIndex), this.nodeGraphMenuItems));
+            GuiUtil.showContextMenu(this.nodeContextMenu, tmpNodePane, anEvent);
             anEvent.consume();
         });
         ScaffoldGraphPane.applyNodeStyle(tmpNodePane, tmpFrequency, false, anIndex == this.focusedIndex);
@@ -1022,7 +1125,8 @@ public final class ScaffoldGraphPane extends Pane {
     //
     /**
      * Creates the drawn tile of a molecule of a section, or the note tile on the molecules without tile; a double click
-     * and its context menu open its molecule or, for the note tile, all molecules of the section.
+     * and its context menu open its molecule or, for the note tile, all molecules of the section; the context menu of
+     * the tile of a molecule offers its structure entries as well.
      *
      * @param aSectionIndex index of the section
      * @param aTileIndex index of the tile, -1 for the note tile
@@ -1047,7 +1151,10 @@ public final class ScaffoldGraphPane extends Pane {
         tmpTilePane.setOnContextMenuRequested(anEvent -> {
             this.contextMenuSectionIndex = aSectionIndex;
             this.contextMenuTileIndex = aTileIndex;
-            this.tileContextMenu.show(tmpTilePane, anEvent.getScreenX(), anEvent.getScreenY());
+            //the structure entries only for the tile of a molecule, not for the note tile
+            this.tileContextMenu.getItems().setAll(ScaffoldGraphPane.combineMenuItems(aTileIndex < 0 || this.tileMenuItemsFunction == null ? List.of()
+                    : this.tileMenuItemsFunction.apply(aSectionIndex, aTileIndex), List.of(this.showTileMoleculesMenuItem)));
+            GuiUtil.showContextMenu(this.tileContextMenu, tmpTilePane, anEvent);
             anEvent.consume();
         });
         return tmpTilePane;
@@ -1089,7 +1196,7 @@ public final class ScaffoldGraphPane extends Pane {
         });
         tmpCaption.setOnContextMenuRequested(anEvent -> {
             this.contextMenuSectionIndex = aSectionIndex;
-            this.captionContextMenu.show(tmpCaption, anEvent.getScreenX(), anEvent.getScreenY());
+            GuiUtil.showContextMenu(this.captionContextMenu, tmpCaption, anEvent);
             anEvent.consume();
         });
         return tmpCaption;
@@ -1394,12 +1501,12 @@ public final class ScaffoldGraphPane extends Pane {
     //
     /**
      * Sets border and fill of a node: the more frequent, the thicker the border and the stronger the light fill; the
-     * selected node has a blue border, the scaffold whose network is shown an orange one unless it is selected.
+     * selected node has a blue border, the scaffold whose tree or network is shown an orange one unless it is selected.
      *
      * @param aRegion drawn node
      * @param aFrequency number of molecules relative to the most frequent shown scaffold, in [0, 1]
      * @param anIsSelected true if the node is selected
-     * @param anIsFocused true if the node is the scaffold whose network is shown
+     * @param anIsFocused true if the node is the scaffold whose tree or network is shown
      */
     private static void applyNodeStyle(Region aRegion, double aFrequency, boolean anIsSelected, boolean anIsFocused) {
         CornerRadii tmpRadii = new CornerRadii(ScaffoldGraphPane.CORNER_RADIUS);
@@ -1421,6 +1528,24 @@ public final class ScaffoldGraphPane extends Pane {
     }
     //
     /**
+     * Returns the entries of a context menu: the given structure entries, a separator if there are any, and the given
+     * entries of the graph.
+     *
+     * @param aStructureMenuItems structure entries, e.g. those of {@link GuiUtil}; empty for none
+     * @param aGraphMenuItems entries of the graph
+     * @return new list of the entries
+     */
+    private static List<MenuItem> combineMenuItems(List<MenuItem> aStructureMenuItems, List<MenuItem> aGraphMenuItems) {
+        List<MenuItem> tmpMenuItems = new ArrayList<>(aStructureMenuItems.size() + 1 + aGraphMenuItems.size());
+        tmpMenuItems.addAll(aStructureMenuItems);
+        if (!aStructureMenuItems.isEmpty()) {
+            tmpMenuItems.add(new SeparatorMenuItem());
+        }
+        tmpMenuItems.addAll(aGraphMenuItems);
+        return tmpMenuItems;
+    }
+    //
+    /**
      * Returns a menu item with the text and tooltip of the given message key prefix ("[prefix].text" and
      * "[prefix].tooltip"), see {@link #setMenuItemTooltip(MenuItem, String)}.
      *
@@ -1437,7 +1562,9 @@ public final class ScaffoldGraphPane extends Pane {
     //<editor-fold desc="public static methods" defaultstate="collapsed">
     /**
      * Gives a menu item a tooltip: a menu item is no node, so the tooltip is installed on its node whenever its menu is
-     * shown, since the node exists only then.
+     * shown, since the node exists only then. The menu item may be removed from its menu and added again, e.g. when the
+     * entries of a context menu are set anew for every request; its menu then gets the one handler of the tooltip only
+     * once.
      *
      * @param aMenuItem menu item
      * @param aTooltipText text of the tooltip
@@ -1445,14 +1572,18 @@ public final class ScaffoldGraphPane extends Pane {
     public static void setMenuItemTooltip(MenuItem aMenuItem, String aTooltipText) {
         Tooltip tmpTooltip = GuiUtil.createTooltip(aTooltipText);
         aMenuItem.getProperties().put(ScaffoldGraphPane.MENU_ITEM_TOOLTIP_KEY, tmpTooltip);
+        EventHandler<WindowEvent> tmpInstallHandler = anEvent -> {
+            Node tmpNode = aMenuItem.getStyleableNode();
+            if (tmpNode != null) {
+                Tooltip.install(tmpNode, tmpTooltip);
+            }
+        };
         aMenuItem.parentPopupProperty().addListener((anObservable, anOldPopup, aNewPopup) -> {
+            if (anOldPopup != null) {
+                anOldPopup.removeEventHandler(WindowEvent.WINDOW_SHOWN, tmpInstallHandler);
+            }
             if (aNewPopup != null) {
-                aNewPopup.addEventHandler(WindowEvent.WINDOW_SHOWN, anEvent -> {
-                    Node tmpNode = aMenuItem.getStyleableNode();
-                    if (tmpNode != null) {
-                        Tooltip.install(tmpNode, tmpTooltip);
-                    }
-                });
+                aNewPopup.addEventHandler(WindowEvent.WINDOW_SHOWN, tmpInstallHandler);
             }
         });
     }

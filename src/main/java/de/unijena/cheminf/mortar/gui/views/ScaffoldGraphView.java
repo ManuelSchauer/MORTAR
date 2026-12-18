@@ -68,12 +68,12 @@ import java.util.List;
  * Network", the scaffold type, i.e. the scaffold mode of the scaffold generator, the minimum number of molecules per
  * scaffold with "auto" for the default, the button "Build" that builds the graph of these choices, the progress and the
  * cancel button of a running calculation), a notice when the choices differ from the shown graph, a summary, a line on
- * the shown network of one scaffold, a line on the molecules that are not drawn, a line on the molecules that contribute
- * only their scaffold tree chain to the network, a line if the node limit applies and one sentence on how to read the
- * graph; in the middle, the graph area (see {@link ScaffoldGraphPane}) and a message shown instead of the graph; at the
- * bottom, a bar like the one of the overview (see {@link OverviewView}) with "Save Image..." with the choice of the
- * visible part or the whole graph and the button that closes the window. The view only holds and displays the controls;
- * the window controller connects them.
+ * the shown tree or network of one scaffold, a line on the molecules that are not drawn, a line on the molecules that
+ * contribute only their scaffold tree chain to the network, a line if the node limit applies and one sentence on how to
+ * read the graph; in the middle, the graph area (see {@link ScaffoldGraphPane}) and a message shown instead of the
+ * graph; at the bottom, a bar like the one of the overview (see {@link OverviewView}) with the button "PNG", which
+ * saves an image with the choice of the visible part or the whole graph, and the button that closes the window. The
+ * view only holds and displays the controls; the window controller connects them.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -95,8 +95,8 @@ public final class ScaffoldGraphView extends BorderPane {
      * Information lines above the graph; a line without text is hidden.
      *
      * @param summary summary of molecules, scaffolds and the shown part, null for none
-     * @param focus line on the shown network of one scaffold, e.g. with the whole unique SMILES of the scaffold in its
-     *              tooltip; null for none (the whole graph is shown)
+     * @param focus line on the shown tree or network of one scaffold, e.g. with the whole unique SMILES of the scaffold
+     *              in its tooltip; null for none (the whole graph is shown)
      * @param molecules line on the molecules that are not drawn, with all their names in its tooltip; null for none
      * @param reduced line on the molecules that contribute only their scaffold tree chain to the network, with all their
      *                names in its tooltip; null for none
@@ -130,8 +130,8 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     private static final String EMPHASIS_TEXT_STYLE = "-fx-font-weight: bold;";
     /**
-     * Style of the line on the shown network of one scaffold: bold text in a dark variant of the orange frame of the
-     * scaffold.
+     * Style of the line on the shown tree or network of one scaffold: bold text in a dark variant of the orange frame
+     * of the scaffold.
      */
     private static final String FOCUS_TEXT_STYLE = "-fx-font-weight: bold; -fx-text-fill: #bf360c;";
     /**
@@ -195,15 +195,16 @@ public final class ScaffoldGraphView extends BorderPane {
      */
     private final Label summaryLabel;
     /**
-     * Line naming the scaffold whose network is shown, with the way back to the whole network.
+     * Line naming the scaffold whose tree or network is shown, with the way back to the whole graph.
      */
     private final Label focusLabel;
     /**
-     * Shows the whole network again, part of the line of the shown network of one scaffold.
+     * Shows the whole graph again, all trees or the whole network, part of the line of the shown tree or network of one
+     * scaffold.
      */
-    private final Hyperlink showWholeNetworkHyperlink;
+    private final Hyperlink showWholeGraphHyperlink;
     /**
-     * Line of the shown network of one scaffold: its label and the way back.
+     * Line of the shown tree or network of one scaffold: its label and the way back.
      */
     private final HBox focusBox;
     /**
@@ -265,7 +266,9 @@ public final class ScaffoldGraphView extends BorderPane {
         }
         this.saveImageButton = new SplitMenuButton();
         this.saveImageButton.setText(Message.get("ScaffoldGraphView.saveImageButton.text"));
-        ScaffoldGraphView.setTextWidthAndStandardHeight(this.saveImageButton);
+        //at least the standard width of the export buttons, wider only if the text and the arrow need it
+        this.saveImageButton.setMinWidth(GuiDefinitions.GUI_BUTTON_WIDTH_VALUE);
+        this.saveImageButton.setPrefHeight(GuiDefinitions.GUI_BUTTON_HEIGHT_VALUE);
         this.saveImageButton.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.saveImageButton.tooltip")));
         this.visiblePartMenuItem = ScaffoldGraphView.createRadioMenuItem("ScaffoldGraphView.imageExtent.VISIBLE_PART");
         this.wholeGraphMenuItem = ScaffoldGraphView.createRadioMenuItem("ScaffoldGraphView.imageExtent.WHOLE_GRAPH");
@@ -284,11 +287,11 @@ public final class ScaffoldGraphView extends BorderPane {
         this.focusLabel = new Label();
         this.focusLabel.setStyle(ScaffoldGraphView.FOCUS_TEXT_STYLE);
         this.focusLabel.setMinWidth(0.0);
-        this.showWholeNetworkHyperlink = new Hyperlink(Message.get("ScaffoldGraphView.focus.showWholeNetwork.text"));
-        this.showWholeNetworkHyperlink.setTooltip(GuiUtil.createTooltip(Message.get("ScaffoldGraphView.showWholeNetworkMenuItem.tooltip")));
-        this.showWholeNetworkHyperlink.setMinWidth(Region.USE_PREF_SIZE);
-        this.showWholeNetworkHyperlink.setPadding(Insets.EMPTY);
-        this.focusBox = new HBox(GuiDefinitions.GUI_INSETS_VALUE, this.focusLabel, this.showWholeNetworkHyperlink);
+        this.showWholeGraphHyperlink = new Hyperlink();
+        this.showWholeGraphHyperlink.setMinWidth(Region.USE_PREF_SIZE);
+        this.showWholeGraphHyperlink.setPadding(Insets.EMPTY);
+        this.setWholeGraphLinkType(ScaffoldGraphState.GraphType.TREE);
+        this.focusBox = new HBox(GuiDefinitions.GUI_INSETS_VALUE, this.focusLabel, this.showWholeGraphHyperlink);
         this.focusBox.setAlignment(Pos.CENTER_LEFT);
         this.focusBox.managedProperty().bind(this.focusBox.visibleProperty());
         this.focusBox.setVisible(false);
@@ -386,17 +389,30 @@ public final class ScaffoldGraphView extends BorderPane {
     }
     //
     /**
+     * Sets the text and tooltip of the link in the line of the shown tree or network of one scaffold that shows the
+     * whole graph again: all trees for a tree, the whole network for a network.
+     *
+     * @param aGraphType type of the shown graph
+     */
+    public void setWholeGraphLinkType(ScaffoldGraphState.GraphType aGraphType) {
+        boolean tmpIsTree = aGraphType == ScaffoldGraphState.GraphType.TREE;
+        this.showWholeGraphHyperlink.setText(Message.get(tmpIsTree ? "ScaffoldGraphView.focus.showAllTrees.text" : "ScaffoldGraphView.focus.showWholeNetwork.text"));
+        this.showWholeGraphHyperlink.setTooltip(GuiUtil.createTooltip(Message.get(tmpIsTree ? "ScaffoldGraphView.showAllTreesMenuItem.tooltip"
+                : "ScaffoldGraphView.showWholeNetworkMenuItem.tooltip")));
+    }
+    //
+    /**
      * Shows or hides the progress bar and the cancel button of a running calculation; while it runs, the shown graph
-     * cannot change to the network of one scaffold or back to the whole network (see
-     * {@link ScaffoldGraphPane#setNetworkChangesDisabled(boolean)}).
+     * cannot change to the tree or network of one scaffold or back to the whole graph (see
+     * {@link ScaffoldGraphPane#setFocusChangesDisabled(boolean)}).
      *
      * @param anIsRunning true while a calculation runs
      */
     public void setCalculationRunning(boolean anIsRunning) {
         this.progressBar.setVisible(anIsRunning);
         this.cancelButton.setVisible(anIsRunning);
-        this.graphPane.setNetworkChangesDisabled(anIsRunning);
-        this.showWholeNetworkHyperlink.setDisable(anIsRunning);
+        this.graphPane.setFocusChangesDisabled(anIsRunning);
+        this.showWholeGraphHyperlink.setDisable(anIsRunning);
         if (!anIsRunning) {
             this.progressBar.progressProperty().unbind();
             this.progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
@@ -518,12 +534,12 @@ public final class ScaffoldGraphView extends BorderPane {
     }
     //
     /**
-     * Returns the link in the line of the shown network of one scaffold that shows the whole network again.
+     * Returns the link in the line of the shown tree or network of one scaffold that shows the whole graph again.
      *
-     * @return show whole network hyperlink
+     * @return show whole graph hyperlink
      */
-    public Hyperlink getShowWholeNetworkHyperlink() {
-        return this.showWholeNetworkHyperlink;
+    public Hyperlink getShowWholeGraphHyperlink() {
+        return this.showWholeGraphHyperlink;
     }
     //
     /**
@@ -568,8 +584,8 @@ public final class ScaffoldGraphView extends BorderPane {
     //
     /**
      * Creates the bar at the bottom with the save button and the close button at the right, with the height, insets,
-     * spacing and alignment of the bar at the bottom of the overview (see {@link OverviewView}); the save button is as
-     * wide as its text, which does not fit the standard width of the close button.
+     * spacing and alignment of the bar at the bottom of the overview (see {@link OverviewView}); the save button, "PNG"
+     * with the arrow of its menu, has at least the standard width of the close button.
      *
      * @return bottom bar
      */

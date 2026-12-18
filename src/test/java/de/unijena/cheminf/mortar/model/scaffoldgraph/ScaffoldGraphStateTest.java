@@ -42,7 +42,8 @@ import java.util.stream.IntStream;
 /**
  * Tests the display state of the scaffold graph window (see {@link ScaffoldGraphState}) without JavaFX: the conversion
  * and clamping of a typed minimum with "auto" for the default, the minimum per selection and graph type with its bound,
- * the network of one scaffold with its own minimum, that the focused scaffold is kept within the node limit, and the
+ * the tree and the network of one scaffold with their own minimum, that the focused scaffold is kept within the node
+ * limit, and the
  * state of the build button: whether the choices differ from the shown graph, which minimum the field shows for them
  * and which minimum Build uses.
  *
@@ -108,7 +109,7 @@ class ScaffoldGraphStateTest {
         Assertions.assertEquals(3, tmpCopy.getMinimum(tmpKey, null, tmpNetwork));
         //a focus missing from the network of a changed selection is dropped
         tmpCopy.focus("not in the network");
-        tmpCopy.clearFocusIfMissing(tmpNetwork);
+        tmpCopy.clearFocusIfMissing(null, tmpNetwork);
         Assertions.assertNull(tmpCopy.getFocusedSmiles());
     }
     //
@@ -666,6 +667,73 @@ class ScaffoldGraphStateTest {
     }
     //
     /**
+     * Tests the tree of one scaffold, the focus in a tree: it shows only the tree of the forest that contains the
+     * scaffold, complete from its root, starting with the minimum 1; Build changes its minimum, "auto" gives 1; the
+     * graph of other choices is shown without it, a cancelled way back restores it, the way back restores the minimum
+     * of all trees, and a changed selection without the scaffold leaves it. Within the node limit, the focused scaffold
+     * is kept although the whole tree would leave it out.
+     */
+    @Test
+    void testTreeOfOneScaffold() {
+        ScaffoldTree tmpTree = ScaffoldGraphStateTest.createForest();
+        int tmpNumberOfMolecules = tmpTree.getNumberOfMolecules();
+        ScaffoldGraphState.GraphKey tmpKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.TREE,
+                ScaffoldGraphStateTest.bits(IntStream.range(0, tmpNumberOfMolecules).toArray()));
+        ScaffoldGraphState.GraphKey tmpNetworkKey = new ScaffoldGraphState.GraphKey(ScaffoldGraphState.GraphType.NETWORK, tmpKey.rowIndices());
+        ScaffoldGraphState tmpState = new ScaffoldGraphState();
+        tmpState.requestMinimum(tmpKey, 2, tmpNumberOfMolecules);
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.isFocusedIn(tmpTree, null));
+        Assertions.assertNull(tmpState.selectFocusedTree(tmpTree));
+        //the tree of P0: Q with all its children, although they have fewer molecules than the minimum of all trees
+        tmpState.focus("P0");
+        Assertions.assertTrue(tmpState.isFocusedIn(tmpTree, null));
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals("P0", tmpState.getFocusedSmiles());
+        Assertions.assertEquals(List.of("Q", "P0", "P1", "P2", "P3", "P4"), tmpState.getShownSmiles(tmpTree, null, 1));
+        Assertions.assertEquals(6, tmpState.selectFocusedTree(tmpTree).getNodes().size());
+        Assertions.assertEquals(List.of("Q"), tmpState.getShownSmiles(tmpTree, null, 2));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM));
+        Assertions.assertFalse(tmpState.isPending(tmpKey, 1));
+        Assertions.assertTrue(tmpState.isPending(tmpKey, 2));
+        //Build changes the minimum of the tree of one scaffold, "auto" gives 1; all trees keep their 2
+        Assertions.assertEquals(3, tmpState.requestMinimum(tmpKey, 3, tmpNumberOfMolecules));
+        Assertions.assertEquals(3, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertEquals(1, tmpState.requestMinimum(tmpKey, ScaffoldGraphState.AUTOMATIC_MINIMUM, tmpNumberOfMolecules));
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        //the calculation of another key has no focus, that of the shown key keeps it
+        Assertions.assertNull(tmpState.copyFor(tmpNetworkKey).getFocusedSmiles());
+        Assertions.assertEquals("P0", tmpState.copyFor(tmpKey).getFocusedSmiles());
+        //a cancelled way back restores the tree of the scaffold
+        Assertions.assertTrue(tmpState.clearFocus());
+        tmpState.restoreFocus();
+        Assertions.assertEquals("P0", tmpState.getFocusedSmiles());
+        //the way back: all trees with their minimum
+        Assertions.assertTrue(tmpState.clearFocus());
+        Assertions.assertEquals(2, tmpState.showGraph(tmpKey, tmpTree, null));
+        Assertions.assertFalse(tmpState.getShownSmiles(tmpTree, null, 2).contains("P0"));
+        //a selection whose tree lacks the scaffold leaves the tree of one scaffold
+        tmpState.focus("P0");
+        tmpState.showGraph(tmpKey, tmpTree, null);
+        ScaffoldGraphState tmpCopy = tmpState.copyFor(tmpKey);
+        tmpCopy.clearFocusIfMissing(ScaffoldGraphStateTest.createTreeWithTiesAtLimit(), null);
+        Assertions.assertNull(tmpCopy.getFocusedSmiles());
+        Assertions.assertEquals("P0", tmpState.getFocusedSmiles());
+        //the rare scaffold S39 is kept within the smallest node limit, with its root
+        tmpState.setNodeLimit(ScaffoldGraphState.MINIMUM_NODE_LIMIT);
+        Assertions.assertEquals(-1, tmpTree.selectFrequent(1, ScaffoldGraphState.MINIMUM_NODE_LIMIT).indexOf("S39"));
+        tmpState.focus("S39");
+        Assertions.assertEquals(1, tmpState.showGraph(tmpKey, tmpTree, null));
+        ScaffoldTree tmpShown = tmpState.selectShownTree(tmpTree, 1);
+        Assertions.assertEquals(ScaffoldGraphState.MINIMUM_NODE_LIMIT, tmpShown.getNodes().size());
+        Assertions.assertTrue(tmpShown.isNodeLimitApplied());
+        Assertions.assertTrue(tmpShown.indexOf("S39") >= 0);
+        Assertions.assertEquals(0, tmpShown.getNodes().get(tmpShown.indexOf("S39")).parentIndex());
+        Assertions.assertEquals(-1, tmpShown.indexOf("Q"));
+        Assertions.assertEquals(1, tmpState.getShownEffectiveMinimum());
+    }
+    //
+    /**
      * Tests what closing the window leaves of the state (see {@link ScaffoldGraphState#clear()}): no shown graph, no
      * focus and no chosen minimum, so that the reopened window shows "auto" and Build is enabled for every choice; only
      * the node limit is kept.
@@ -787,7 +855,7 @@ class ScaffoldGraphStateTest {
      * Tests that reducing a graph with its effective minimum draws the same scaffolds with the same edges and numbers of
      * hidden children as reducing it with the requested minimum, for every requested minimum and node limit: of the
      * synthetic tree and network with ties at the limit and of the tree and network of the tutorial molecules in every
-     * scaffold mode; for the network also with a required node, the scaffold of a shown network of one scaffold.
+     * scaffold mode, also with a required node, the scaffold of a shown tree or network of one scaffold.
      */
     @Test
     void testEffectiveMinimumDrawsSameScaffolds() {
@@ -807,22 +875,30 @@ class ScaffoldGraphStateTest {
     }
     //
     /**
-     * Asserts for every requested minimum and node limit that the tree reduced with its effective minimum equals the
-     * tree reduced with the requested minimum.
+     * Asserts for every requested minimum and node limit, without and with every node as required node, that the tree
+     * reduced with its effective minimum equals the tree reduced with the requested minimum, and that a required node
+     * reaching the minimum is kept, also by a limit shorter than its path to the root.
      *
      * @param aWholeTree whole tree
      */
     private static void assertEffectiveMinimumConsistent(ScaffoldTree aWholeTree) {
         int tmpLargestCount = aWholeTree.getNodes().stream().mapToInt(ScaffoldTree.Node::getNumberOfMolecules).max().orElse(1);
-        for (int tmpLimit = 1; tmpLimit <= aWholeTree.getNodes().size() + 1; tmpLimit++) {
-            for (int tmpMinimum = 1; tmpMinimum <= tmpLargestCount; tmpMinimum++) {
-                ScaffoldTree tmpReduced = aWholeTree.selectFrequent(tmpMinimum, tmpLimit);
-                int tmpEffective = ScaffoldGraphState.getEffectiveMinimum(tmpReduced, null, tmpMinimum);
-                Assertions.assertTrue(tmpEffective >= tmpMinimum);
-                ScaffoldTree tmpEffectiveReduced = aWholeTree.selectFrequent(tmpEffective, tmpLimit);
-                Assertions.assertEquals(tmpReduced.getNodes(), tmpEffectiveReduced.getNodes(), "minimum " + tmpMinimum + ", limit " + tmpLimit);
-                for (int i = 0; i < tmpReduced.getNodes().size(); i++) {
-                    Assertions.assertEquals(tmpReduced.getNumberOfHiddenChildren(i), tmpEffectiveReduced.getNumberOfHiddenChildren(i));
+        for (int tmpRequired = -1; tmpRequired < aWholeTree.getNodes().size(); tmpRequired++) {
+            String tmpRequiredSmiles = tmpRequired < 0 ? null : aWholeTree.getNodes().get(tmpRequired).smiles();
+            for (int tmpLimit = 1; tmpLimit <= aWholeTree.getNodes().size() + 1; tmpLimit++) {
+                for (int tmpMinimum = 1; tmpMinimum <= tmpLargestCount; tmpMinimum++) {
+                    ScaffoldTree tmpReduced = aWholeTree.selectFrequent(tmpMinimum, tmpLimit, tmpRequired);
+                    if (tmpRequiredSmiles != null && aWholeTree.getNodes().get(tmpRequired).getNumberOfMolecules() >= tmpMinimum) {
+                        Assertions.assertTrue(tmpReduced.indexOf(tmpRequiredSmiles) >= 0, "required " + tmpRequired + ", limit " + tmpLimit);
+                    }
+                    int tmpEffective = ScaffoldGraphState.getEffectiveMinimum(tmpReduced, null, tmpMinimum);
+                    Assertions.assertTrue(tmpEffective >= tmpMinimum);
+                    ScaffoldTree tmpEffectiveReduced = aWholeTree.selectFrequent(tmpEffective, tmpLimit, tmpRequired);
+                    String tmpCase = "minimum " + tmpMinimum + ", limit " + tmpLimit + ", required " + tmpRequired;
+                    Assertions.assertEquals(tmpReduced.getNodes(), tmpEffectiveReduced.getNodes(), tmpCase);
+                    for (int i = 0; i < tmpReduced.getNodes().size(); i++) {
+                        Assertions.assertEquals(tmpReduced.getNumberOfHiddenChildren(i), tmpEffectiveReduced.getNumberOfHiddenChildren(i), tmpCase);
+                    }
                 }
             }
         }
@@ -874,6 +950,28 @@ class ScaffoldGraphStateTest {
         ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains.toArray(new String[0][]), aSmiles -> true);
         Assertions.assertEquals(41, tmpTree.getNodes().size());
         Assertions.assertEquals(4, ScaffoldGraphState.getDefaultMinimum(tmpTree, null));
+        return tmpTree;
+    }
+    //
+    /**
+     * Returns a forest of 125 molecules: the tree of {@link #createTreeWithTiesAtLimit()} under the root R and a second
+     * tree under the root Q with the five scaffolds P0 to P4 of one molecule each.
+     *
+     * @return tree of two roots
+     */
+    private static ScaffoldTree createForest() {
+        List<String[]> tmpChains = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            for (int k = 0; k < ScaffoldGraphStateTest.getTieCount(i); k++) {
+                tmpChains.add(new String[] {"S" + i, "R"});
+            }
+        }
+        for (int i = 0; i < 5; i++) {
+            tmpChains.add(new String[] {"P" + i, "Q"});
+        }
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains.toArray(new String[0][]), aSmiles -> true);
+        Assertions.assertEquals(47, tmpTree.getNodes().size());
+        Assertions.assertEquals(2, tmpTree.getNumberOfTrees());
         return tmpTree;
     }
     //

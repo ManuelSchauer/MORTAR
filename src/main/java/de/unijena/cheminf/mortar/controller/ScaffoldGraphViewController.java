@@ -56,6 +56,7 @@ import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
 import javafx.event.ActionEvent;
 import javafx.scene.Scene;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.image.Image;
@@ -75,6 +76,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -112,8 +114,8 @@ import java.util.stream.Collectors;
  * of the graph, since its scaffolds take very long to determine. Build builds the
  * graph of the current choices and shows it; the shown graph stays until the next Build has finished, and while the
  * choices differ from it, a notice says so and Build is enabled (see {@link ScaffoldGraphState#isBuildEnabled}).
- * Opening the window shows a request to choose and to press Build. The network of one scaffold, the node limit of the
- * preferences, zoom, move and the overview of the molecules of a scaffold act on the shown graph at once.
+ * Opening the window shows a request to choose and to press Build. The tree or network of one scaffold, the node limit
+ * of the preferences, zoom, move and the overview of the molecules of a scaffold act on the shown graph at once.
  * <p>
  * The scaffold chains and networks of the molecules are determined by a {@link ScaffoldGraphCalculator}, independent of
  * the settings of the "Scaffold Generator" fragmenter (only the scaffold type, i.e. the scaffold mode of the generator,
@@ -125,13 +127,15 @@ import java.util.stream.Collectors;
  * the molecules in progress, while the scaffolds determined so far stay cached for the next Build. The built graphs are
  * kept per selection, graph type, scaffold type and maximum number of rings while the window is open, as are the
  * validity of the scaffolds and the drawings of the recently shown ones by their unique SMILES, which do not depend on
- * the scaffold type. Closing the window discards all of them, the cached scaffolds and the state of the shown graph (see
- * {@link #closeWindow()}), so that their memory is released and the reopened window calculates from scratch. The minimum
- * number of molecules per shown scaffold, the network of one scaffold, the shown graph and the largest number of drawn
- * scaffolds, a setting of the preferences (see {@link #applyNodeLimitSetting()}), are handled by a
- * {@link ScaffoldGraphState}. A double click on a scaffold opens the
- * selected molecules that contain it in an overview window, unless a modal window of the main window, e.g. its own
- * overview, is open.
+ * the scaffold type. Closing the window discards all of them, the cached scaffolds and the state of the shown graph
+ * (see {@link #closeWindow()}), so that their memory is released and the reopened window calculates from scratch. The
+ * minimum number of molecules per shown scaffold, the tree or network of one scaffold, the shown graph and the largest
+ * number of drawn scaffolds, a setting of the preferences (see {@link #applyNodeLimitSetting()}), are handled by a
+ * {@link ScaffoldGraphState}. A double click on a scaffold opens the selected molecules that contain it in an overview
+ * window, unless a modal window of the main window, e.g. its own overview, is open. The context menus of a scaffold and
+ * of the tile of a molecule offer the structure entries of the other views as well (see
+ * {@link GuiUtil#createStructureMenuItems(MoleculeDataModel, Stage)}): copy image, SMILES and name, and the enlarged
+ * structure, whose window is modal for this window only.
  * <p>
  * Below the graph, the molecules without ring system, which have no scaffold, and the molecules left out because of
  * their number of rings each have a section, if there are any (see {@link TileSection}). A section is collapsed to its
@@ -147,7 +151,7 @@ import java.util.stream.Collectors;
 public final class ScaffoldGraphViewController implements IViewToolController {
     //<editor-fold desc="public enum ImageExtent" defaultstate="collapsed">
     /**
-     * Part of the graph that "Save Image..." saves.
+     * Part of the graph that the "PNG" button saves.
      */
     public enum ImageExtent implements IDisplayEnum {
         /**
@@ -227,7 +231,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     public static final ScaffoldGraphState.GraphType DEFAULT_GRAPH_TYPE = ScaffoldGraphState.GraphType.TREE;
     /**
-     * Default of the part of the graph that "Save Image..." saves.
+     * Default of the part of the graph that the "PNG" button saves.
      */
     public static final ImageExtent DEFAULT_IMAGE_EXTENT = ImageExtent.VISIBLE_PART;
     /**
@@ -237,9 +241,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     public static final ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption DEFAULT_SCAFFOLD_MODE =
             ScaffoldGeneratorFragmenter.SGFragmenterScaffoldModeOption.SCAFFOLD;
     /**
-     * Largest number of characters of the unique SMILES of a scaffold named in the line of the network of one scaffold
-     * and in the title of the overview of its molecules; a longer one is shortened, the tooltip of the line has the whole
-     * one.
+     * Largest number of characters of the unique SMILES of a scaffold named in the line of the tree or network of one
+     * scaffold and in the title of the overview of its molecules; a longer one is shortened, the tooltip of the line
+     * has the whole one.
      */
     public static final int MAXIMUM_SHOWN_SMILES_LENGTH = 60;
     //</editor-fold>
@@ -293,8 +297,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private final ScaffoldGraphCalculator calculator;
     /**
-     * Minimum chosen per selection and graph type, the network of one scaffold and the shown graph, while the window is
-     * open.
+     * Minimum chosen per selection and graph type, the tree or network of one scaffold and the shown graph, while the
+     * window is open.
      */
     private final ScaffoldGraphState state;
     /**
@@ -306,7 +310,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      */
     private final SimpleIDisplayEnumConstantProperty graphTypeSetting;
     /**
-     * Part of the graph that "Save Image..." saves, the last chosen one.
+     * Part of the graph that the "PNG" button saves, the last chosen one.
      */
     private final SimpleIDisplayEnumConstantProperty imageExtentSetting;
     /**
@@ -673,8 +677,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * button and Enter in the minimum field build the graph of the choices; the cancel button cancels the running
      * calculation; the save button saves the visible part or the whole graph; the close button closes the window like
      * its title bar (see {@link #closeWindow()}); a double click on a scaffold or a molecule
-     * opens the molecules; the context menus and the link show the network of one scaffold and the whole network again;
-     * a click on the caption of a section expands or collapses it.
+     * opens the molecules; the context menus and the link show the tree or network of one scaffold and the whole graph
+     * again; the context menus of a scaffold and of the tile of a molecule get their structure entries; a click on the
+     * caption of a section expands or collapses it.
      */
     private void addControlListeners() {
         this.updateHint();
@@ -713,15 +718,17 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         this.view.getVisiblePartMenuItem().setOnAction(anEvent -> this.chooseImageExtentAndSave(ImageExtent.VISIBLE_PART));
         this.view.getWholeGraphMenuItem().setOnAction(anEvent -> this.chooseImageExtentAndSave(ImageExtent.WHOLE_GRAPH));
         this.view.getCloseButton().setOnAction(anEvent -> this.closeWindow());
-        this.view.getShowWholeNetworkHyperlink().setOnAction(anEvent -> {
-            this.view.getShowWholeNetworkHyperlink().setVisited(false);
-            this.showWholeNetwork();
+        this.view.getShowWholeGraphHyperlink().setOnAction(anEvent -> {
+            this.view.getShowWholeGraphHyperlink().setVisited(false);
+            this.showWholeGraph();
         });
         ScaffoldGraphPane tmpGraphPane = this.view.getGraphPane();
         tmpGraphPane.setShowMoleculesAction(this::showMoleculesOfNode);
-        tmpGraphPane.setShowScaffoldNetworkAction(this::showNetworkOfScaffold);
-        tmpGraphPane.setShowWholeNetworkAction(this::showWholeNetwork);
+        tmpGraphPane.setShowGraphOfScaffoldAction(this::showGraphOfScaffold);
+        tmpGraphPane.setShowWholeGraphAction(this::showWholeGraph);
         tmpGraphPane.setShowTileMoleculesAction(this::showMoleculesOfTile);
+        tmpGraphPane.setNodeMenuItemsFunction(this::createScaffoldMenuItems);
+        tmpGraphPane.setTileMenuItemsFunction(this::createTileMenuItems);
         tmpGraphPane.setToggleSectionAction(this::toggleSection);
     }
     //
@@ -971,42 +978,43 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //
     /**
      * Sets the sentence on how to read the graph of the shown type (without graph, of the chosen type) and the help in
-     * its tooltip: zoom, move and double
-     * click, the difference of the numbers of tree and network, the fill by frequency, the network of one scaffold, the
-     * sections of the molecules that are not part of the graph, and that the scaffolds are determined from the selected molecules without
-     * stereochemistry and independent of the settings of the fragmenter.
+     * its tooltip: zoom, move and double click, the difference of the numbers of tree and network, the fill by
+     * frequency, the tree or network of one scaffold, the sections of the molecules that are not part of the graph, and
+     * that the scaffolds are determined from the selected molecules without stereochemistry and independent of the
+     * settings of the fragmenter.
      */
     private void updateHint() {
         boolean tmpIsTree = this.getShownGraphType() == ScaffoldGraphState.GraphType.TREE;
         String tmpTooltip = Message.get(tmpIsTree ? "ScaffoldGraphView.tree.hint.tooltip" : "ScaffoldGraphView.network.hint.tooltip") + "\n"
                 + Message.get("ScaffoldGraphView.hint.frequency.tooltip") + "\n"
-                + (tmpIsTree ? "" : Message.get("ScaffoldGraphView.network.hint.focus.tooltip") + "\n")
+                + Message.get(tmpIsTree ? "ScaffoldGraphView.tree.hint.focus.tooltip" : "ScaffoldGraphView.network.hint.focus.tooltip") + "\n"
                 + Message.get("ScaffoldGraphView.hint.noRingSystem.tooltip") + "\n"
                 + Message.get("ScaffoldGraphView.hint.selection.tooltip");
         this.view.setHint(Message.get(tmpIsTree ? "ScaffoldGraphView.tree.hint.text" : "ScaffoldGraphView.network.hint.text"), tmpTooltip);
     }
     //
     /**
-     * Shows the network of the scaffold of the given node of the shown network: the scaffold with its ancestors and
-     * descendants in the whole network, starting with the minimum 1. Does nothing while a calculation runs.
+     * Shows the graph of the scaffold of the given node of the shown graph, starting with the minimum 1: in the tree
+     * the one tree of the whole tree that contains the scaffold, complete from its root, in the network the scaffold
+     * with its ancestors and descendants in the whole network. Does nothing while a calculation runs.
      *
-     * @param aNodeIndex index of the node in the shown network
+     * @param aNodeIndex index of the node in the shown graph
      */
-    private void showNetworkOfScaffold(int aNodeIndex) {
-        ScaffoldNetwork tmpShownNetwork = this.view.getGraphPane().getNetwork();
+    private void showGraphOfScaffold(int aNodeIndex) {
+        String tmpSmiles = this.getShownNodeSmiles(aNodeIndex);
         ScaffoldGraphState.GraphKey tmpShownKey = this.state.getShownKey();
-        if (this.runningTask != null || tmpShownKey == null || tmpShownNetwork == null || aNodeIndex < 0
-                || aNodeIndex >= tmpShownNetwork.getNodes().size()) {
+        if (this.runningTask != null || tmpShownKey == null || tmpSmiles == null) {
             return;
         }
-        this.state.focus(tmpShownNetwork.getNodes().get(aNodeIndex).smiles());
+        this.state.focus(tmpSmiles);
         this.show(tmpShownKey);
     }
     //
     /**
-     * Shows the whole network again, with the minimum it had before. Does nothing while a calculation runs.
+     * Shows the whole graph again, all trees or the whole network, with the minimum it had before. Does nothing while a
+     * calculation runs.
      */
-    private void showWholeNetwork() {
+    private void showWholeGraph() {
         ScaffoldGraphState.GraphKey tmpShownKey = this.state.getShownKey();
         if (this.runningTask == null && tmpShownKey != null && this.state.clearFocus()) {
             this.show(tmpShownKey);
@@ -1014,7 +1022,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Makes the given part of the graph the one that "Save Image..." saves and saves it.
+     * Makes the given part of the graph the one that the "PNG" button saves and saves it.
      *
      * @param anExtent part of the graph to save
      */
@@ -1028,7 +1036,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * {@link OverviewViewController#showPngSaveDialog} and {@link OverviewViewController#createSnapshotWriteThread}):
      * the visible part of the graph area or the whole graph independent of the zoom (see
      * {@link ScaffoldGraphPane#createWholeGraphSnapshot()}), with the sections below the graph as they are shown,
-     * collapsed or expanded; what is shown, also the network of one scaffold. Does nothing without graph. The directory of the chosen file
+     * collapsed or expanded; what is shown, also the tree or network of one scaffold. The alerts after saving speak of
+     * an image, not of the screenshot of the overview. Does nothing without graph. The directory of the chosen file
      * becomes the new recent directory if it can be stored, otherwise the previous one is kept and the file is written
      * anyway (e.g. a protected folder on macOS).
      */
@@ -1059,7 +1068,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         WritableImage tmpImage = this.imageExtentSetting.get() == ImageExtent.WHOLE_GRAPH ? tmpGraphPane.createWholeGraphSnapshot()
                 : tmpGraphPane.createVisiblePartSnapshot();
         this.view.getSaveImageButton().setDisable(true);
-        OverviewViewController.createSnapshotWriteThread(tmpFile, tmpImage, this.view.getSaveImageButton(), this.stage).start();
+        OverviewViewController.createSnapshotWriteThread(tmpFile, tmpImage, this.view.getSaveImageButton(), this.stage,
+                Message.get("ScaffoldGraphView.saveImage.success.title"), Message.get("ScaffoldGraphView.saveImage.success.header"),
+                Message.get("ScaffoldGraphView.saveImage.error.title"), Message.get("ScaffoldGraphView.saveImage.error.header"),
+                Message.get("ScaffoldGraphView.error.text")).start();
     }
     //
     /**
@@ -1086,8 +1098,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             return false;
         }
         ScaffoldGraphState tmpState = this.state.copyFor(aKey);
-        //the scaffold of a shown network of one scaffold can be missing from the network of a changed selection
-        tmpState.clearFocusIfMissing(tmpWholeNetwork);
+        //the scaffold of a shown tree or network of one scaffold can be missing from the graph of a changed selection
+        tmpState.clearFocusIfMissing(tmpWholeTree, tmpWholeNetwork);
         int tmpMinimum = tmpState.getMinimum(aKey, tmpWholeTree, tmpWholeNetwork);
         List<String> tmpNeededSmiles = ScaffoldGraphViewController.getNeededSmiles(tmpState, tmpWholeTree, tmpWholeNetwork, tmpMinimum,
                 this.getMolecules(aKey), this.expandedSections);
@@ -1193,16 +1205,16 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     /**
      * Leaves the shown graph after a cancelled or failed calculation and says so: a minimum requested by the Build that
      * started the calculation is set back to the one before (see
-     * {@link ScaffoldGraphState#restoreRequestedMinimum(ScaffoldGraphState.GraphKey)}), so that later redraws of the shown
-     * graph do not use it; if the calculation was for the shown graph itself, e.g. for its network of one scaffold, the
-     * state is set back to the graph that is still shown (see {@link ScaffoldGraphState#restoreFocus()}). If the node
-     * limit of the preferences was changed since the shown graph was drawn, e.g. while the calculation ran, the shown
-     * graph is drawn again with the current limit (see
+     * {@link ScaffoldGraphState#restoreRequestedMinimum(ScaffoldGraphState.GraphKey)}), so that later redraws of the
+     * shown graph do not use it; if the calculation was for the shown graph itself, e.g. for its tree or network of one
+     * scaffold, the state is set back to the graph that is still shown (see {@link ScaffoldGraphState#restoreFocus()}).
+     * If the node limit of the preferences was changed since the shown graph was drawn, e.g. while the calculation ran,
+     * the shown graph is drawn again with the current limit (see
      * {@link ScaffoldGraphState#isRedrawAfterCancellationNeeded(ScaffoldGraphState.GraphKey, int)}): at once if its
      * drawings are kept, otherwise after a calculation of the missing drawings, during which the window shows that a
-     * calculation runs; a cancelled or failed calculation that drew the shown graph with the current limit does not start
-     * another one. The notice that the calculation was cancelled is shown when no calculation runs and the choices differ
-     * from the shown graph, and Build is enabled again then.
+     * calculation runs; a cancelled or failed calculation that drew the shown graph with the current limit does not
+     * start another one. The notice that the calculation was cancelled is shown when no calculation runs and the
+     * choices differ from the shown graph, and Build is enabled again then.
      *
      * @param aKey graph type, scaffold type and selection of the calculation
      * @param aNodeLimit node limit with which the calculation was started
@@ -1295,7 +1307,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
                     return null;
                 }
                 ScaffoldGraphState tmpState = anInput.state();
-                tmpState.clearFocusIfMissing(tmpWholeNetwork);
+                tmpState.clearFocusIfMissing(tmpWholeTree, tmpWholeNetwork);
                 int tmpMinimum = tmpState.getMinimum(anInput.key(), tmpWholeTree, tmpWholeNetwork);
                 List<String> tmpMissingList = ScaffoldGraphViewController.getNeededSmiles(tmpState, tmpWholeTree, tmpWholeNetwork, tmpMinimum, tmpMolecules,
                         anInput.expandedSections()).stream().filter(aSmiles -> tmpImageMap.get(aSmiles) == null).toList();
@@ -1325,12 +1337,14 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //
     /**
      * Shows the given graph of the selection with its information lines and the sections of the molecules that are not
-     * part of it (none in the network of one scaffold), makes it the shown graph of the state (see
-     * {@link ScaffoldGraphState#showGraph(ScaffoldGraphState.GraphKey, ScaffoldTree, ScaffoldNetwork)}), which gives the
-     * minimum with which it is reduced and its effective minimum, and updates the controls; if the choices are those of
-     * the shown graph, the minimum field shows the effective minimum, which the summary names as well: the smallest
-     * number of molecules of the drawn scaffolds if the node limit applies, otherwise the minimum used. In the network, the network of one scaffold is shown if one is chosen. If only the sections differ from the
-     * shown ones, e.g. since one was expanded meanwhile, only they are replaced, so that zoom and position are kept.
+     * part of it (none in the tree or network of one scaffold), makes it the shown graph of the state (see
+     * {@link ScaffoldGraphState#showGraph(ScaffoldGraphState.GraphKey, ScaffoldTree, ScaffoldNetwork)}), which gives
+     * the minimum with which it is reduced and its effective minimum, and updates the controls; if the choices are
+     * those of the shown graph, the minimum field shows the effective minimum, which the summary names as well: the
+     * smallest number of molecules of the drawn scaffolds if the node limit applies, otherwise the minimum used. The
+     * tree or network of one scaffold is shown if one is chosen, with the scaffold in an orange frame. If only the
+     * sections differ from the shown ones, e.g. since one was expanded meanwhile, only they are replaced, so that zoom
+     * and position are kept.
      *
      * @param aKey graph type and selection
      * @param aWholeTree whole tree of the selection, null for a network
@@ -1344,11 +1358,13 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         if (aKey.equals(this.choiceKey)) {
             this.setFieldMinimum(tmpEffectiveMinimum);
         }
-        ScaffoldNetwork tmpLineage = this.state.selectLineage(aWholeNetwork);
         ScaffoldTree tmpShownTree = aWholeTree == null ? null : this.state.selectShownTree(aWholeTree, tmpMinimum);
         ScaffoldNetwork tmpShownNetwork = aWholeNetwork == null ? null : this.state.selectShownNetwork(aWholeNetwork, tmpMinimum);
-        boolean tmpIsFocused = tmpLineage != null;
-        int tmpShownFocusIndex = tmpIsFocused ? tmpShownNetwork.indexOf(this.state.getFocusedSmiles()) : -1;
+        boolean tmpIsFocused = this.state.isFocusedIn(aWholeTree, aWholeNetwork);
+        int tmpShownFocusIndex = -1;
+        if (tmpIsFocused) {
+            tmpShownFocusIndex = tmpShownTree != null ? tmpShownTree.indexOf(this.state.getFocusedSmiles()) : tmpShownNetwork.indexOf(this.state.getFocusedSmiles());
+        }
         List<String> tmpShownSmiles = ScaffoldGraphViewController.getSmiles(tmpShownTree, tmpShownNetwork);
         boolean tmpIsWholeGraphEmpty = aWholeTree != null ? aWholeTree.getNodes().isEmpty() : aWholeNetwork.getNodes().isEmpty();
         List<TileSection> tmpSections = tmpIsFocused ? List.of() : ScaffoldGraphViewController.getSections(aWholeTree, aWholeNetwork);
@@ -1368,13 +1384,14 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             //drawn again only if the shown scaffolds change, so that zoom and selection are kept otherwise; the sections
             // of one key differ only in what is expanded and drawn
             if (!tmpIsSameKey || !tmpShownSmiles.equals(ScaffoldGraphViewController.getSmiles(tmpGraphPane.getTree(), tmpGraphPane.getNetwork()))
-                    || tmpIsFocused != tmpGraphPane.isScaffoldNetworkShown() || tmpShownFocusIndex != tmpGraphPane.getFocusedIndex()
+                    || tmpIsFocused != tmpGraphPane.isGraphOfScaffoldShown() || tmpShownFocusIndex != tmpGraphPane.getFocusedIndex()
                     || !tmpGraphPane.isShowingContent()) {
                 this.view.setMessage(null);
                 if (tmpShownNetwork != null) {
                     tmpGraphPane.showNetwork(tmpShownNetwork, this.imageMap::get, tmpIsFocused, tmpShownFocusIndex, tmpTileAreas);
                 } else {
-                    tmpGraphPane.showTree(tmpShownTree.getNodes().isEmpty() ? null : tmpShownTree, this.imageMap::get, tmpTileAreas);
+                    tmpGraphPane.showTree(tmpShownTree.getNodes().isEmpty() ? null : tmpShownTree, this.imageMap::get, tmpIsFocused, tmpShownFocusIndex,
+                            tmpTileAreas);
                 }
             } else if (!tmpTileAreas.equals(tmpGraphPane.getTileAreas())) {
                 tmpGraphPane.setTileAreas(tmpTileAreas);
@@ -1383,8 +1400,9 @@ public final class ScaffoldGraphViewController implements IViewToolController {
         }
         String tmpSummary = aWholeTree != null ? this.getTreeSummary(aWholeTree, tmpShownTree, tmpEffectiveMinimum)
                 : this.getNetworkSummary(aWholeNetwork, tmpShownNetwork, tmpEffectiveMinimum);
-        this.view.setInformation(new ScaffoldGraphView.Information(tmpSummary, this.getFocusLine(aWholeNetwork, tmpLineage, tmpShownNetwork),
-                this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getReducedLine(aWholeNetwork), tmpLimit));
+        this.view.setWholeGraphLinkType(aKey.type());
+        this.view.setInformation(new ScaffoldGraphView.Information(tmpSummary, tmpIsFocused ? this.getFocusLine(aWholeTree, aWholeNetwork, tmpShownTree,
+                tmpShownNetwork) : null, this.getNotDrawnLine(aWholeTree, aWholeNetwork), this.getReducedLine(aWholeNetwork), tmpLimit));
         this.view.getSaveImageButton().setDisable(!this.view.getGraphPane().isShowingContent());
         this.updateBuildControls();
     }
@@ -1452,7 +1470,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * drawings of an expanded one were made, which lays out only them again, without moving the graph or changing zoom
      * and position. A tile whose drawing is not made yet shows only the name of its molecule; if asked to, the missing
      * drawings of the expanded sections are made in the background (see {@link #startDrawing}). Does nothing without
-     * shown sections, e.g. in the network of one scaffold.
+     * shown sections, e.g. in the tree or network of one scaffold.
      *
      * @param anIsDrawingStarted true to start the drawing of the missing drawings of the expanded sections
      */
@@ -1594,23 +1612,33 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     }
     //
     /**
-     * Returns the line on the shown network of one scaffold.
+     * Returns the line on the shown tree or network of one scaffold, the focused scaffold of the state, which is part
+     * of the given whole graph: in the tree the number of scaffolds of its tree, with the root in the tooltip, in the
+     * network the number of scaffolds of its network with its smaller and larger scaffolds.
      *
+     * @param aWholeTree whole tree, null for a network
      * @param aWholeNetwork whole network, null for a tree
-     * @param aLineage network of the focused scaffold, null if none is shown
-     * @param aShownNetwork shown part of it
-     * @return line with the whole unique SMILES in its tooltip, null if no network of one scaffold is shown
+     * @param aShownTree shown part of the tree of the scaffold, null for a network
+     * @param aShownNetwork shown part of the network of the scaffold, null for a tree
+     * @return line with the whole unique SMILES in its tooltip
      */
-    private ScaffoldGraphView.Line getFocusLine(ScaffoldNetwork aWholeNetwork, ScaffoldNetwork aLineage, ScaffoldNetwork aShownNetwork) {
-        if (aLineage == null) {
-            return null;
-        }
+    private ScaffoldGraphView.Line getFocusLine(ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork, ScaffoldTree aShownTree,
+                                                ScaffoldNetwork aShownNetwork) {
         String tmpSmiles = this.state.getFocusedSmiles();
+        if (aWholeTree != null) {
+            ScaffoldTree tmpTreeOfScaffold = this.state.selectFocusedTree(aWholeTree);
+            String tmpRootSmiles = aWholeTree.getNodes().get(aWholeTree.getRootIndex(aWholeTree.indexOf(tmpSmiles))).smiles();
+            String tmpText = String.format(Message.get("ScaffoldGraphView.focus.tree.text"), ScaffoldGraphViewController.shorten(tmpSmiles),
+                    ScaffoldGraphViewController.count(tmpTreeOfScaffold.getNodes().size(), "scaffolds"),
+                    ScaffoldGraphViewController.count(aShownTree.getNodes().size(), "scaffolds"));
+            return new ScaffoldGraphView.Line(tmpText, String.format(Message.get("ScaffoldGraphView.focus.tree.tooltip"), tmpSmiles, tmpRootSmiles));
+        }
+        ScaffoldNetwork tmpLineage = this.state.selectLineage(aWholeNetwork);
         int tmpFocusIndex = aWholeNetwork.indexOf(tmpSmiles);
-        String tmpText = String.format(Message.get("ScaffoldGraphView.focus.text"), ScaffoldGraphViewController.shorten(tmpSmiles),
-                ScaffoldGraphViewController.count(aLineage.getNodes().size(), "scaffolds"), aWholeNetwork.getAncestorIndices(tmpFocusIndex).length,
+        String tmpText = String.format(Message.get("ScaffoldGraphView.focus.network.text"), ScaffoldGraphViewController.shorten(tmpSmiles),
+                ScaffoldGraphViewController.count(tmpLineage.getNodes().size(), "scaffolds"), aWholeNetwork.getAncestorIndices(tmpFocusIndex).length,
                 aWholeNetwork.getDescendantIndices(tmpFocusIndex).length, ScaffoldGraphViewController.count(aShownNetwork.getNodes().size(), "scaffolds"));
-        return new ScaffoldGraphView.Line(tmpText, String.format(Message.get("ScaffoldGraphView.focus.tooltip"), tmpSmiles));
+        return new ScaffoldGraphView.Line(tmpText, String.format(Message.get("ScaffoldGraphView.focus.network.tooltip"), tmpSmiles));
     }
     //
     /**
@@ -1708,21 +1736,12 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * @param aTileIndex index of the tile in the section, -1 for all molecules of the section
      */
     private void showMoleculesOfTile(int aSectionIndex, int aTileIndex) {
+        int[] tmpSectionIndices = this.getShownSectionMoleculeIndices(aSectionIndex);
+        if (tmpSectionIndices == null || aTileIndex >= tmpSectionIndices.length) {
+            return;
+        }
         ScaffoldGraphState.GraphKey tmpKey = this.state.getShownKey();
-        if (tmpKey == null || aSectionIndex < 0 || aSectionIndex >= this.shownSections.size()) {
-            return;
-        }
-        boolean tmpIsTree = tmpKey.type() == ScaffoldGraphState.GraphType.TREE;
-        ScaffoldTree tmpTree = tmpIsTree ? this.treeMap.get(tmpKey) : null;
-        ScaffoldNetwork tmpNetwork = tmpIsTree ? null : this.networkMap.get(tmpKey);
-        if (tmpTree == null && tmpNetwork == null) {
-            return;
-        }
         TileSection tmpSection = this.shownSections.get(aSectionIndex);
-        int[] tmpSectionIndices = ScaffoldGraphViewController.getSectionMoleculeIndices(tmpSection, tmpTree, tmpNetwork);
-        if (aTileIndex >= tmpSectionIndices.length) {
-            return;
-        }
         int[] tmpIndices = aTileIndex < 0 ? tmpSectionIndices : new int[] {tmpSectionIndices[aTileIndex]};
         String tmpTitle;
         if (aTileIndex >= 0) {
@@ -1733,6 +1752,85 @@ public final class ScaffoldGraphViewController implements IViewToolController {
             tmpTitle = String.format(Message.get("ScaffoldGraphView.moreRings.overview.title"), tmpKey.moleculeRingLimit());
         }
         this.openOverview(tmpTitle, tmpIndices);
+    }
+    //
+    /**
+     * Returns the indices of the molecules of the given section of the shown graph.
+     *
+     * @param aSectionIndex index of the section in the graph area
+     * @return indices of the molecules in the shown graph in ascending order, null if there is no such section
+     */
+    private int[] getShownSectionMoleculeIndices(int aSectionIndex) {
+        ScaffoldGraphState.GraphKey tmpKey = this.state.getShownKey();
+        if (tmpKey == null || aSectionIndex < 0 || aSectionIndex >= this.shownSections.size()) {
+            return null;
+        }
+        boolean tmpIsTree = tmpKey.type() == ScaffoldGraphState.GraphType.TREE;
+        ScaffoldTree tmpTree = tmpIsTree ? this.treeMap.get(tmpKey) : null;
+        ScaffoldNetwork tmpNetwork = tmpIsTree ? null : this.networkMap.get(tmpKey);
+        if (tmpTree == null && tmpNetwork == null) {
+            return null;
+        }
+        return ScaffoldGraphViewController.getSectionMoleculeIndices(this.shownSections.get(aSectionIndex), tmpTree, tmpNetwork);
+    }
+    //
+    /**
+     * Returns the unique SMILES of the scaffold of the given node of the shown graph.
+     *
+     * @param aNodeIndex index of the node in the shown tree or network
+     * @return unique SMILES, null if there is no such node
+     */
+    private String getShownNodeSmiles(int aNodeIndex) {
+        if (this.view == null || aNodeIndex < 0) {
+            return null;
+        }
+        ScaffoldGraphPane tmpGraphPane = this.view.getGraphPane();
+        if (tmpGraphPane.getTree() != null) {
+            List<ScaffoldTree.Node> tmpNodes = tmpGraphPane.getTree().getNodes();
+            return aNodeIndex < tmpNodes.size() ? tmpNodes.get(aNodeIndex).smiles() : null;
+        }
+        if (tmpGraphPane.getNetwork() != null) {
+            List<ScaffoldNetwork.Node> tmpNodes = tmpGraphPane.getNetwork().getNodes();
+            return aNodeIndex < tmpNodes.size() ? tmpNodes.get(aNodeIndex).smiles() : null;
+        }
+        return null;
+    }
+    //
+    /**
+     * Returns the structure entries of the context menu of the given node of the shown graph, those of the other views
+     * (see {@link GuiUtil#createStructureMenuItems(MoleculeDataModel, Stage)}), for a data model of its scaffold
+     * created from its unique SMILES: a scaffold is no imported molecule and has no name, so that its unique SMILES
+     * serves as its name as well, which "Copy Name/ID" copies. The enlarged structure is owned by this window and modal
+     * for it only, so that the main window stays usable as with the window itself; unlike the overview (see
+     * {@link #openOverview(String, int[])}), every enlarged structure is a window of its own, so that a modal window of
+     * the main window does not prevent it.
+     *
+     * @param aNodeIndex index of the node in the shown graph
+     * @return new menu items, empty if there is no such node or no window
+     */
+    private List<MenuItem> createScaffoldMenuItems(int aNodeIndex) {
+        String tmpSmiles = this.getShownNodeSmiles(aNodeIndex);
+        if (tmpSmiles == null || !this.isWindowShowing()) {
+            return List.of();
+        }
+        return GuiUtil.createStructureMenuItems(new MoleculeDataModel(tmpSmiles, tmpSmiles, new HashMap<>()), this.stage);
+    }
+    //
+    /**
+     * Returns the structure entries of the context menu of the given tile of a section, those of the other views (see
+     * {@link GuiUtil#createStructureMenuItems(MoleculeDataModel, Stage)}) for its molecule, with the enlarged structure
+     * owned by this window as for a scaffold (see {@link #createScaffoldMenuItems(int)}).
+     *
+     * @param aSectionIndex index of the section in the graph area
+     * @param aTileIndex index of the tile of a molecule in the section
+     * @return new menu items, empty if there is no such tile or no window
+     */
+    private List<MenuItem> createTileMenuItems(int aSectionIndex, int aTileIndex) {
+        int[] tmpSectionIndices = this.getShownSectionMoleculeIndices(aSectionIndex);
+        if (tmpSectionIndices == null || aTileIndex < 0 || aTileIndex >= tmpSectionIndices.length || !this.isWindowShowing()) {
+            return List.of();
+        }
+        return GuiUtil.createStructureMenuItems(this.moleculeList.get(this.shownRowIndices[tmpSectionIndices[aTileIndex]]), this.stage);
     }
     //
     /**
@@ -1823,9 +1921,10 @@ public final class ScaffoldGraphViewController implements IViewToolController {
      * Releases everything the window holds when it is closed, by its Close button, its title bar, a new import or when
      * the GUI is cleared: cancels its running calculation and drawing, whose results are then dropped, and forgets the
      * window; discards the molecules, the built graphs, the validity of the scaffolds, all drawings, the state with the
-     * shown graph, its network of one scaffold and the chosen minima, and the cached scaffolds of the calculator of all
-     * scaffold types, so that their memory is released and the reopened window is empty until Build, which calculates
-     * from scratch. The settings of the view tool, which sections are expanded and the followed molecule list are kept.
+     * shown graph, its tree or network of one scaffold and the chosen minima, and the cached scaffolds of the
+     * calculator of all scaffold types, so that their memory is released and the reopened window is empty until Build,
+     * which calculates from scratch. The settings of the view tool, which sections are expanded and the followed
+     * molecule list are kept.
      */
     private void release() {
         if (this.runningTask != null) {
@@ -1880,8 +1979,8 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     //<editor-fold desc="private static methods" defaultstate="collapsed">
     /**
      * Returns the unique SMILES of the scaffolds and molecules whose drawings are needed to show a whole graph with the
-     * given minimum: the shown scaffolds and, unless the network of one scaffold is shown, the molecules of the expanded
-     * sections that get a tile; a collapsed section needs none.
+     * given minimum: the shown scaffolds and, unless the tree or network of one scaffold is shown, the molecules of the
+     * expanded sections that get a tile; a collapsed section needs none.
      *
      * @param aState display state with the focus
      * @param aWholeTree whole tree, null for a network
@@ -1894,7 +1993,7 @@ public final class ScaffoldGraphViewController implements IViewToolController {
     private static List<String> getNeededSmiles(ScaffoldGraphState aState, ScaffoldTree aWholeTree, ScaffoldNetwork aWholeNetwork, int aMinimum,
                                                 List<MoleculeDataModel> aMolecules, Set<TileSection> anExpandedSections) {
         List<String> tmpSmiles = new ArrayList<>(aState.getShownSmiles(aWholeTree, aWholeNetwork, aMinimum));
-        if (aState.selectLineage(aWholeNetwork) == null) {
+        if (!aState.isFocusedIn(aWholeTree, aWholeNetwork)) {
             tmpSmiles.addAll(ScaffoldGraphViewController.getTileSmiles(aWholeTree, aWholeNetwork, aMolecules, anExpandedSections));
         }
         return tmpSmiles;

@@ -37,12 +37,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.stream.IntStream;
 
 /**
  * Tests the merged scaffold tree (see {@link ScaffoldTreeBuilder} and {@link ScaffoldTree}): the tree of hand-made
  * molecules with known scaffold chains, the merging of chains with shared parents, molecules without scaffold or valid
  * scaffold, invalid scaffolds, the counts and shares, scaffolds with disagreeing parents, the order of the nodes, the
- * minimum filter, the node limit and the default minimum.
+ * minimum filter, the node limit with and without required node, the tree of one scaffold and the default minimum.
  *
  * @author Manuel Schauer
  * @version 1.0.0.0
@@ -249,6 +250,127 @@ class ScaffoldTreeTest {
         ScaffoldTree tmpEqual = ScaffoldTreeBuilder.build(new String[][] {{"A"}, {"B"}, {"C"}}, aSmiles -> true);
         Assertions.assertEquals(1, tmpEqual.getDefaultMinimum(2));
         Assertions.assertThrows(IllegalArgumentException.class, () -> tmpEqual.getDefaultMinimum(0));
+    }
+    //
+    /**
+     * Tests the tree of one scaffold (see {@link ScaffoldTree#selectTreeOf(int)}): of a forest of the roots R and Q,
+     * every scaffold of the tree of R gives the whole tree of R, complete from its root, also the other branch S2, and
+     * Q gives its own tree; the nodes keep preorder, depths, molecules and the counts of the whole forest, hide
+     * nothing, and can be reduced further. On a random forest, every scaffold gives exactly the scaffolds of its root,
+     * connected.
+     */
+    @Test
+    void testTreeOfOneScaffold() {
+        String[][] tmpChains = {{"T1", "S1", "R"}, {"T1", "S1", "R"}, {"S1", "R"}, {"S2", "R"}, {"P1", "Q"}, {"P1", "Q"}, {"Q"}};
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChains, aSmiles -> true);
+        Assertions.assertEquals(List.of("R", "S1", "T1", "S2", "Q", "P1"), ScaffoldTreeTest.getSmiles(tmpTree));
+        Assertions.assertEquals(tmpTree.indexOf("R"), tmpTree.getRootIndex(tmpTree.indexOf("T1")));
+        Assertions.assertEquals(tmpTree.indexOf("Q"), tmpTree.getRootIndex(tmpTree.indexOf("Q")));
+        Assertions.assertEquals(-1, tmpTree.indexOf("X"));
+        for (String tmpSmiles : List.of("R", "S1", "T1", "S2")) {
+            ScaffoldTree tmpOfScaffold = tmpTree.selectTreeOf(tmpTree.indexOf(tmpSmiles));
+            Assertions.assertEquals(List.of("R", "S1", "T1", "S2"), ScaffoldTreeTest.getSmiles(tmpOfScaffold), tmpSmiles);
+            Assertions.assertArrayEquals(new int[] {-1, 0, 1, 0}, tmpOfScaffold.getParentIndices());
+            Assertions.assertArrayEquals(new int[] {4, 3, 2, 1}, ScaffoldTreeTest.getCounts(tmpOfScaffold));
+            Assertions.assertEquals(2, tmpOfScaffold.getNodes().get(2).depth());
+            Assertions.assertArrayEquals(tmpTree.getNodes().get(tmpTree.indexOf("T1")).moleculeIndices(), tmpOfScaffold.getNodes().get(2).moleculeIndices());
+            //the counts of the whole forest
+            Assertions.assertEquals(7, tmpOfScaffold.getNumberOfMolecules());
+            Assertions.assertEquals(6, tmpOfScaffold.getNumberOfScaffolds());
+            Assertions.assertEquals(2, tmpOfScaffold.getNumberOfTrees());
+            Assertions.assertEquals(1, tmpOfScaffold.getMinimum());
+            Assertions.assertEquals(4, tmpOfScaffold.getNumberOfScaffoldsAtMinimum());
+            Assertions.assertFalse(tmpOfScaffold.isNodeLimitApplied());
+            for (int i = 0; i < tmpOfScaffold.getNodes().size(); i++) {
+                Assertions.assertEquals(0, tmpOfScaffold.getNumberOfHiddenChildren(i));
+            }
+        }
+        ScaffoldTree tmpTreeOfQ = tmpTree.selectTreeOf(tmpTree.indexOf("P1"));
+        Assertions.assertEquals(List.of("Q", "P1"), ScaffoldTreeTest.getSmiles(tmpTreeOfQ));
+        Assertions.assertArrayEquals(new int[] {-1, 0}, tmpTreeOfQ.getParentIndices());
+        Assertions.assertArrayEquals(new int[] {3, 2}, ScaffoldTreeTest.getCounts(tmpTreeOfQ));
+        //reduced with the minimum 3: R and S1 are kept and count their left out children
+        ScaffoldTree tmpReduced = tmpTree.selectTreeOf(tmpTree.indexOf("T1")).selectFrequent(3, ScaffoldGraphState.NODE_LIMIT, 2);
+        Assertions.assertEquals(List.of("R", "S1"), ScaffoldTreeTest.getSmiles(tmpReduced));
+        Assertions.assertEquals(1, tmpReduced.getNumberOfHiddenChildren(0));
+        Assertions.assertEquals(1, tmpReduced.getNumberOfHiddenChildren(1));
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> tmpTree.selectTreeOf(-1));
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> tmpTree.selectTreeOf(tmpTree.getNodes().size()));
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> tmpTree.getRootIndex(tmpTree.getNodes().size()));
+        //random forest of three roots
+        ScaffoldTree tmpRandom = ScaffoldTreeBuilder.build(ScaffoldTreeTest.createRandomChains(new Random(19L), 300), aSmiles -> true);
+        Assertions.assertEquals(3, tmpRandom.getNumberOfTrees());
+        for (int i = 0; i < tmpRandom.getNodes().size(); i++) {
+            int tmpRoot = tmpRandom.getRootIndex(i);
+            List<String> tmpExpected = IntStream.range(0, tmpRandom.getNodes().size()).filter(aNode -> tmpRandom.getRootIndex(aNode) == tmpRoot)
+                    .mapToObj(aNode -> tmpRandom.getNodes().get(aNode).smiles()).toList();
+            ScaffoldTree tmpOfScaffold = tmpRandom.selectTreeOf(i);
+            Assertions.assertEquals(tmpExpected, ScaffoldTreeTest.getSmiles(tmpOfScaffold));
+            ScaffoldTreeTest.assertConnected(tmpRandom, tmpOfScaffold);
+        }
+    }
+    //
+    /**
+     * Tests the required node of the reduction (see {@link ScaffoldTree#selectFrequent(int, int, int)}): a rare
+     * scaffold A3 three rings below the root R, whose ten other children are more frequent, is kept with its whole path
+     * to R within a limit of five, and the tree stays connected; a limit shorter than the path keeps only A3 and its
+     * nearest ancestor, which becomes a root of the reduced tree; a required node below the minimum and one below the
+     * limit change nothing. On a random forest, every required node is kept for every limit, and the tree stays
+     * connected whenever the path of the node fits the limit.
+     */
+    @Test
+    void testRequiredNodeKeptWithinNodeLimit() {
+        List<String[]> tmpChainList = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            tmpChainList.add(new String[] {"S" + i, "R"});
+            tmpChainList.add(new String[] {"S" + i, "R"});
+        }
+        tmpChainList.add(new String[] {"A3", "A2", "A1", "R"});
+        ScaffoldTree tmpTree = ScaffoldTreeBuilder.build(tmpChainList.toArray(new String[0][]), aSmiles -> true);
+        int tmpRequired = tmpTree.indexOf("A3");
+        Assertions.assertEquals(3, tmpTree.getNodes().get(tmpRequired).depth());
+        //without the required node, the limit leaves it out
+        Assertions.assertEquals(-1, tmpTree.selectFrequent(1, 5).indexOf("A3"));
+        Assertions.assertEquals(tmpTree.selectFrequent(1, 5).getNodes(), tmpTree.selectFrequent(1, 5, -1).getNodes());
+        //the required node with its path and the most frequent other scaffold
+        ScaffoldTree tmpReduced = tmpTree.selectFrequent(1, 5, tmpRequired);
+        Assertions.assertEquals(List.of("R", "S0", "A1", "A2", "A3"), ScaffoldTreeTest.getSmiles(tmpReduced));
+        ScaffoldTreeTest.assertConnected(tmpTree, tmpReduced);
+        Assertions.assertTrue(tmpReduced.isNodeLimitApplied());
+        Assertions.assertEquals(14, tmpReduced.getNumberOfScaffoldsAtMinimum());
+        Assertions.assertEquals(9, tmpReduced.getNumberOfHiddenChildren(0));
+        //a limit shorter than the path: the required node and its nearest ancestor, which becomes a root
+        ScaffoldTree tmpCut = tmpTree.selectFrequent(1, 2, tmpRequired);
+        Assertions.assertEquals(List.of("A2", "A3"), ScaffoldTreeTest.getSmiles(tmpCut));
+        Assertions.assertArrayEquals(new int[] {-1, 0}, tmpCut.getParentIndices());
+        Assertions.assertEquals(2, tmpCut.getNodes().get(0).depth());
+        Assertions.assertEquals(0, tmpCut.getNumberOfHiddenChildren(0));
+        Assertions.assertTrue(tmpCut.isNodeLimitApplied());
+        //below the minimum or below the limit, the required node changes nothing
+        Assertions.assertEquals(tmpTree.selectFrequent(2, 5).getNodes(), tmpTree.selectFrequent(2, 5, tmpRequired).getNodes());
+        Assertions.assertEquals(tmpTree.selectFrequent(1, 100).getNodes(), tmpTree.selectFrequent(1, 100, tmpRequired).getNodes());
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> tmpTree.selectFrequent(1, 5, tmpTree.getNodes().size()));
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> tmpTree.selectFrequent(1, 5, -2));
+        //random forest
+        ScaffoldTree tmpRandom = ScaffoldTreeBuilder.build(ScaffoldTreeTest.createRandomChains(new Random(23L), 200), aSmiles -> true);
+        int tmpSize = tmpRandom.getNodes().size();
+        for (int r = 0; r < tmpSize; r++) {
+            ScaffoldTree.Node tmpRequiredNode = tmpRandom.getNodes().get(r);
+            for (int tmpLimit : new int[] {1, 2, 3, 5, 10, 25, tmpSize}) {
+                ScaffoldTree tmpReducedRandom = tmpRandom.selectFrequent(1, tmpLimit, r);
+                String tmpCase = "required " + tmpRequiredNode.smiles() + ", limit " + tmpLimit;
+                Assertions.assertTrue(tmpReducedRandom.indexOf(tmpRequiredNode.smiles()) >= 0, tmpCase);
+                Assertions.assertEquals(Math.min(tmpLimit, tmpSize), tmpReducedRandom.getNodes().size(), tmpCase);
+                if (tmpRequiredNode.depth() < tmpLimit) {
+                    ScaffoldTreeTest.assertConnected(tmpRandom, tmpReducedRandom);
+                } else {
+                    //only the required node and its nearest ancestors
+                    for (ScaffoldTree.Node tmpNode : tmpReducedRandom.getNodes()) {
+                        Assertions.assertTrue(tmpRequiredNode.smiles().startsWith(tmpNode.smiles()), tmpCase);
+                    }
+                }
+            }
+        }
     }
     //
     /**
