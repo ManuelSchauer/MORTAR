@@ -556,6 +556,12 @@ class BiosynfoniFragmenterTest {
                 {"NON_STD_AMINOS", "CC(C)(N)C(=O)O", "0", "1"},
                 {"NON_STD_AMINOS", "COC(=O)C(C)N", "1", "0"},
                 {"NON_STD_AMINOS", "CC(N)C(=O)O", "0", "0"},
+                //glutamine, missing in the side-chain list of the original pattern, is a standard amino acid and no
+                // non-standard one, also as residue in a peptide
+                {"ALL_STD_AMINOS", "NC(CCC(N)=O)C(=O)O", "0", "1"},
+                {"NON_STD_AMINOS", "NC(CCC(N)=O)C(=O)O", "0", "0"},
+                {"ALL_STD_AMINOS", "CC(=O)NC(CCC(N)=O)C(=O)NC", "0", "1"},
+                {"NON_STD_AMINOS", "CC(=O)NC(CCC(N)=O)C(=O)NC", "0", "0"},
                 //open-chain sugars: sorbitol and ribitol, but not glucopyranose and ribofuranose
                 {"S_OPENPYR_C6O6", "OCC(O)C(O)C(O)C(O)CO", "1", "1"},
                 {"S_OPENPYR_C6O6", "OCC1OC(O)C(O)C(O)C1O", "1", "0"},
