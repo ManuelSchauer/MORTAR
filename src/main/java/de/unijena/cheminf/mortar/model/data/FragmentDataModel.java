@@ -309,7 +309,8 @@ public class FragmentDataModel extends MoleculeDataModel {
     //
     /**
      * Creates and returns an ImageView of this fragment as 2D structure of the given size with the given text below
-     * the structure. If the given height is too small for the text, the structure is depicted without text.
+     * the structure. If the given height would leave less space for the structure than for the text, the structure is
+     * depicted without text, because structures cannot be depicted in a space of only a few pixels.
      * Mainly used for fragments in items tab that are displayed below a group header.
      *
      * @param aText text to show below the structure
@@ -320,7 +321,7 @@ public class FragmentDataModel extends MoleculeDataModel {
     public ImageView getStructureWithText(String aText, double aWidth, double aHeight) {
         try {
             IAtomContainer tmpAtomContainer = this.getAtomContainer();
-            if (aHeight < BasicDefinitions.DEFAULT_IMAGE_TEXT_LABEL_HEIGHT) {
+            if (aHeight < 2 * BasicDefinitions.DEFAULT_IMAGE_TEXT_LABEL_HEIGHT) {
                 return new ImageView(DepictionUtil.depictImageWithTransparentBackground(tmpAtomContainer, 1, aWidth, aHeight, false));
             }
             return new ImageView(DepictionUtil.depictImageWithTextNoFillToFitAndTransparentBackground(tmpAtomContainer, 1,

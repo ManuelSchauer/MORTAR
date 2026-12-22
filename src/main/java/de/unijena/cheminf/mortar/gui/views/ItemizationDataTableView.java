@@ -26,6 +26,7 @@
 package de.unijena.cheminf.mortar.gui.views;
 
 import de.unijena.cheminf.mortar.configuration.IConfiguration;
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
 import de.unijena.cheminf.mortar.gui.util.GuiUtil;
 import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.data.DataModelPropertiesForTableView;
@@ -503,7 +504,10 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
      * Creates the content of a fragment cell for a fragment with a display label: a header bar with the label above
      * the structure depiction with the frequency below it. The cells of a molecule that share a display label are
      * neighbours (see {@link #getFragmentCells(MoleculeDataModel)}). Therefore, the label is only written in the first
-     * cell of a group, and the bar has side borders only at the start and end of the group.
+     * cell of a group, and the bar has side borders only at the start and end of the group. The structure depiction is
+     * lower than those of cells without header bar by the height of the bar, but not lower than
+     * {@link GuiDefinitions#GUI_STRUCTURE_IMAGE_MIN_HEIGHT}; if many rows are displayed per page, the row therefore gets
+     * higher by the height of the bar instead, since there would be no space left for the structure otherwise.
      *
      * @param aCellList contents of the fragment cells of the molecule of the row, in the order of the fragment columns
      * @param anIndex index of the cell in the given list; its display label must not be null
@@ -531,7 +535,8 @@ public class ItemizationDataTableView extends TableView implements IDataTableVie
                 tmpIsLastOfGroup ? ItemizationDataTableView.GROUP_HEADER_GAP : 0,
                 0,
                 tmpIsFirstOfGroup ? ItemizationDataTableView.GROUP_HEADER_GAP : 0));
-        double tmpImageHeight = Math.max(tmpFragment.getStructureImageHeight() - ItemizationDataTableView.GROUP_HEADER_HEIGHT, 1.0);
+        double tmpImageHeight = Math.max(tmpFragment.getStructureImageHeight() - ItemizationDataTableView.GROUP_HEADER_HEIGHT,
+                GuiDefinitions.GUI_STRUCTURE_IMAGE_MIN_HEIGHT);
         ImageView tmpImage = tmpFragment.getStructureWithText(aFrequencyText, tmpFragment.getStructureImageWidth(), tmpImageHeight);
         VBox tmpCellBox = new VBox(tmpHeader, tmpImage);
         tmpCellBox.setAlignment(Pos.TOP_CENTER);

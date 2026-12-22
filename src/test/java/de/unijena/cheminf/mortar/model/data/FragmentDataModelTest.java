@@ -25,6 +25,10 @@
 
 package de.unijena.cheminf.mortar.model.data;
 
+import de.unijena.cheminf.mortar.gui.util.GuiDefinitions;
+
+import javafx.scene.image.Image;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +38,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Test class for the display labels of {@link FragmentDataModel}.
+ * Test class for the display labels and the depictions of {@link FragmentDataModel}.
  */
 class FragmentDataModelTest {
     /**
@@ -83,5 +87,20 @@ class FragmentDataModelTest {
         Assertions.assertNull(tmpOtherFragment.getDisplayLabelText(tmpFirst));
         Assertions.assertEquals("Amine", tmpOtherFragment.getDisplayLabelText(tmpSecond));
         Assertions.assertThrows(NullPointerException.class, () -> tmpOtherFragment.addDisplayLabels(null, Map.of("Amine", 1)));
+    }
+    //
+    /**
+     * Tests that fragments can be depicted with a text below the structure at all heights around the minimum height of
+     * structure images, i.e. also if the text leaves only a few pixels for the structure.
+     */
+    @Test
+    void structureWithTextAtSmallHeightsTest() {
+        for (String tmpSmiles : new String[] {"CC", "*C", "c1ccccc1CCN", "OCC1OCC(O)C(O)C1O"}) {
+            FragmentDataModel tmpFragment = new FragmentDataModel(tmpSmiles, null, new HashMap<>());
+            for (int tmpHeight = 20; tmpHeight <= GuiDefinitions.GUI_STRUCTURE_IMAGE_MIN_HEIGHT + 20; tmpHeight++) {
+                Image tmpImage = tmpFragment.getStructureWithText("3", 300, tmpHeight).getImage();
+                Assertions.assertEquals(tmpHeight, tmpImage.getHeight(), 1.0, tmpSmiles);
+            }
+        }
     }
 }
