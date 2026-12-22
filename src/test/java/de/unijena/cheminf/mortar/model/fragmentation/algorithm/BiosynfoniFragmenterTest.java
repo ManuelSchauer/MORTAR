@@ -595,9 +595,9 @@ class BiosynfoniFragmenterTest {
                 //one match per phosphorus and sulfur atom
                 {"PHOSPHATE", "OP(O)(=O)OP(O)(O)=O", "8", "2"},
                 {"SULFONATE", "COS(=O)(=O)O", "4", "1"},
-                //terminal nitrogen atoms with a single bond only
+                //the terminal nitrogen pattern has no variant, nitriles are matched by both pattern sets
                 {"N_NITRATE", "CN", "1", "1"},
-                {"N_NITRATE", "CC#N", "1", "0"},
+                {"N_NITRATE", "CC#N", "1", "1"},
                 //no peroxides as ethers
                 {"O_ETHER", "CCOCC", "1", "1"},
                 {"O_ETHER", "COOC", "2", "0"},
@@ -738,7 +738,6 @@ class BiosynfoniFragmenterTest {
         tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.AROMATIC_PHENYL_RINGS, Set.of("D_PHENYL_C3", "D_PHENYL_C2", "D_PHENYL_C1"));
         tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.METHYLMALONYL, Set.of("D2_METHYLMALONYL"));
         tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.PHOSPHATE_SULFONATE, Set.of("PHOSPHATE", "SULFONATE"));
-        tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.TERMINAL_NITROGEN, Set.of("N_NITRATE"));
         tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.ETHER, Set.of("O_ETHER"));
         tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.HYDROXYL_HEMIACETAL, Set.of("O_HYDROXYL"));
         tmpExpectedKeys.put(BiosynfoniFragmenter.BiosynfoniVariant.HYDROXYL_NITRO_N_OXIDE, Set.of("O_HYDROXYL"));
@@ -1115,7 +1114,7 @@ class BiosynfoniFragmenterTest {
     }
     //
     /**
-     * Tests that all 17 settings, each set to a value other than its default, are restored by a new fragmenter after
+     * Tests that all 16 settings, each set to a value other than its default, are restored by a new fragmenter after
      * they have been written to and read from a preference container file as MORTAR persists them (see
      * FragmentationService.persistFragmenterSettings() and reloadFragmenterSettings()). The file is written to a
      * temporary directory.
@@ -1135,7 +1134,7 @@ class BiosynfoniFragmenterTest {
         }
         List<Property<?>> tmpSettings = tmpFragmenter.settingsProperties();
         List<Property<?>> tmpDefaultSettings = new BiosynfoniFragmenter().settingsProperties();
-        Assertions.assertEquals(17, tmpSettings.size());
+        Assertions.assertEquals(16, tmpSettings.size());
         for (int i = 0; i < tmpSettings.size(); i++) {
             Assertions.assertNotEquals(tmpDefaultSettings.get(i).getValue(), tmpSettings.get(i).getValue(), tmpSettings.get(i).getName());
         }

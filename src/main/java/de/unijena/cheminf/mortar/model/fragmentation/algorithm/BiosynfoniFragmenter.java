@@ -194,8 +194,8 @@ import java.util.logging.Logger;
  * describe, and some patterns leave room for chemical interpretation. Therefore, the pattern set is a setting (see
  * {@link BiosynfoniPatternSetOption}): the original patterns, identical to the reference implementation, or the
  * pattern variants (default), which follow the key names more closely. The variant pattern set differs from the
- * original one in 15 SMARTS patterns and in the matching of the 8 ring keys; the other 16 keys are identical. The
- * changes are grouped into 13 variants (see {@link BiosynfoniVariant}), and a third option, the custom pattern set,
+ * original one in 14 SMARTS patterns and in the matching of the 8 ring keys; the other 17 keys are identical. The
+ * changes are grouped into 12 variants (see {@link BiosynfoniVariant}), and a third option, the custom pattern set,
  * applies only those variants whose setting is turned on, e.g. only the variants that follow the key names without
  * the interpretations. The documentation of each key describes its variant; "variant pattern set" there means that
  * the respective variant is applied.
@@ -211,8 +211,7 @@ import java.util.logging.Logger;
  *   phosphorus-oxygen and sulfur-oxygen bond instead of every group ({@link BiosynfoniKey#PHOSPHATE},
  *   {@link BiosynfoniKey#SULFONATE}); the NADH pattern also matches NADPH ({@link BiosynfoniKey#CO_NADH}); the side
  *   chain condition of the phenyl-C3 and phenyl-C2 patterns depends on the smallest ring of an atom
- *   ({@link BiosynfoniKey#D_PHENYL_C3}); the terminal nitrogen pattern also matches nitriles and imines
- *   ({@link BiosynfoniKey#N_NITRATE}); the ether pattern matches peroxides ({@link BiosynfoniKey#O_ETHER}); and the
+ *   ({@link BiosynfoniKey#D_PHENYL_C3}); the ether pattern matches peroxides ({@link BiosynfoniKey#O_ETHER}); and the
  *   ring patterns also match the perimeter of fused and bridged ring systems, e.g. a ten-membered ring in
  *   naphthalene ({@link BiosynfoniKey#getRingSize()}).</li>
  *   <li><b>Patterns that match less than their explanation describes</b>: the standard amino acid pattern lacks the
@@ -226,7 +225,7 @@ import java.util.logging.Logger;
  * The variants of the phenyl side chain condition and of the nitro and N-oxide oxygen atoms go back to the
  * Biosynfoni fingerprinter that is being developed for the CDK. Deliberately broad patterns of the reference
  * implementation, e.g. for isoprene, acetyl, and ethyl units, are kept, as is the definition of the sugar rings by
- * their number of oxygen atoms.
+ * their number of oxygen atoms and the terminal nitrogen pattern ({@link BiosynfoniKey#N_NITRATE}).
  * <br>
  * <br><b>Further differences to the reference implementation</b>, independent of the pattern set:
  * <ul>
@@ -525,14 +524,14 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
         /**
          * Terminal aliphatic nitrogen atom with exactly one neighbour (not restricted to nitrate groups despite the
          * name). Represented by an amino group attached to a pseudo atom because the pattern requires exactly one
-         * neighbour. In the variant pattern set, the nitrogen atom must be bonded by a single bond, as stated in the
-         * explanation of the reference implementation ("N with one single bond"), so that nitriles and imines are not
-         * matched.
+         * neighbour. The pattern also matches nitriles and imines, although the explanation of the reference
+         * implementation states "N with one single bond". It has no variant, because a restriction to single bonds
+         * would make the count depend on the notation of tautomeric groups, e.g. two terminal nitrogen atoms with a
+         * single bond in the guanidine group of arginine written as NC(N)=NCCC[C@H](N)C(=O)O, but only one in
+         * NC(=N)NCCC[C@H](N)C(=O)O.
          */
         N_NITRATE("n_nitrate_1",
-                BiosynfoniVariant.TERMINAL_NITROGEN,
                 "[N;D1]",
-                "[N;D1;!$(*=*);!$(*#*)]",
                 "*N"),
         /**
          * Oxygen atom of an epoxide (three-membered ring).
@@ -916,10 +915,6 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
          * {@link BiosynfoniKey#SULFONATE}).
          */
         PHOSPHATE_SULFONATE("Phosphate and sulfonate pattern variants setting"),
-        /**
-         * Terminal nitrogen atoms with a single bond only ({@link BiosynfoniKey#N_NITRATE}).
-         */
-        TERMINAL_NITROGEN("Terminal nitrogen pattern variant setting"),
         /**
          * Ether pattern that does not match peroxides ({@link BiosynfoniKey#O_ETHER}).
          */
