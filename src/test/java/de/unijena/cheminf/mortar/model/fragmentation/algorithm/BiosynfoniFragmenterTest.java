@@ -1207,6 +1207,38 @@ class BiosynfoniFragmenterTest {
     }
     //
     /**
+     * Tests that large macrocycles of 1,4-linked six-membered rings are fragmented with ring perception. The number of
+     * their relevant cycles doubles with every six-membered ring, so that not all of them can be determined, but only
+     * the small ones are needed for the ring keys.
+     *
+     * @throws Exception if anything goes wrong
+     */
+    @Test
+    void largeMacrocyclesTest() throws Exception {
+        SmilesParser tmpSmiPar = new SmilesParser(SilentChemObjectBuilder.getInstance());
+        BiosynfoniFragmenter tmpFragmenter = new BiosynfoniFragmenter();
+        Assertions.assertTrue(tmpFragmenter.getAppliedVariants().contains(BiosynfoniFragmenter.BiosynfoniVariant.RING_PERCEPTION));
+        int tmpNumberOfUnits = 26;
+        //cyclomaltohexaicosaose (CA26), a cyclic glucan of 26 glucose units
+        String tmpCycloamylose = "O%99C1C(CO)OC(C(O)C1O)" + "OC1C(CO)OC(C(O)C1O)".repeat(tmpNumberOfUnits - 2)
+                + "OC1C(CO)OC%99C(O)C1O";
+        Map<String, Integer> tmpCounts = BiosynfoniFragmenterTest.countPerLabel(
+                tmpFragmenter.fragmentMolecule(tmpSmiPar.parseSmiles(tmpCycloamylose)));
+        Assertions.assertEquals(tmpNumberOfUnits, tmpCounts.get(BiosynfoniFragmenter.BiosynfoniKey.S_PYRANOSE_C5O4.getLabel()));
+        Assertions.assertEquals(3 * tmpNumberOfUnits, tmpCounts.get(BiosynfoniFragmenter.BiosynfoniKey.O_HYDROXYL.getLabel()));
+        //cycloparaphenylene of 26 benzene rings
+        String tmpCycloparaphenylene = "c-%991ccc(cc1)" + "-c1ccc(cc1)".repeat(tmpNumberOfUnits - 2) + "-c1ccc-%99cc1";
+        tmpCounts = BiosynfoniFragmenterTest.countPerLabel(
+                tmpFragmenter.fragmentMolecule(tmpSmiPar.parseSmiles(tmpCycloparaphenylene)));
+        for (BiosynfoniFragmenter.BiosynfoniKey tmpKey : BiosynfoniFragmenter.BiosynfoniKey.values()) {
+            if (tmpKey.getRingSize() > 0) {
+                Assertions.assertEquals(tmpKey == BiosynfoniFragmenter.BiosynfoniKey.R_C6 ? tmpNumberOfUnits : 0,
+                        tmpCounts.getOrDefault(tmpKey.getLabel(), 0), tmpKey.name());
+            }
+        }
+    }
+    //
+    /**
      * Returns the name of the key enum constant with the given label.
      *
      * @param aLabel Biosynfoni label

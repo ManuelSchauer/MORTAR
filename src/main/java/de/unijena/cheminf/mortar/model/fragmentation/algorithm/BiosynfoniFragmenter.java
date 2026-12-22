@@ -1936,14 +1936,21 @@ public class BiosynfoniFragmenter implements IMoleculeFragmenter {
 
     /**
      * Returns the relevant cycles of the given molecule that consist only of carbon atoms, grouped by their size (see
-     * {@link BiosynfoniKey#getRingSize()}).
+     * {@link BiosynfoniKey#getRingSize()}). Only cycles up to the size of the largest ring key are determined. The
+     * number of larger relevant cycles can grow exponentially, e.g. it doubles with every sugar ring of a cyclodextrin,
+     * so that determining all of them fails for large macrocycles.
      *
      * @param aMolecule the molecule
      * @return atom indices of the relevant carbocycles by ring size
+     * @throws CDKException if there are too many relevant cycles up to the size of the largest ring key
      */
-    private static Map<Integer, List<int[]>> getRelevantCarbocyclesBySize(IAtomContainer aMolecule) {
+    private static Map<Integer, List<int[]>> getRelevantCarbocyclesBySize(IAtomContainer aMolecule) throws CDKException {
+        int tmpLargestRingSize = 0;
+        for (BiosynfoniKey tmpKey : BiosynfoniKey.values()) {
+            tmpLargestRingSize = Math.max(tmpLargestRingSize, tmpKey.getRingSize());
+        }
         Map<Integer, List<int[]>> tmpCarbocyclesBySize = new HashMap<>();
-        for (int[] tmpPath : Cycles.relevant(aMolecule).paths()) {
+        for (int[] tmpPath : Cycles.relevant().find(aMolecule, tmpLargestRingSize).paths()) {
             //the path is closed, i.e. its last atom index repeats the first one
             int[] tmpCycle = Arrays.copyOf(tmpPath, tmpPath.length - 1);
             boolean tmpIsCarbocycle = true;
