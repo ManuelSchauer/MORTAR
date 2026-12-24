@@ -562,6 +562,22 @@ class BiosynfoniFragmenterTest {
                 {"NON_STD_AMINOS", "NC(CCC(N)=O)C(=O)O", "0", "0"},
                 {"ALL_STD_AMINOS", "CC(=O)NC(CCC(N)=O)C(=O)NC", "0", "1"},
                 {"NON_STD_AMINOS", "CC(=O)NC(CCC(N)=O)C(=O)NC", "0", "0"},
+                //arginine is a standard amino acid in both notations of the guanidine group
+                {"ALL_STD_AMINOS", "NC(=N)NCCCC(N)C(=O)O", "1", "1"},
+                {"ALL_STD_AMINOS", "NC(N)=NCCCC(N)C(=O)O", "0", "1"},
+                {"NON_STD_AMINOS", "NC(N)=NCCCC(N)C(=O)O", "0", "0"},
+                //N-alkylated amino acids are standard amino acids with a neutral and with a protonated nitrogen atom
+                {"ALL_STD_AMINOS", "CNC(C)C(=O)O", "1", "1"},
+                {"ALL_STD_AMINOS", "C[NH2+]C(C)C(=O)[O-]", "0", "1"},
+                {"NON_STD_AMINOS", "C[NH2+]C(C)C(=O)[O-]", "1", "0"},
+                {"ALL_STD_AMINOS", "C[NH+]1CCCC1C(=O)[O-]", "0", "1"},
+                {"ALL_STD_AMINOS", "C[NH2+]CC(=O)[O-]", "0", "1"},
+                //lysine is a standard amino acid, but N6-acetyllysine and pipecolic acid are non-standard ones
+                {"ALL_STD_AMINOS", "NCCCCC(N)C(=O)O", "1", "1"},
+                {"ALL_STD_AMINOS", "CC(=O)NCCCCC(N)C(=O)O", "1", "0"},
+                {"NON_STD_AMINOS", "CC(=O)NCCCCC(N)C(=O)O", "0", "1"},
+                {"ALL_STD_AMINOS", "OC(=O)C1CCCCN1", "1", "0"},
+                {"NON_STD_AMINOS", "OC(=O)C1CCCCN1", "0", "1"},
                 //open-chain sugars: sorbitol and ribitol, but not glucopyranose and ribofuranose
                 {"S_OPENPYR_C6O6", "OCC(O)C(O)C(O)C(O)CO", "1", "1"},
                 {"S_OPENPYR_C6O6", "OCC1OC(O)C(O)C(O)C1O", "1", "0"},
