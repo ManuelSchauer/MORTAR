@@ -25,8 +25,16 @@
 
 package de.unijena.cheminf.mortar.model.util;
 
+import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
+import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Test class for CollectionUtil routines.
@@ -47,5 +55,48 @@ public class CollectionUtilTest {
             Assertions.assertTrue(tmpNumberOfElements[i] < tmpRehashThreshold);
             Assertions.assertEquals(tmpExpectedInitialCapacity[i], tmpCalculatedInitialHashMapCapacity);
         }
+    }
+    //
+    /**
+     * Tests that fragments with the same display label are sorted below each other, groups by summed frequency and
+     * fragments within a group by frequency, and that fragments without display label are listed last.
+     */
+    @Test
+    public void sortGivenFragmentListByDisplayLabelGroupsTest() {
+        List<FragmentDataModel> tmpList = new ArrayList<>();
+        //label, SMILES, frequency
+        Object[][] tmpData = {{"Ethyl", "CC", 5}, {"Acetyl", "CCO", 4}, {null, "N", 9}, {"Ethyl", "C=C", 7},
+                {"Acetyl", "CC=O", 3}, {"Methyl", "C", 1}};
+        for (Object[] tmpEntry : tmpData) {
+            FragmentDataModel tmpFragment = new FragmentDataModel((String) tmpEntry[1], null, new HashMap<>());
+            if (tmpEntry[0] != null) {
+                tmpFragment.addDisplayLabels(new MoleculeDataModel("CCCO", "Parent", new HashMap<>()),
+                        Map.of((String) tmpEntry[0], 1));
+            }
+            for (int i = 0; i < (int) tmpEntry[2]; i++) {
+                tmpFragment.incrementAbsoluteFrequency();
+            }
+            tmpList.add(tmpFragment);
+        }
+        CollectionUtil.sortGivenFragmentListByDisplayLabelGroups(tmpList);
+        Assertions.assertEquals(List.of("C=C", "CC", "CCO", "CC=O", "C", "N"),
+                tmpList.stream().map(FragmentDataModel::getUniqueSmiles).toList());
+    }
+    //
+    /**
+     * Tests that a list is only found to contain fragments with display labels if one of its fragments has a display
+     * label, and that molecules that are no fragments are ignored.
+     */
+    @Test
+    public void containsFragmentsWithDisplayLabelsTest() {
+        List<MoleculeDataModel> tmpList = new ArrayList<>();
+        Assertions.assertFalse(CollectionUtil.containsFragmentsWithDisplayLabels(tmpList));
+        tmpList.add(new MoleculeDataModel("CCCO", "Molecule", new HashMap<>()));
+        tmpList.add(new FragmentDataModel("CC", null, new HashMap<>()));
+        Assertions.assertFalse(CollectionUtil.containsFragmentsWithDisplayLabels(tmpList));
+        FragmentDataModel tmpLabelledFragment = new FragmentDataModel("CCO", null, new HashMap<>());
+        tmpLabelledFragment.addDisplayLabels(new MoleculeDataModel("CCCO", "Parent", new HashMap<>()), Map.of("Ethyl", 1));
+        tmpList.add(tmpLabelledFragment);
+        Assertions.assertTrue(CollectionUtil.containsFragmentsWithDisplayLabels(tmpList));
     }
 }

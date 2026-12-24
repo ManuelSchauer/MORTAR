@@ -30,6 +30,7 @@ import de.unijena.cheminf.mortar.message.Message;
 import de.unijena.cheminf.mortar.model.data.FragmentDataModel;
 import de.unijena.cheminf.mortar.model.data.MoleculeDataModel;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.AlkylStructureFragmenter;
+import de.unijena.cheminf.mortar.model.fragmentation.algorithm.BiosynfoniFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.CDKCircularFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.CDKExhaustiveFragmenter;
 import de.unijena.cheminf.mortar.model.fragmentation.algorithm.ErtlFunctionalGroupsFinderFragmenter;
@@ -218,6 +219,11 @@ public class FragmentationService {
     private final IMoleculeFragmenter alkylSF;
     //
     /**
+     * Biosynfoni fragmenter.
+     */
+    private final IMoleculeFragmenter biosynfoniF;
+    //
+    /**
      * Property of display name of selected fragmenter.
      */
     private final SimpleStringProperty selectedFragmenterDisplayNameProperty;
@@ -229,7 +235,7 @@ public class FragmentationService {
      */
     public FragmentationService() {
         //Note: Every fragmenter class should only be added once to the array or there will be problems with setting persistence!
-        this.fragmenters = new IMoleculeFragmenter[7];
+        this.fragmenters = new IMoleculeFragmenter[8];
         this.ertlFGF = new ErtlFunctionalGroupsFinderFragmenter();
         this.fragmenters[0] = this.ertlFGF;
         this.sugarRUF = new SugarRemovalUtilityFragmenter();
@@ -244,6 +250,8 @@ public class FragmentationService {
         this.fragmenters[5] = this.cdkEF;
         this.alkylSF = new AlkylStructureFragmenter();
         this.fragmenters[6] = this.alkylSF;
+        this.biosynfoniF = new BiosynfoniFragmenter();
+        this.fragmenters[7] = this.biosynfoniF;
         //
         this.selectedFragmenterDisplayNameProperty = new SimpleStringProperty();
         try {
@@ -298,7 +306,10 @@ public class FragmentationService {
         String tmpFragmentationName = this.createAndCheckFragmentationName(this.selectedFragmenter.getFragmentationAlgorithmDisplayName());
         this.existingFragmentations.add(tmpFragmentationName);
         this.currentFragmentationName = tmpFragmentationName;
-        this.fragments = this.startFragmentation(aListOfMolecules, aNumberOfTasks, this.selectedFragmenter, tmpFragmentationName, isStereoChemistryRegarded);
+        //display labels, e.g. the names of the Biosynfoni substructures, are only used for single fragmentations and
+        // only collected if the fragmenter assigns them itself
+        this.fragments = this.startFragmentation(aListOfMolecules, aNumberOfTasks, this.selectedFragmenter, tmpFragmentationName,
+                isStereoChemistryRegarded, this.selectedFragmenter.providesDisplayLabels());
         FragmentationService.LOGGER.log(Level.INFO, "Number of different fragments extracted: {0}", this.fragments == null ? 0 : this.fragments.size());
     }
     //
@@ -1004,7 +1015,8 @@ public class FragmentationService {
     //
     /**
      * Manages the fragmentation, creates {@link FragmentationTask} equal to the amount of {@param aNumberOfTasks},
-     * assigns the molecules of {@param aListOfMolecules} to them and starts the fragmentation.
+     * assigns the molecules of {@param aListOfMolecules} to them and starts the fragmentation. No display labels of the
+     * fragments are collected, as needed for pipeline fragmentations.
      *
      * @param aListOfMolecules molecules to fragment and to assign the fragments to
      * @param aNumberOfTasks number of parallel tasks to use for the process
@@ -1018,6 +1030,30 @@ public class FragmentationService {
                                                                     IMoleculeFragmenter aFragmenter,
                                                                     String aFragmentationName,
                                                                     boolean isStereoChemistryRegarded)
+            throws Exception {
+        return this.startFragmentation(aListOfMolecules, aNumberOfTasks, aFragmenter, aFragmentationName,
+                isStereoChemistryRegarded, false);
+    }
+    //
+    /**
+     * Manages the fragmentation, creates {@link FragmentationTask} equal to the amount of {@param aNumberOfTasks},
+     * assigns the molecules of {@param aListOfMolecules} to them and starts the fragmentation.
+     *
+     * @param aListOfMolecules molecules to fragment and to assign the fragments to
+     * @param aNumberOfTasks number of parallel tasks to use for the process
+     * @param aFragmenter fragmenter instance to use to fragment, will be copied for the parallel tasks
+     * @param aFragmentationName name under which to store the fragmentation results on the molecules
+     * @param isStereoChemistryRegarded whether stereo chemistry should be encoded in the resulting fragment SMILES codes
+     * @param areDisplayLabelsCollected whether the display labels of the fragments should be collected; only true for
+     *                                  single fragmentations, not in pipelines
+     * @throws Exception if anything goes wrong
+     */
+    private Map<String, FragmentDataModel> startFragmentation(List<MoleculeDataModel> aListOfMolecules,
+                                                                    int aNumberOfTasks,
+                                                                    IMoleculeFragmenter aFragmenter,
+                                                                    String aFragmentationName,
+                                                                    boolean isStereoChemistryRegarded,
+                                                                    boolean areDisplayLabelsCollected)
             throws Exception {
         if (aListOfMolecules.isEmpty() || aNumberOfTasks == 0) {
             return new ConcurrentHashMap<>(0);
@@ -1055,7 +1091,7 @@ public class FragmentationService {
         for (int i = 1; i <= tmpNumberOfTasks; i++) {
             List<MoleculeDataModel> tmpMoleculesForTask = aListOfMolecules.subList(tmpFromIndex, tmpToIndex);
             IMoleculeFragmenter tmpFragmenterForTask = aFragmenter.copy();
-            tmpFragmentationTaskList.add(new FragmentationTask(tmpMoleculesForTask, tmpFragmenterForTask, tmpFragmentMap, aFragmentationName, isStereoChemistryRegarded));
+            tmpFragmentationTaskList.add(new FragmentationTask(tmpMoleculesForTask, tmpFragmenterForTask, tmpFragmentMap, aFragmentationName, isStereoChemistryRegarded, areDisplayLabelsCollected));
             tmpFromIndex = tmpToIndex;
             tmpToIndex = tmpFromIndex + tmpMoleculesPerTask;
             if(tmpMoleculeModulo > 0){
